@@ -1,0 +1,264 @@
+import { describe, expect, it } from 'vitest';
+import { GameAudio, onFirstGesture, type CtxLike, type GainLike, type OscLike } from './audio';
+import { MASTER_GAIN, seaNoise, shoreDistance, shutterNoise, toneNotes, waveGain } from './synth';
+
+function param(v = 0) {
+  const calls: string[] = [];
+  return {
+    value: v,
+    calls,
+    setValueAtTime: (x: number) => calls.push(`set ${x}`),
+    linearRampToValueAtTime: (x: number) => calls.push(`lin ${x}`),
+    exponentialRampToValueAtTime: (x: number) => calls.push(`exp ${x}`),
+    setTargetAtTime: (x: number) => {
+      calls.push(`target ${x}`);
+    },
+  };
+}
+
+function fakeCtx(state = 'running') {
+  const log = { oscs: [] as { freq: number; type: string; start?: number }[], gains: [] as GainLike[], sources: 0, resumed: 0, suspended: 0 };
+  const ctx: CtxLike & { _state: string } = {
+    _state: state,
+    currentTime: 1,
+    sampleRate: 8000,
+    get state() {
+      return this._state;
+    },
+    destination: {},
+    createGain: () => {
+      const g: GainLike = { gain: param(1), connect: () => undefined };
+      log.gains.push(g);
+      return g;
+    },
+    createOscillator: () => {
+      const rec = { freq: 0, type: '', start: undefined as number | undefined };
+      log.oscs.push(rec);
+      const o: OscLike = {
+        set type(t: string) {
+          rec.type = t;
+        },
+        get type() {
+          return rec.type;
+        },
+        frequency: {
+          set value(f: number) {
+            rec.freq = f;
+          },
+          get value() {
+            return rec.freq;
+          },
+        },
+        connect: () => undefined,
+        start: (t?: number) => {
+          rec.start = t;
+        },
+        stop: () => undefined,
+      };
+      return o;
+    },
+    createBuffer: (_c: number, len: number) => ({ getChannelData: () => new Float32Array(len) }),
+    createBufferSource: () => {
+      log.sources++;
+      return { buffer: null, loop: false, connect: () => undefined, start: () => undefined };
+    },
+    createBiquadFilter: () => ({ type: '', frequency: { value: 0 }, connect: () => undefined }),
+    resume: () => {
+      log.resumed++;
+      ctx._state = 'running';
+      return Promise.resolve();
+    },
+    suspend: () => {
+      log.suspended++;
+      ctx._state = 'suspended';
+      return Promise.resolve();
+    },
+  };
+  return { ctx, log };
+}
+
+describe('소리 계산', () => {
+  it('파도 소리: 물가에서 크고 깊은 바다에서 작고, 시작 화면에서는 0.4배', () => {
+    const shore = waveGain(0, true);
+    const deep = waveGain(10, true);
+    expect(shore).toBeCloseTo(0.62, 5);
+    expect(deep).toBeCloseTo(0.12, 5);
+    expect(waveGain(2, true)).toBeGreaterThan(deep);
+    expect(waveGain(2, true)).toBeLessThan(shore);
+    expect(waveGain(0, false)).toBeCloseTo(shore * 0.4, 5);
+    expect(waveGain(-5, true)).toBeCloseTo(shore, 5); // 음수(잘못된 값)도 가장 큰 값으로
+  });
+
+  it('물가 거리: 둘레에서 가장 얕은(깊이 0에 가까운) 곳', () => {
+    // 동쪽(+x)으로 갈수록 얕아지는 바닥: 깊이 = 5 − x/10
+    const d = (x: number) => 5 - x / 10;
+    const v = shoreDistance(d, 0, 0, 25, 10);
+    expect(v).toBeCloseTo(Math.abs(5 - 25 / 10), 1); // a=0: x=+25 → 2.5
+    expect(shoreDistance(() => 7, 0, 0)).toBe(7);
+    expect(shoreDistance(() => -3, 0, 0)).toBe(3);
+  });
+
+  it('알림음: 음마다 0.1초씩 늦게, 길이와 크기는 그대로', () => {
+    const n = toneNotes([523, 659, 784], 0.22, 0.2);
+    expect(n.map((x) => x.freq)).toEqual([523, 659, 784]);
+    expect(n.map((x) => +x.start.toFixed(2))).toEqual([0, 0.1, 0.2]);
+    expect(n.every((x) => x.dur === 0.22 && x.vol === 0.2)).toBe(true);
+    expect(toneNotes([])).toEqual([]);
+  });
+
+  it('잡음: 길이가 맞고 값이 −1~1 안, 찰칵은 끝으로 갈수록 작아진다', () => {
+    let s = 1;
+    const rng = () => {
+      s = (s * 16807) % 2147483647;
+      return s / 2147483647;
+    };
+    const sea = seaNoise(2000, rng);
+    expect(sea.length).toBe(2000);
+    expect(Math.max(...sea.map(Math.abs))).toBeLessThanOrEqual(1);
+    expect(Math.max(...sea.map(Math.abs))).toBeGreaterThan(0.01);
+    const sh = shutterNoise(1000, rng);
+    const head = sh.slice(0, 200).reduce((a, b) => a + Math.abs(b), 0);
+    const tail = sh.slice(800).reduce((a, b) => a + Math.abs(b), 0);
+    expect(head).toBeGreaterThan(tail);
+  });
+});
+
+describe('게임 소리', () => {
+  it('첫 누름(unlock) 전에는 소리가 없고, 부르면 준비된다', () => {
+    const { ctx } = fakeCtx();
+    const a = new GameAudio(true, () => ctx);
+    expect(a.ready).toBe(false);
+    a.tone([440]); // 조용히 넘어간다
+    a.shutter();
+    a.setWave(0.5);
+    a.unlock();
+    expect(a.ready).toBe(true);
+    expect(a.masterGain).toBe(MASTER_GAIN);
+  });
+
+  it('알림음은 음 개수만큼 소리를 만들고 종류를 지킨다', () => {
+    const { ctx, log } = fakeCtx();
+    const a = new GameAudio(true, () => ctx);
+    a.unlock();
+    a.tone([880, 880], 0.12, 'square');
+    expect(log.oscs.map((o) => [o.freq, o.type])).toEqual([
+      [880, 'square'],
+      [880, 'square'],
+    ]);
+    expect(log.oscs[1].start! - log.oscs[0].start!).toBeCloseTo(0.1, 5);
+  });
+
+  it('소리를 끄면 전체 크기가 0이 되고 알림음·찰칵이 나지 않는다. 다시 켜면 돌아온다', () => {
+    const { ctx, log } = fakeCtx();
+    const a = new GameAudio(true, () => ctx);
+    a.unlock();
+    a.setEnabled(false);
+    expect(a.enabled).toBe(false);
+    expect(a.masterGain).toBe(0);
+    const before = log.oscs.length;
+    const srcBefore = log.sources;
+    a.tone([440]);
+    a.shutter();
+    expect(log.oscs.length).toBe(before);
+    expect(log.sources).toBe(srcBefore);
+    a.setEnabled(true);
+    expect(a.masterGain).toBe(MASTER_GAIN);
+    a.tone([440]);
+    expect(log.oscs.length).toBe(before + 1);
+    a.shutter();
+    expect(log.sources).toBe(srcBefore + 1);
+  });
+
+  it('꺼진 채로 시작하면 전체 크기 0으로 준비된다', () => {
+    const { ctx } = fakeCtx();
+    const a = new GameAudio(false, () => ctx);
+    a.unlock();
+    expect(a.ready).toBe(true);
+    expect(a.masterGain).toBe(0);
+  });
+
+  it('소리를 켤 수 없는 기기에서는 모든 호출이 조용히 넘어간다', () => {
+    const a = new GameAudio(true, () => null);
+    a.unlock();
+    a.unlock();
+    expect(a.ready).toBe(false);
+    expect(() => {
+      a.tone([440]);
+      a.shutter();
+      a.setWave(1);
+      a.setEnabled(false);
+      a.setHidden(true);
+    }).not.toThrow();
+    const b = new GameAudio(true, () => {
+      throw new Error('boom');
+    });
+    expect(() => b.unlock()).not.toThrow();
+  });
+
+  it('멈춰 있던 소리(suspended)는 켜는 순간 다시 이어진다', () => {
+    const { ctx, log } = fakeCtx('suspended');
+    const a = new GameAudio(true, () => ctx);
+    a.unlock();
+    expect(log.resumed).toBe(1);
+    a.setHidden(true);
+    expect(log.suspended).toBe(1);
+    a.setHidden(false);
+    expect(log.resumed).toBe(2);
+    // 소리가 꺼져 있으면 화면에 돌아와도 이어 켜지 않는다
+    a.setEnabled(false);
+    a.setHidden(true);
+    const r = log.resumed;
+    a.setHidden(false);
+    expect(log.resumed).toBe(r);
+  });
+
+  it('두 번 unlock해도 한 번만 만든다', () => {
+    let made = 0;
+    const { ctx } = fakeCtx();
+    const a = new GameAudio(true, () => {
+      made++;
+      return ctx;
+    });
+    a.unlock();
+    a.unlock();
+    expect(made).toBe(1);
+  });
+});
+
+describe('첫 누름 듣기', () => {
+  function fakeTarget() {
+    const ls = new Map<string, Set<() => void>>();
+    return {
+      addEventListener: (e: string, f: () => void) => {
+        if (!ls.has(e)) ls.set(e, new Set());
+        ls.get(e)!.add(f);
+      },
+      removeEventListener: (e: string, f: () => void) => {
+        ls.get(e)?.delete(f);
+      },
+      fire: (e: string) => [...(ls.get(e) ?? [])].forEach((f) => f()),
+      count: () => [...ls.values()].reduce((n, s) => n + s.size, 0),
+    };
+  }
+
+  it('어느 쪽이든 첫 누름에서 한 번만 부르고 듣기를 그만둔다', () => {
+    const t = fakeTarget();
+    let n = 0;
+    onFirstGesture(t as unknown as Window, () => n++);
+    expect(t.count()).toBe(4);
+    t.fire('keydown');
+    t.fire('pointerdown');
+    expect(n).toBe(1);
+    expect(t.count()).toBe(0);
+  });
+
+  it('돌려준 함수로 미리 그만둘 수 있다', () => {
+    const t = fakeTarget();
+    let n = 0;
+    const stop = onFirstGesture(t as unknown as Window, () => n++);
+    stop();
+    t.fire('click');
+    expect(n).toBe(0);
+    expect(t.count()).toBe(0);
+  });
+});

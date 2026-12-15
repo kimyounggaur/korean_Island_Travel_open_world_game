@@ -1,0 +1,297 @@
+/**
+ * 놀이의 상태 기계: 배를 몰다가 내리고, 걷고, 물이 돌아온다는 경고를 받고, 물때를 놓치거나 배로 돌아오는 흐름.
+ * 화면(DOM, three)을 모른다. 바깥과는 PlayEvents로만 이야기한다(알림, 소리, 경고 띠, 놓침 화면).
+ * 수치와 문구는 0단계 시안과 같고, 계산은 boat.ts·walk.ts의 순수 함수를 쓴다.
+ */
+import { level, nextExtreme, rate, type TideModel } from '../tide';
+import type { StampBook } from '../journal/stamps';
+import type { GameClock } from './clock';
+import { BOAT, DRAFT, MSG as BOAT_MSG, findDeep, findDry, nearWater, newBoat, stepBoat, type BoatState, type DepthFn } from './boat';
+import { MSG as WALK_MSG, WALK, isMissed, moveVector, skipBlocked, stepWalk, warnHtml, warnInfo, type Walker } from './walk';
+import { ACT_T, HUD_T, STAMP_T } from '../ui/texts';
+
+export type Mode = 'boat' | 'walk';
+export type ActKind = 'land' | 'board' | 'push';
+
+export interface PlayEvents {
+  toast(msg: string, sec?: number): void;
+  /** 소리: 음 높이(Hz) 목록을 차례로. 소리는 11단계에서 붙는다 */
+  tone(freqs: number[], dur?: number, type?: 'sine' | 'square' | 'triangle'): void;
+  /** 경고 띠. null이면 감춘다 */
+  warn(html: string | null): void;
+  /** 물때 놓침 화면을 열고 닫는다 */
+  missed(open: boolean): void;
+}
+
+export interface PlayConfig {
+  model: TideModel;
+  clock: GameClock;
+  /** 게임 좌표의 땅 높이 */
+  heightAt: (x: number, z: number) => number;
+  /** 권역 한 변(게임 m). 배는 가운데에서 이 길이의 0.47배까지만 간다 */
+  size: number;
+  /** 풀등: 가운데 자리와 꼭대기 높이. 없으면 발견 도장도 없다 */
+  bar: { x: number; z: number; crest: number } | null;
+  /** 목섬 바닷길(작은 모래톱): 가운데 자리와 꼭대기 높이. 없으면 이 도장도 없다 */
+  road?: { x: number; z: number; crest: number } | null;
+  stamps: StampBook;
+  events: PlayEvents;
+}
+
+export interface Start {
+  x: number;
+  z: number;
+  /** 라디안. 앞이 (sin h, cos h) */
+  h: number;
+}
+
+export const ACT_LABEL: Record<ActKind, string> = ACT_T;
+export const STAMP = {
+  barFound: { id: 'bar-found', ...STAMP_T.barFound, tone: [659, 988] },
+  barTop: { id: 'bar-top', ...STAMP_T.barTop, tone: [523, 784] },
+  roadFound: { id: 'road-found', ...STAMP_T.roadFound, tone: [587, 880] },
+} as const;
+
+/** 목섬 바닷길 도장: 권역 한 변의 이 비율 안으로 다가가야 한다(풀등은 0.32, 바닷길은 작아서 더 가까이) */
+export const ROAD_NEAR = 0.2;
+
+export class PlaySession {
+  mode: Mode = 'boat';
+  readonly boat: BoatState = newBoat();
+  readonly pl: Walker = { x: 0, z: 0, yaw: 0 };
+  /** 사람이 바라보는 방향(라디안, 마지막으로 걸은 방향) */
+  plAngle = 0;
+  missedOpen = false;
+  /** 사진기·항해록 같은 다른 화면이 열려 있으면 true: 행동 버튼이 잠긴다 */
+  uiLock = false;
+  /** 마지막으로 계산한 물 높이와 변화율 */
+  lv = 0;
+  rt = 0;
+  warnOn = false;
+  private shallowT = 0;
+  private slowT = 0;
+  private warnT = 0;
+  private lastBeep = 99;
+  private lastRt = Number.NaN;
+
+  constructor(private readonly cfg: PlayConfig) {}
+
+  /** 지금 물 높이에서 (x, z) 자리의 물 깊이(m). 음수면 물 밖 */
+  readonly depthAt: DepthFn = (x, z) => this.lv - this.cfg.heightAt(x, z);
+
+  /** 지금 놀이하는 몸(배 또는 사람)의 자리 */
+  get at(): { x: number; z: number } {
+    return this.mode === 'boat' ? this.boat : this.pl;
+  }
+
+  refresh(): void {
+    const { model, clock } = this.cfg;
+    this.lv = level(model, clock.t);
+    this.rt = rate(model, clock.t);
+  }
+
+  /** 처음 자리로: 배를 시작 자리에 놓고 타는 중으로 되돌린다 */
+  reset(start: Start): void {
+    Object.assign(this.boat, newBoat(start.x, start.z, start.h));
+    this.pl.x = start.x;
+    this.pl.z = start.z;
+    this.pl.yaw = start.h;
+    this.plAngle = start.h;
+    this.mode = 'boat';
+    this.setMissed(false);
+    this.clearWarn();
+    this.shallowT = this.slowT = this.warnT = 0;
+    this.refresh();
+    this.lastRt = this.rt;
+  }
+
+  private setMissed(open: boolean): void {
+    if (this.missedOpen === open) return;
+    this.missedOpen = open;
+    this.cfg.events.missed(open);
+  }
+
+  private clearWarn(): void {
+    if (this.warnOn) this.cfg.events.warn(null);
+    this.warnOn = false;
+    this.lastBeep = 99;
+  }
+
+  /** 풀등 가운데에서 거리(m). 풀등이 없으면 아주 멀다 */
+  barDist(): number {
+    const b = this.cfg.bar;
+    if (!b) return Infinity;
+    const p = this.at;
+    return Math.hypot(p.x - b.x, p.z - b.z);
+  }
+
+  /** 목섬 바닷길 가운데에서 거리(m). 없으면 아주 멀다 */
+  roadDist(): number {
+    const r = this.cfg.road;
+    if (!r) return Infinity;
+    const p = this.at;
+    return Math.hypot(p.x - r.x, p.z - r.z);
+  }
+
+  /** 매 프레임. inp는 조작 입력(−1~1), camYaw는 화면 끌기로 돌린 각도 */
+  update(dt: number, inp: { x: number; y: number }, camYaw: number): void {
+    const ev = this.cfg.events;
+    this.refresh();
+    if (Number.isNaN(this.lastRt)) this.lastRt = this.rt;
+    if (this.lastRt < 0 && this.rt >= 0 && (this.mode === 'walk' || this.barDist() < this.cfg.size * 0.32)) ev.toast(WALK_MSG.tideTurned);
+    this.lastRt = this.rt;
+    this.shallowT -= dt;
+    this.slowT -= dt;
+
+    if (this.mode === 'boat') {
+      const r = stepBoat(this.boat, inp, dt, this.depthAt, this.cfg.size * 0.47);
+      if (r.bounced && this.shallowT <= 0) {
+        ev.toast(BOAT_MSG.shallow);
+        this.shallowT = BOAT.shallowMsgEvery;
+      }
+    } else {
+      if (!this.missedOpen) {
+        const r = stepWalk(this.pl, moveVector(this.pl.yaw + camYaw, inp), dt, this.depthAt);
+        if (!Number.isNaN(r.angle)) this.plAngle = r.angle;
+        if (r.blocked && this.slowT <= 0) {
+          ev.toast(WALK_MSG.tooDeep);
+          this.slowT = 3;
+        }
+      }
+      this.checkMissed();
+      this.checkWarn(dt);
+    }
+    this.checkStamps();
+  }
+
+  private checkMissed(): void {
+    if (this.missedOpen || !isMissed(this.depthAt(this.pl.x, this.pl.z))) return;
+    this.clearWarn();
+    this.setMissed(true);
+    this.cfg.events.tone([330, 262], 0.25, 'triangle');
+  }
+
+  private checkWarn(dt: number): void {
+    this.warnT -= dt;
+    if (this.warnT > 0 || this.missedOpen) return;
+    this.warnT = 0.25;
+    const { model, clock, heightAt, events } = this.cfg;
+    const w = warnInfo(model, clock.t, clock.comp, heightAt(this.pl.x, this.pl.z), this.rt > 0);
+    if (!w.show) {
+      this.clearWarn();
+      return;
+    }
+    events.warn(warnHtml(w));
+    this.warnOn = true;
+    if (w.bucket < this.lastBeep) {
+      this.lastBeep = w.bucket;
+      if (w.bucket < 99) events.tone([880, 880], 0.12, 'square');
+    }
+  }
+
+  private stamp(s: { id: string; title: string; msg: string; tone: readonly number[] }): void {
+    const { stamps, clock, events } = this.cfg;
+    if (!stamps.add({ id: s.id, title: s.title, clock: clock.clockText(), level: this.lv })) return;
+    events.toast(s.msg, 4);
+    events.tone([...s.tone], 0.16);
+  }
+
+  private checkStamps(): void {
+    const { bar, road, size } = this.cfg;
+    if (bar) {
+      const d = this.barDist();
+      if (this.lv < bar.crest - 0.02 && d < size * 0.32) this.stamp(STAMP.barFound);
+      if (this.mode === 'walk' && d < WALK.crestRadius) this.stamp(STAMP.barTop);
+    }
+    if (road && this.lv < road.crest - 0.02 && this.roadDist() < size * ROAD_NEAR) this.stamp(STAMP.roadFound);
+  }
+
+  /** 지금 눌러서 할 수 있는 행동. 없으면 null */
+  evalAct(): ActKind | null {
+    if (this.cfg.clock.skipping || this.uiLock || this.missedOpen) return null;
+    if (this.mode === 'boat') {
+      if (Math.abs(this.boat.v) < WALK.landSpeed && findDry(this.depthAt, this.boat.x, this.boat.z, WALK.landRange)) return 'land';
+      if (this.boat.grounded) return 'push';
+    } else {
+      const d = Math.hypot(this.pl.x - this.boat.x, this.pl.z - this.boat.z);
+      if (d < WALK.boardRange && nearWater(this.depthAt, this.pl.x, this.pl.z, WALK.boardNearWater)) return 'board';
+    }
+    return null;
+  }
+
+  /** 행동 버튼의 글자 */
+  actLabel(k: ActKind | null): string {
+    if (k) return ACT_LABEL[k];
+    return this.mode === 'boat' ? HUD_T.actBoat : HUD_T.actWalk;
+  }
+
+  /** 행동을 한다. 한 일(ActKind)을 돌려주고, 못 하면 null */
+  doAct(): ActKind | null {
+    this.refresh();
+    const k = this.evalAct();
+    if (!k) return null;
+    const { events, model, clock } = this.cfg;
+    const b = this.boat;
+    if (k === 'land') {
+      const p = findDry(this.depthAt, b.x, b.z, WALK.landRange);
+      if (!p) return null;
+      this.pl.x = p.x;
+      this.pl.z = p.z;
+      this.pl.yaw = b.h;
+      this.plAngle = b.h;
+      this.mode = 'walk';
+      // 물이 더 빠져도 뜰 수 있는 깊은 쪽에 닻을 내린다
+      const low = this.rt < 0 ? nextExtreme(model, clock.t, 'low') : null;
+      const fall = low === null ? 0 : Math.max(0, this.lv - level(model, low));
+      const a = findDeep(this.depthAt, b.x, b.z, DRAFT + fall + WALK.anchorMargin, WALK.anchorSearch);
+      const moved = !!a && Math.hypot(a.x - b.x, a.z - b.z) > 1;
+      if (a) {
+        b.x = a.x;
+        b.z = a.z;
+      }
+      b.v = 0;
+      b.anchored = true;
+      events.toast(moved ? WALK_MSG.landedMoved : WALK_MSG.landed, 4);
+      events.tone([392, 523], 0.14);
+    } else if (k === 'board') {
+      const p = findDeep(this.depthAt, this.pl.x, this.pl.z, DRAFT + WALK.boardMargin, WALK.boardSearch) ?? { x: b.x, z: b.z };
+      b.x = p.x;
+      b.z = p.z;
+      b.anchored = false;
+      this.mode = 'boat';
+      this.clearWarn();
+      events.tone([523, 392], 0.14);
+      events.toast(WALK_MSG.boarded);
+    } else {
+      const p = findDeep(this.depthAt, b.x, b.z, DRAFT + WALK.pushMargin, WALK.pushSearch);
+      if (p) {
+        b.push = { x0: b.x, z0: b.z, x1: p.x, z1: p.z, k: 0 };
+        events.toast(BOAT_MSG.pushed);
+      } else {
+        events.toast(BOAT_MSG.pushNone);
+      }
+    }
+    return k;
+  }
+
+  /** '배에서 다시 시작': 물때 놓침 화면을 닫고 배로 돌아온다 */
+  restartFromBoat(): void {
+    this.setMissed(false);
+    this.clearWarn();
+    this.mode = 'boat';
+    this.boat.anchored = false;
+    this.boat.v = 0;
+  }
+
+  /**
+   * 시간을 to(시간)까지 건너뛰어도 되는지. 걷는 중에 밀물 쪽으로 건너뛰면 물이 선 자리까지 차오르므로 막고 알린다.
+   * 막았으면 false.
+   */
+  trySkip(to: number): boolean {
+    if (this.mode !== 'walk') return true;
+    const { model, clock, heightAt, events } = this.cfg;
+    if (!skipBlocked(model, clock.t, to, heightAt(this.pl.x, this.pl.z))) return true;
+    events.toast(WALK_MSG.skipBlocked, 4);
+    return false;
+  }
+}

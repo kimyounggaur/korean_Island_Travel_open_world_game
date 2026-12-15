@@ -1,0 +1,295 @@
+/**
+ * 장소 파일(<권역>.places.json): 배 출발점, 선착장, 관측 지점, 섬 이름표, 섬 카드 구역.
+ *
+ * 약속
+ * - 좌표(x, z)와 길이는 윤곽 파일과 같은 '실제 m'다(원점 = 권역 가운데, +x 동쪽, +z 남쪽).
+ *   게임에서는 높이 지형의 scale(기본 1/4)을 곱해 쓴다. 높이(m)는 곱하지 않는다.
+ * - 방향은 '나침반 방위각(도)'이다: 0 = 북(−z), 90 = 동(+x), 180 = 남(+z), 270 = 서.
+ * - 실제 위도·경도는 어디에도 쓰지 않는다(AGENT_RULES 10).
+ */
+
+export interface PlaceStart {
+  x: number;
+  z: number;
+  /** 배가 바라보는 방위각(도) */
+  heading: number;
+}
+
+export interface Pier {
+  id: string;
+  name: string;
+  /** 뭍 쪽 끝(뿌리) 자리 */
+  x: number;
+  z: number;
+  /** 바다 쪽으로 뻗은 길이(실제 m) */
+  len: number;
+  /** 뿌리에서 바다 쪽으로 뻗는 방위각(도) */
+  dirDeg: number;
+}
+
+export interface Viewpoint {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  /** 사진기가 바라볼 자리 */
+  lookX: number;
+  lookZ: number;
+  /** (선택) 이 물 높이(m) 이하면 썰물 칸. 없으면 '풀등 꼭대기 − 0.4 m' */
+  lowLevel?: number;
+  /** (선택) 이 물 높이(m) 이상이면 밀물 칸. 없으면 +1.5 m */
+  highLevel?: number;
+}
+
+export interface PlaceLabel {
+  name: string;
+  x: number;
+  z: number;
+  /** (선택) 이름표가 땅(또는 바다 0 m)에서 떠 있는 높이(게임 m). 없으면 12 */
+  lift?: number;
+  /** (선택) 'bar'면 모래톱 이름표(작고 모래색). 없으면 'island' */
+  kind?: 'island' | 'bar';
+}
+
+/**
+ * 섬 카드가 열리는 구역: 다각형(섬 윤곽, 모래톱 둘레)과 그 바깥으로 range(실제 m)까지.
+ * 같은 id의 구역이 여러 개여도 된다(예: 목섬 바닷길 = 모래톱 + 목섬).
+ * id는 src/data/island-facts.ts의 카드 id와 같아야 한다(그 검사는 카드 쪽 시험이 한다).
+ */
+export interface CardZone {
+  id: string;
+  /** 구역 둘레에서 이 거리(실제 m) 안이면 카드를 열 수 있다 */
+  range: number;
+  /** 구역 둘레(실제 m, 점 3개 이상) */
+  poly: [number, number][];
+}
+
+export interface Places {
+  format: 'iiv-places';
+  version: 1;
+  /** 이 파일을 어떻게 만들었는지 사람이 읽는 메모(게임은 쓰지 않는다) */
+  notes?: string;
+  start: PlaceStart;
+  piers: Pier[];
+  viewpoints: Viewpoint[];
+  labels: PlaceLabel[];
+  /** (선택) 섬 카드 구역. 없으면 카드는 열리지 않는다 */
+  cards?: CardZone[];
+}
+
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isStr = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
+
+/** 방위각(도) → 지도 위 단위 방향 [dx, dz]. 0 = 북(−z), 90 = 동(+x). */
+export function bearingDir(deg: number): [number, number] {
+  const r = (deg * Math.PI) / 180;
+  return [Math.sin(r), -Math.cos(r)];
+}
+
+/** 두 자리 사이의 방위각(도, 0~360). */
+export function bearingTo(x0: number, z0: number, x1: number, z1: number): number {
+  const d = (Math.atan2(x1 - x0, -(z1 - z0)) * 180) / Math.PI;
+  return (d + 360) % 360;
+}
+
+/**
+ * 방위각(도) → 배 방향(라디안). 배는 앞이 (sin h, cos h)이므로 h = 0이 남쪽(+z)이다(0단계 시안과 같다).
+ */
+export function headingFromBearing(deg: number): number {
+  return Math.PI - (deg * Math.PI) / 180;
+}
+
+/** 선착장의 두 끝 자리: 뿌리와 바다 쪽 끝(같은 단위). */
+export function pierEnds(p: Pier): { x0: number; z0: number; x1: number; z1: number } {
+  const [dx, dz] = bearingDir(p.dirDeg);
+  return { x0: p.x, z0: p.z, x1: p.x + dx * p.len, z1: p.z + dz * p.len };
+}
+
+/**
+ * 서는 자리에서 바라볼 자리가 지형에 가리지 않는지. 눈은 땅(바다는 0 m) 위 eye m, 바라볼 곳은 땅 위 targetUp m.
+ * 둘 사이를 spacing 간격으로 훑어 땅 높이 + margin이 시선보다 높은 곳이 있으면 가린 것으로 본다.
+ * hAt은 좌표와 같은 단위의 땅 높이 함수다.
+ */
+export function canSee(
+  hAt: (x: number, z: number) => number,
+  x: number,
+  z: number,
+  eye: number,
+  tx: number,
+  tz: number,
+  targetUp = 1,
+  margin = 0.5,
+  spacing = 20,
+): boolean {
+  const y0 = Math.max(hAt(x, z), 0) + eye;
+  const y1 = Math.max(hAt(tx, tz), -2) + targetUp;
+  const n = Math.max(8, Math.ceil(Math.hypot(tx - x, tz - z) / spacing));
+  for (let k = 1; k < n; k++) {
+    const t = k / n;
+    if (hAt(x + (tx - x) * t, z + (tz - z) * t) + margin > y0 + (y1 - y0) * t) return false;
+  }
+  return true;
+}
+
+/**
+ * 장소 파일 검사. 문제 문장 목록을 돌려준다(비어 있으면 통과).
+ * size를 주면 좌표가 권역 안(±size/2)인지도 본다(실제 m).
+ */
+export function validatePlaces(p: unknown, opts: { size?: number } = {}): string[] {
+  const e: string[] = [];
+  const o = p as Partial<Places> | null;
+  if (!o || typeof o !== 'object') return ['장소 파일이 객체가 아닙니다'];
+  if (o.format !== 'iiv-places') e.push('format은 "iiv-places"여야 합니다');
+  if (o.version !== 1) e.push('version은 1이어야 합니다');
+  const half = opts.size ? opts.size / 2 : Infinity;
+  const inside = (x: number, z: number) => Math.abs(x) <= half && Math.abs(z) <= half;
+  const dirOk = (d: unknown) => isNum(d) && d >= 0 && d < 360;
+
+  const s = o.start;
+  if (!s || !isNum(s.x) || !isNum(s.z) || !dirOk(s.heading)) e.push('start는 {x, z, heading(0~360 미만)}이어야 합니다');
+  else if (!inside(s.x, s.z)) e.push('start가 권역 밖입니다');
+
+  const ids = new Set<string>();
+  const uniq = (kind: string, id: unknown): boolean => {
+    if (!isStr(id)) {
+      e.push(`${kind}의 id가 비어 있습니다`);
+      return false;
+    }
+    const key = `${kind}:${id}`;
+    if (ids.has(key)) e.push(`${kind} id가 겹칩니다: ${id}`);
+    ids.add(key);
+    return true;
+  };
+
+  if (!Array.isArray(o.piers)) e.push('piers가 목록이 아닙니다');
+  else
+    o.piers.forEach((q, i) => {
+      const tag = `piers[${i}]`;
+      if (!uniq('pier', q?.id)) return;
+      if (!isStr(q.name)) e.push(`${tag}.name이 비어 있습니다`);
+      if (!isNum(q.x) || !isNum(q.z)) e.push(`${tag}의 x, z가 숫자가 아닙니다`);
+      else if (!inside(q.x, q.z)) e.push(`${tag}가 권역 밖입니다`);
+      if (!isNum(q.len) || q.len < 20 || q.len > 400) e.push(`${tag}.len은 20~400 m여야 합니다`);
+      if (!dirOk(q.dirDeg)) e.push(`${tag}.dirDeg는 0 이상 360 미만이어야 합니다`);
+    });
+
+  if (!Array.isArray(o.viewpoints)) e.push('viewpoints가 목록이 아닙니다');
+  else
+    o.viewpoints.forEach((q, i) => {
+      const tag = `viewpoints[${i}]`;
+      if (!uniq('viewpoint', q?.id)) return;
+      if (!isStr(q.name)) e.push(`${tag}.name이 비어 있습니다`);
+      if (![q.x, q.z, q.lookX, q.lookZ].every(isNum)) e.push(`${tag}의 x, z, lookX, lookZ가 숫자가 아닙니다`);
+      else {
+        if (!inside(q.x, q.z) || !inside(q.lookX, q.lookZ)) e.push(`${tag}가 권역 밖입니다`);
+        if (Math.hypot(q.lookX - q.x, q.lookZ - q.z) < 20) e.push(`${tag}: 바라볼 자리가 서는 자리와 너무 가깝습니다(20 m 이상)`);
+      }
+      if (q.lowLevel !== undefined && !isNum(q.lowLevel)) e.push(`${tag}.lowLevel이 숫자가 아닙니다`);
+      if (q.highLevel !== undefined && !isNum(q.highLevel)) e.push(`${tag}.highLevel이 숫자가 아닙니다`);
+      if (isNum(q.lowLevel) && isNum(q.highLevel) && q.lowLevel >= q.highLevel) e.push(`${tag}: lowLevel은 highLevel보다 낮아야 합니다`);
+    });
+
+  if (!Array.isArray(o.labels)) e.push('labels가 목록이 아닙니다');
+  else
+    o.labels.forEach((q, i) => {
+      const tag = `labels[${i}]`;
+      if (!isStr(q?.name)) e.push(`${tag}.name이 비어 있습니다`);
+      if (!isNum(q?.x) || !isNum(q?.z)) e.push(`${tag}의 x, z가 숫자가 아닙니다`);
+      else if (!inside(q.x, q.z)) e.push(`${tag}가 권역 밖입니다`);
+      if (q?.lift !== undefined && (!isNum(q.lift) || q.lift < 0 || q.lift > 200)) e.push(`${tag}.lift는 0~200이어야 합니다`);
+      if (q?.kind !== undefined && q.kind !== 'island' && q.kind !== 'bar') e.push(`${tag}.kind는 "island" 또는 "bar"여야 합니다`);
+    });
+
+  if (o.cards !== undefined) {
+    if (!Array.isArray(o.cards)) e.push('cards가 목록이 아닙니다');
+    else
+      o.cards.forEach((q, i) => {
+        const tag = `cards[${i}]`;
+        if (!isStr(q?.id)) e.push(`${tag}.id가 비어 있습니다`);
+        if (!isNum(q?.range) || q.range < 20 || q.range > 2000) e.push(`${tag}.range는 20~2000 m여야 합니다`);
+        if (!Array.isArray(q?.poly) || q.poly.length < 3) {
+          e.push(`${tag}.poly는 점 3개 이상이어야 합니다`);
+          return;
+        }
+        if (!q.poly.every((v) => Array.isArray(v) && v.length === 2 && isNum(v[0]) && isNum(v[1]))) e.push(`${tag}.poly의 점은 [x, z] 숫자 쌍이어야 합니다`);
+        else if (!q.poly.every((v) => inside(v[0], v[1]))) e.push(`${tag}가 권역 밖입니다`);
+      });
+  }
+  return e;
+}
+
+/** 실제 m 좌표를 게임 좌표로 바꾼다(가로세로만 scale배, 방향·높이 기준은 그대로). */
+export function toGamePlaces(p: Places, scale: number): Places {
+  const k = (v: number) => v * scale;
+  return {
+    ...p,
+    start: { x: k(p.start.x), z: k(p.start.z), heading: p.start.heading },
+    piers: p.piers.map((q) => ({ ...q, x: k(q.x), z: k(q.z), len: k(q.len) })),
+    viewpoints: p.viewpoints.map((q) => ({ ...q, x: k(q.x), z: k(q.z), lookX: k(q.lookX), lookZ: k(q.lookZ) })),
+    labels: p.labels.map((q) => ({ ...q, x: k(q.x), z: k(q.z) })),
+    ...(p.cards ? { cards: p.cards.map((q) => ({ ...q, range: k(q.range), poly: q.poly.map(([x, z]): [number, number] => [k(x), k(z)]) })) } : {}),
+  };
+}
+
+/** 점(x, z)에서 다각형까지의 거리. 안쪽이면 0. */
+export function distToPoly(poly: [number, number][], x: number, z: number): number {
+  let inside = false;
+  let best = Infinity;
+  for (let a = 0, b = poly.length - 1; a < poly.length; b = a++) {
+    const [ax, az] = poly[a];
+    const [bx, bz] = poly[b];
+    if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) inside = !inside;
+    const ex = ax - bx;
+    const ez = az - bz;
+    const len2 = ex * ex + ez * ez;
+    const u = len2 ? Math.max(0, Math.min(1, ((x - bx) * ex + (z - bz) * ez) / len2)) : 0;
+    best = Math.min(best, Math.hypot(x - (bx + ex * u), z - (bz + ez * u)));
+  }
+  return inside ? 0 : best;
+}
+
+/**
+ * 지금 자리에서 열 수 있는 섬 카드: 구역 둘레까지의 거리가 range 이하인 것 중 가장 가까운 것.
+ * 거리가 같으면 목록에서 앞선 것. (cards와 x, z는 같은 단위)
+ */
+export function nearestCard(cards: readonly CardZone[] | undefined, x: number, z: number): { id: string; dist: number } | null {
+  let best: { id: string; dist: number } | null = null;
+  for (const c of cards ?? []) {
+    const d = distToPoly(c.poly, x, z);
+    if (d <= c.range && (!best || d < best.dist)) best = { id: c.id, dist: d };
+  }
+  return best;
+}
+
+/** 타원(윤곽 파일의 모래톱 모양과 같은 회전 규칙)을 n각형으로 바꾼다. 카드 구역을 만들 때 쓴다. */
+export function ellipsePoly(cx: number, cz: number, rx: number, rz: number, rotDeg: number, n = 40): [number, number][] {
+  const a = (rotDeg * Math.PI) / 180;
+  const out: [number, number][] = [];
+  for (let i = 0; i < n; i++) {
+    const t = (i / n) * Math.PI * 2;
+    const lx = rx * Math.cos(t);
+    const lz = rz * Math.sin(t);
+    out.push([Math.round(cx + lx * Math.cos(a) - lz * Math.sin(a)), Math.round(cz + lx * Math.sin(a) + lz * Math.cos(a))]);
+  }
+  return out;
+}
+
+/**
+ * 브라우저에서 base(예: '/terrain/ijak')의 .places.json을 읽는다.
+ * 파일이 없거나 틀리면 null을 돌려준다(장소가 없어도 바다는 보여야 한다).
+ */
+export async function loadPlaces(base: string, size?: number): Promise<Places | null> {
+  try {
+    const r = await fetch(`${base}.places.json`);
+    if (!r.ok) return null;
+    const j: unknown = await r.json();
+    const errs = validatePlaces(j, { size });
+    if (errs.length) {
+      console.warn('장소 파일에 문제가 있어 쓰지 않습니다:', errs);
+      return null;
+    }
+    return j as Places;
+  } catch {
+    return null;
+  }
+}

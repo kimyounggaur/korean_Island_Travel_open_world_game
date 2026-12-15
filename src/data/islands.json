@@ -1,0 +1,12 @@
+{
+  "format": "iiv-islands",
+  "version": 1,
+  "asOf": null,
+  "islands": {
+    "daeijak": { "intro": [], "sights": [], "photo": null },
+    "soijak": { "intro": [], "sights": [], "photo": null },
+    "seungbong": { "intro": [], "sights": [], "photo": null },
+    "pul-deung": { "intro": [], "sights": [], "photo": null },
+    "mokseom-road": { "intro": [], "sights": [], "photo": null }
+  }
+}

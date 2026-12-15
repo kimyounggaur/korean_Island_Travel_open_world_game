@@ -1,0 +1,36 @@
+{
+  "name": "incheon-island-voyage",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run test && npm run build && npm run audit:dist",
+    "audit:dist": "tsx scripts/audit-dist.ts",
+    "e2e": "playwright test",
+    "terrain:build": "tsx scripts/build-terrain.ts",
+    "tide:fetch": "tsx scripts/fetch-tide.ts",
+    "tide:fit": "tsx scripts/fit-tide.ts",
+    "tide:start": "tsx scripts/tide-start.ts",
+    "tour:fetch": "tsx scripts/fetch-tour.ts"
+  },
+  "dependencies": {
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "22.20.8",
+    "@types/three": "0.180.0",
+    "tsx": "4.23.16",
+    "typescript": "6.0.3",
+    "vite": "7.3.8",
+    "vitest": "5.1.2"
+  }
+}

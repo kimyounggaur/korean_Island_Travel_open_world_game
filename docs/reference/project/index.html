@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>인천 섬항해록 · 1단계 데모(만드는 중)</title>
+<meta name="description" content="물때를 읽으며 인천의 섬을 여행하는 3D 게임의 1단계 데모. 개인이 만든 비영리 게임입니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=IBM+Plex+Sans+KR:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<canvas id="view" aria-label="바다 3D 화면"></canvas>
+<div class="hud" id="hud">
+  <section id="tide" class="card" aria-label="물때 시계">
+    <div class="lv"><div><div class="lab">물 높이</div><div id="tnum">+0.0 m</div></div><div id="tst"></div></div>
+    <canvas id="tchart" aria-hidden="true"></canvas>
+    <div class="meta"><span id="tclock">07:00</span><span id="tphase">사리 무렵</span><span id="tcomp">1분 = 바다 1시간</span></div>
+    <div id="tnext"></div>
+    <div class="skip"><button class="btn" id="skLow" type="button" aria-label="썰물 때까지 시간 건너뛰기"><svg viewBox="0 0 24 24"><path d="M5 6l7 6-7 6M13 6l7 6-7 6"/></svg>썰물로</button><button class="btn" id="skHigh" type="button" aria-label="밀물 때까지 시간 건너뛰기"><svg viewBox="0 0 24 24"><path d="M5 6l7 6-7 6M13 6l7 6-7 6"/></svg>밀물로</button></div>
+  </section>
+  <div id="tools">
+    <button class="ib" id="bSettings" type="button" aria-label="설정 열기"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+  </div>
+  <div id="msgs"><div id="toast" class="card" role="status" aria-live="polite"></div><div id="warn" role="alert"></div></div>
+  <div id="perf" class="card"></div>
+</div>
+
+<div id="start" class="overlay on" role="dialog" aria-labelledby="stT">
+  <div class="in">
+    <span class="tag">1단계 데모 · 만드는 중</span>
+    <h1 id="stT">물이 빠지면,<br>바다 한가운데 길이 생깁니다</h1>
+    <p>지금은 뼈대 단계입니다. 화면을 끌어 바다를 둘러보고, "썰물로"를 눌러 물이 빠지는 모습을 보세요.</p>
+    <div class="note">개인이 만든 비영리 게임입니다. 등장하는 기관의 공식 콘텐츠가 아닙니다. 게임의 섬, 물때, 거리는 실제와 다릅니다. 실제 방문은 물때표와 현장 안내를 따르세요.</div>
+    <button id="go" type="button">바다 보기</button>
+  </div>
+</div>
+
+<aside class="sheet" id="settings" aria-label="설정" aria-hidden="true">
+  <header><h2>설정</h2><button class="x" type="button" data-close aria-label="닫기">✕</button></header>
+  <h3>시간 압축</h3>
+  <div class="seg" id="segComp"><button data-v="30" type="button">30배</button><button data-v="60" type="button">60배</button><button data-v="120" type="button">120배</button></div>
+  <p id="compNote" class="small"></p>
+  <h3>물때 맞추기</h3>
+  <div class="two"><button class="btn" id="toSpring" type="button">사리 무렵으로</button><button class="btn" id="toNeap" type="button">조금 무렵으로</button></div>
+  <p class="small">사리는 물이 크게 드나드는 때, 조금은 작게 드나드는 때입니다.</p>
+  <h3>보기</h3>
+  <div class="row"><span>성능 보기</span><button class="tg" id="tgPerf" role="switch" aria-checked="false" aria-label="성능 보기"></button></div>
+  <h3>다시 하기</h3>
+  <button class="btn" id="restart" type="button" style="width:100%">처음 물때부터 다시</button>
+</aside>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

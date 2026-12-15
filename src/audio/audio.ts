@@ -1,0 +1,226 @@
+/**
+ * 게임 소리(Web Audio). 첫 누름(터치·클릭·키) 뒤에만 켜진다: 브라우저가 그 전에는 소리를 허락하지 않는다.
+ * 소리를 끄면 전체 크기를 0으로 한다. 컴퓨터나 폰이 소리를 못 내거나 켜지 못해도 놀이는 그대로 된다(모든 호출이 조용히 넘어간다).
+ * 아이폰은 무음 스위치가 켜져 있으면 들리지 않을 수 있다(설정 화면에 안내).
+ */
+import { MASTER_GAIN, seaNoise, shutterNoise, toneNotes } from './synth';
+
+/** 시험에서 바꿔 끼울 수 있게 Web Audio 중 쓰는 부분만 적은 모양 */
+export interface AudioParamLike {
+  value: number;
+  setValueAtTime(v: number, t: number): unknown;
+  linearRampToValueAtTime(v: number, t: number): unknown;
+  exponentialRampToValueAtTime(v: number, t: number): unknown;
+  setTargetAtTime(v: number, t: number, tc: number): unknown;
+}
+export interface NodeLike {
+  connect(n: unknown): unknown;
+}
+export interface GainLike extends NodeLike {
+  gain: AudioParamLike;
+}
+export interface OscLike extends NodeLike {
+  type: string;
+  frequency: { value: number };
+  start(t?: number): void;
+  stop(t?: number): void;
+}
+export interface BufLike {
+  getChannelData(ch: number): Float32Array;
+}
+export interface SrcLike extends NodeLike {
+  buffer: unknown;
+  loop: boolean;
+  start(t?: number): void;
+}
+export interface CtxLike {
+  readonly currentTime: number;
+  readonly sampleRate: number;
+  readonly state: string;
+  readonly destination: unknown;
+  createGain(): GainLike;
+  createOscillator(): OscLike;
+  createBuffer(ch: number, len: number, rate: number): BufLike;
+  createBufferSource(): SrcLike;
+  createBiquadFilter(): NodeLike & { type: string; frequency: { value: number } };
+  resume(): Promise<void>;
+  suspend(): Promise<void>;
+}
+
+export type CtxFactory = () => CtxLike | null;
+
+const defaultFactory: CtxFactory = () => {
+  try {
+    const w = window as unknown as { AudioContext?: new () => CtxLike; webkitAudioContext?: new () => CtxLike };
+    const C = w.AudioContext ?? w.webkitAudioContext;
+    return C ? new C() : null;
+  } catch {
+    return null;
+  }
+};
+
+export class GameAudio {
+  private ctx: CtxLike | null = null;
+  private master: GainLike | null = null;
+  private waveG: GainLike | null = null;
+  private on: boolean;
+  private tried = false;
+
+  constructor(
+    enabled = true,
+    private readonly factory: CtxFactory = defaultFactory,
+  ) {
+    this.on = enabled;
+  }
+
+  /** 소리가 켜져 있나(설정) */
+  get enabled(): boolean {
+    return this.on;
+  }
+
+  /** 소리를 낼 준비가 됐나(첫 누름 뒤 + 켜는 데 성공) */
+  get ready(): boolean {
+    return this.ctx !== null;
+  }
+
+  get state(): string {
+    return this.ctx?.state ?? 'none';
+  }
+
+  /** 지금 전체 크기(시험·표시용) */
+  get masterGain(): number {
+    return this.master?.gain.value ?? 0;
+  }
+
+  /** 첫 누름에서 부른다. 이미 켰거나 켜지 못하면 아무 일도 없다. */
+  unlock(): void {
+    if (this.tried && !this.ctx) return;
+    if (this.ctx) {
+      if (this.on && this.ctx.state === 'suspended') void this.ctx.resume().catch(() => undefined);
+      return;
+    }
+    this.tried = true;
+    let c: CtxLike | null = null;
+    try {
+      c = this.factory();
+    } catch {
+      c = null;
+    }
+    if (!c) return;
+    try {
+      const master = c.createGain();
+      master.gain.value = this.on ? MASTER_GAIN : 0;
+      master.connect(c.destination);
+      // 파도 소리: 2초짜리 잡음을 되풀이하고 낮은 소리만 통과
+      const len = Math.floor(c.sampleRate * 2);
+      const buf = c.createBuffer(1, len, c.sampleRate);
+      buf.getChannelData(0).set(seaNoise(len));
+      const src = c.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const f = c.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = 650;
+      const waveG = c.createGain();
+      waveG.gain.value = 0;
+      src.connect(f);
+      f.connect(waveG);
+      waveG.connect(master);
+      src.start();
+      this.ctx = c;
+      this.master = master;
+      this.waveG = waveG;
+      if (c.state === 'suspended') void c.resume().catch(() => undefined);
+    } catch {
+      this.ctx = null;
+      this.master = null;
+      this.waveG = null;
+    }
+  }
+
+  /** 소리를 켜고 끈다(설정). 끄면 전체 크기가 0이 된다. */
+  setEnabled(v: boolean): void {
+    this.on = v;
+    if (this.master && this.ctx) {
+      this.master.gain.setTargetAtTime(v ? MASTER_GAIN : 0, this.ctx.currentTime, 0.03);
+      this.master.gain.value = v ? MASTER_GAIN : 0;
+      if (v && this.ctx.state === 'suspended') void this.ctx.resume().catch(() => undefined);
+    }
+  }
+
+  /** 알림음: 음 높이(Hz) 목록을 차례로 */
+  tone(freqs: readonly number[], dur = 0.18, type: 'sine' | 'square' | 'triangle' = 'sine', vol = 0.16): void {
+    const c = this.ctx;
+    const m = this.master;
+    if (!c || !m || !this.on) return;
+    try {
+      const now = c.currentTime;
+      for (const n of toneNotes(freqs, dur, vol)) {
+        const o = c.createOscillator();
+        const g = c.createGain();
+        o.type = type;
+        o.frequency.value = n.freq;
+        const st = now + n.start;
+        g.gain.setValueAtTime(0, st);
+        g.gain.linearRampToValueAtTime(n.vol, st + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, st + n.dur);
+        o.connect(g);
+        g.connect(m);
+        o.start(st);
+        o.stop(st + n.dur + 0.05);
+      }
+    } catch {
+      /* 소리가 안 나도 놀이는 계속 */
+    }
+  }
+
+  /** 찰칵 */
+  shutter(): void {
+    const c = this.ctx;
+    const m = this.master;
+    if (!c || !m || !this.on) return;
+    try {
+      const len = Math.floor(c.sampleRate * 0.06);
+      const b = c.createBuffer(1, len, c.sampleRate);
+      b.getChannelData(0).set(shutterNoise(len));
+      const n = c.createBufferSource();
+      n.buffer = b;
+      n.loop = false;
+      const g = c.createGain();
+      g.gain.value = 0.25;
+      n.connect(g);
+      g.connect(m);
+      n.start();
+    } catch {
+      /* 소리가 안 나도 놀이는 계속 */
+    }
+  }
+
+  /** 파도 소리 크기(0~1). 물가 가까이일수록 크게 */
+  setWave(level: number): void {
+    if (!this.ctx || !this.waveG) return;
+    this.waveG.gain.setTargetAtTime(Math.max(0, level), this.ctx.currentTime, 0.4);
+  }
+
+  /** 화면이 가려지면 소리를 멈추고, 돌아오면 켠다 */
+  setHidden(hidden: boolean): void {
+    const c = this.ctx;
+    if (!c) return;
+    if (hidden) void c.suspend().catch(() => undefined);
+    else if (this.on) void c.resume().catch(() => undefined);
+  }
+}
+
+/** 첫 누름(터치·클릭·키)에서 한 번만 f를 부르고 듣기를 그만둔다. 돌려주는 함수로 미리 그만둘 수도 있다. */
+export function onFirstGesture(target: Pick<Window, 'addEventListener' | 'removeEventListener'>, f: () => void): () => void {
+  const evs = ['pointerdown', 'touchend', 'keydown', 'click'] as const;
+  const stop = () => {
+    for (const e of evs) target.removeEventListener(e, handler, true);
+  };
+  const handler = () => {
+    stop();
+    f();
+  };
+  for (const e of evs) target.addEventListener(e, handler, true);
+  return stop;
+}

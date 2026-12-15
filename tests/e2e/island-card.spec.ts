@@ -1,0 +1,200 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// 9단계: 섬 가까이 가면 '섬 카드' 단추가 생기고, 카드에 등급·소개·안전 문구가 보이며, 정보 화면에 자료 출처가 있다.
+// 관광공사 자료는 아직 받지 않았으므로(키가 있어야 받는다) 소개 자리는 '비어 있음' 안내다.
+type Iiv = {
+  ready: boolean;
+  clock: { t: number; comp: number };
+  setT: (t: number) => void;
+  scale: number;
+  nearCard: () => string | null;
+  play: { boat: { x: number; z: number; v: number }; refresh: () => void };
+};
+
+function watchErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    const loc = m.location()?.url ?? '';
+    if (/fonts\.(googleapis|gstatic)\.com/.test(loc) || /Failed to load resource/.test(m.text())) return;
+    errors.push(m.text());
+  });
+  return errors;
+}
+
+async function openGame(page: Page): Promise<void> {
+  await page.goto('/');
+  await page.waitForFunction(() => (window.__iiv as Iiv | undefined)?.ready === true);
+  await page.locator('#go').click();
+  await expect(page.locator('#start')).toBeHidden();
+}
+
+/** 시간을 멈추고 배를 실제 m 자리(장소 파일과 같은 단위)로 옮긴다 */
+async function moveBoat(page: Page, realX: number, realZ: number): Promise<void> {
+  await page.evaluate(
+    ([x, z]) => {
+      const q = window.__iiv as unknown as Iiv;
+      q.clock.comp = 0;
+      q.play.boat.x = x * q.scale;
+      q.play.boat.z = z * q.scale;
+      q.play.boat.v = 0;
+    },
+    [realX, realZ],
+  );
+}
+
+const shot = (page: Page, name: string) => page.screenshot({ path: `test-results/screens/${name}.png` });
+
+test('시작 자리에서 섬 카드 단추가 보이고, 열면 등급·안내·안전 문구가 있고, 닫을 수 있다', async ({ page }, info) => {
+  const errors = watchErrors(page);
+  await openGame(page);
+  const b = page.locator('#bCard');
+  await expect(b).toBeVisible();
+  await expect(b).toHaveClass(/new/);
+  // 가까워진 카드를 한 번 알려 준다
+  await expect(page.locator('#toast')).toContainText('가까이 왔어요');
+  const id = await page.evaluate(() => (window.__iiv as unknown as Iiv).nearCard());
+  expect(['daeijak', 'pul-deung']).toContain(id);
+
+  await b.click();
+  const sheet = page.locator('#islandCard');
+  await expect(sheet).toHaveClass(/open/);
+  await expect(page.locator('#cardT')).toHaveText(id === 'daeijak' ? '대이작도' : '풀등');
+  const body = page.locator('#cardBody');
+  await expect(body.locator('.chip')).toHaveText(id === 'daeijak' ? '① 걷는 섬' : '③ 물때에 걷는 곳');
+  await expect(body).toContainText('관광정보를 아직 받지 않아');
+  await expect(body).toContainText('게임의 섬 모양, 물때, 거리는 실제와 다릅니다');
+  await expect(body).toContainText('풀등 일대는 해양보호구역입니다. 생물과 모래를 가져가지 마세요.');
+  await expect(body.locator('img')).toHaveCount(0); // 자료가 없으면 사진도 없다
+  await expect(b).not.toHaveClass(/new/); // 열어 보면 새 표시가 사라진다
+  await page.waitForTimeout(400);
+  await shot(page, `card-open-${info.project.name}`);
+
+  await page.locator('#islandCard [data-close]').click();
+  await expect(sheet).not.toHaveClass(/open/);
+  expect(errors).toEqual([]);
+});
+
+test('가까운 섬마다 카드가 바뀌고, 멀리 가면 단추가 사라진다', async ({ page }) => {
+  const errors = watchErrors(page);
+  await openGame(page);
+  const b = page.locator('#bCard');
+  const near = () => page.evaluate(() => (window.__iiv as unknown as Iiv).nearCard());
+
+  // 승봉도 남쪽 바다(해안에서 160 m 안팎): 걷는 섬, 안전 문구 상자는 없다
+  await moveBoat(page, 3275, 300);
+  await expect.poll(near).toBe('seungbong');
+  await b.click();
+  await expect(page.locator('#cardT')).toHaveText('승봉도');
+  await expect(page.locator('#cardBody .chip')).toHaveText('① 걷는 섬');
+  await expect(page.locator('#cardBody .callout')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#islandCard')).not.toHaveClass(/open/);
+
+  // 풀등 한가운데: 보호구역·물때·해경 요령이 모두 있다
+  await moveBoat(page, -290, 1090);
+  await expect.poll(near).toBe('pul-deung');
+  await b.click();
+  await expect(page.locator('#cardT')).toHaveText('풀등');
+  await expect(page.locator('#cardBody .chip')).toHaveText('③ 물때에 걷는 곳');
+  const body = page.locator('#cardBody');
+  await expect(body).toContainText('풀등은 썰물 때만 드러납니다. 물때를 확인하고, 안개가 끼면 일행과 떨어지지 마세요.');
+  await expect(body).toContainText('해양경찰의 갯벌 사고 예방 요령(요지)');
+  await expect(body).toContainText('혼자 가지 않습니다.');
+  await expect(body).toContainText('출입금지 구역에 들어가지 않습니다.');
+  await page.keyboard.press('Escape');
+
+  // 목섬 바닷길
+  await moveBoat(page, 3075, -1377);
+  await expect.poll(near).toBe('mokseom-road');
+  await b.click();
+  await expect(page.locator('#cardT')).toHaveText('목섬 바닷길');
+  await expect(page.locator('#cardBody')).toContainText('해양경찰의 갯벌 사고 예방 요령(요지)');
+  await expect(page.locator('#cardBody')).not.toContainText('해양보호구역');
+  await page.locator('#islandCard [data-close]').click();
+
+  // 섬에서 멀리 떨어진 바다: 단추가 사라진다
+  await moveBoat(page, 4500, 4500);
+  await expect.poll(near).toBeNull();
+  await expect(b).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test('C 키로 섬 카드를 열고 닫는다(컴퓨터)', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', '키보드 시험은 컴퓨터 화면에서만');
+  await openGame(page);
+  await expect(page.locator('#bCard')).toBeVisible();
+  await page.keyboard.press('c');
+  await expect(page.locator('#islandCard')).toHaveClass(/open/);
+  await page.keyboard.press('c');
+  await expect(page.locator('#islandCard')).not.toHaveClass(/open/);
+});
+
+test('정보 화면: 비영리 고지, 실제와 다름, 자료 출처, 글꼴 라이선스', async ({ page }, info) => {
+  const errors = watchErrors(page);
+  await openGame(page);
+  await page.locator('#bSettings').click();
+  await expect(page.locator('#settings')).toHaveClass(/open/);
+  await page.locator('#bAbout').click();
+  const about = page.locator('#about');
+  await expect(about).toHaveClass(/open/);
+  await expect(page.locator('#settings')).not.toHaveClass(/open/);
+  const t = page.locator('#aboutBody');
+  await expect(t).toContainText('개인이 만든 비영리 게임입니다. 등장하는 기관의 공식 콘텐츠가 아닙니다.');
+  await expect(t).toContainText('게임의 섬, 물때, 거리는 실제와 다릅니다. 실제 방문은 물때표와 현장 안내를 따르세요.');
+  await expect(t).toContainText('결제, 광고, 로그인이 없고 개인정보를 모으지 않습니다');
+  await expect(t.locator('.src li')).toHaveCount(5);
+  await expect(t).toContainText('한국학중앙연구원 한국민족문화대백과');
+  await expect(t).toContainText('Do Hyeon, IBM Plex Sans KR');
+  await expect(t).toContainText('SIL Open Font License');
+  // 받지 않은 자료를 받은 것처럼 적지 않는다
+  await expect(t).toContainText('지금의 물때는 연습용 모형입니다');
+  await expect(t).not.toContainText('TideBED');
+  await expect(t).not.toContainText('이용허락 범위 제한 없음');
+  await page.waitForTimeout(400);
+  await shot(page, `about-${info.project.name}`);
+  await page.locator('#about [data-close]').click();
+  await expect(about).not.toHaveClass(/open/);
+  expect(errors).toEqual([]);
+});
+
+test('사진 주소가 막혀도 카드가 깨지지 않는다(사진 칸만 사라진다)', async ({ page }) => {
+  await openGame(page);
+  const left = await page.evaluate(async () => {
+    const path = '/src/ui/island-card.ts'; // 개발 서버가 그대로 내주는 모듈 주소(타입 검사는 따라가지 않는다)
+    const m = await import(/* @vite-ignore */ path);
+    const title = document.createElement('h2');
+    const body = document.createElement('div');
+    document.body.append(title, body);
+    const empty = { intro: [], sights: [], photo: null };
+    const file = {
+      format: 'iiv-islands',
+      version: 1,
+      asOf: '2026년 12월',
+      islands: {
+        daeijak: { intro: ['시험용 소개 문장입니다.'], sights: [{ name: '시험 곳', type: 12 }], photo: { url: 'https://example.invalid/a.jpg', kogl: 1, title: '시험 사진' } },
+        soijak: empty,
+        seungbong: empty,
+        'pul-deung': empty,
+        'mokseom-road': empty,
+      },
+    };
+    const ui = new m.IslandCardUi(file, title, body);
+    ui.render('daeijak');
+    const before = body.querySelectorAll('figure').length;
+    await new Promise<void>((res) => {
+      const t0 = performance.now();
+      const id = setInterval(() => {
+        if (!body.querySelector('figure') || performance.now() - t0 > 8000) {
+          clearInterval(id);
+          res();
+        }
+      }, 50);
+    });
+    return { before, after: body.querySelectorAll('figure').length, intro: body.textContent?.includes('시험용 소개 문장입니다.') ?? false };
+  });
+  expect(left.before).toBe(1);
+  expect(left.after).toBe(0);
+  expect(left.intro).toBe(true);
+});

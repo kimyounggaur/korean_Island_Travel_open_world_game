@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>섬항해록 물때 시안</title>
+<meta name="claude:search" content="물때를 시험하는 3D 연습용 바다 게임 시안. 배를 몰아 썰물에 드러나는 모래톱에 내려서고, 물이 돌아오기 전에 배로 돌아온다. 물때 시계, 같은 자리에서 찍는 썰물·밀물 짝 사진, 시간 압축과 축척을 바꾸는 설정이 있다. 청록 바다와 모래빛 화면의 항해 탐험 게임, 조수 시뮬레이터.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=IBM+Plex+Sans+KR:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--deep:#062a33;--sea:#0d5b6b;--sand:#f3ddb0;--ink:#fff8ea;--coral:#ff6a3d;--card:rgba(5,34,42,.8);--line:rgba(243,221,176,.32);--muted:rgba(255,248,234,.72)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;word-break:keep-all;overflow-wrap:break-word;overflow:hidden;background:var(--deep);color:var(--ink);font:15px/1.45 "IBM Plex Sans KR",system-ui,sans-serif;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+h1,h2,h3,.dh{font-family:"Do Hyeon","IBM Plex Sans KR",sans-serif;font-weight:400;margin:0}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+button:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.min.js"}}</script>
+</head>
+<body>
+<style>
+#view{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.hud{position:fixed;inset:0;pointer-events:none}
+.hud>*{pointer-events:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.btn{background:rgba(243,221,176,.12);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-height:44px;font-size:13px;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.btn:active{background:rgba(243,221,176,.25)}
+.btn svg,.ib svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#tide{position:absolute;left:max(10px,env(safe-area-inset-left));top:max(10px,env(safe-area-inset-top));width:244px;padding:10px 12px}
+#tide .lv{display:flex;align-items:baseline;gap:8px;justify-content:space-between}
+#tide .lab{font-size:12px;color:var(--muted)}
+#tnum{font:34px/1 "Do Hyeon",sans-serif;font-variant-numeric:tabular-nums}
+#tst{font-size:13px;display:flex;align-items:center;gap:4px;white-space:nowrap}
+#tst svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.4}
+#tchart{width:100%;height:58px;display:block;margin:6px 0 4px}
+#tide .meta{font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#tnext{font-size:12px;color:var(--muted);margin-top:2px}
+#tide .skip{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}
+#tools{position:absolute;right:max(10px,env(safe-area-inset-right));top:max(10px,env(safe-area-inset-top));display:flex;gap:8px}
+.ib{width:46px;height:46px;border-radius:12px;display:grid;place-items:center;background:var(--card);border:1px solid var(--line);position:relative}
+.ib b{position:absolute;right:-3px;top:-3px;min-width:18px;height:18px;border-radius:9px;background:var(--coral);color:#2a0d02;font-size:11px;line-height:18px;padding:0 4px;display:none}
+.ib b.on{display:block}
+#acts{position:absolute;right:max(14px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));display:grid;gap:10px;justify-items:end}
+#act{min-width:112px;height:64px;padding:0 16px;border-radius:18px;background:var(--coral);color:#2a0d02;font:22px/1 "Do Hyeon",sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.3)}
+#act[disabled]{background:rgba(5,34,42,.55);color:rgba(255,248,234,.45);box-shadow:none;border:1px solid var(--line)}
+#shot,#viewb{height:50px;padding:0 14px;border-radius:14px;background:var(--card);border:1px solid var(--line);font-size:14px;display:inline-flex;align-items:center;gap:8px}
+#shot.obs{background:var(--sand);color:#3b2a0b;border-color:transparent;font-weight:600}
+#shot svg,#viewb svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#stick{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:max(16px,env(safe-area-inset-bottom));width:150px;height:150px;border-radius:50%;background:rgba(5,34,42,.35);border:1px solid var(--line);display:none;touch-action:none}
+#knob{position:absolute;left:50%;top:50%;width:62px;height:62px;margin:-31px;border-radius:50%;background:rgba(243,221,176,.85);box-shadow:0 4px 12px rgba(0,0,0,.3)}
+.coarse #stick{display:block}
+.coarse #keys{display:none}
+#keys{position:absolute;left:50%;transform:translateX(-50%);bottom:max(14px,env(safe-area-inset-bottom));font-size:12.5px;padding:7px 14px;color:var(--muted);white-space:nowrap}
+#msgs{position:absolute;left:50%;transform:translateX(-50%);top:max(12px,env(safe-area-inset-top));width:min(92vw,460px);display:flex;flex-direction:column;gap:8px;pointer-events:none;z-index:6}
+#toast{padding:10px 14px;text-align:center;font-size:14px;opacity:0;transition:opacity .25s;pointer-events:none}
+#toast.on{opacity:1}
+#warn{order:-1;padding:12px 14px;border-radius:14px;background:var(--coral);color:#2a0d02;font-weight:600;font-size:14px;display:none;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+#warn.on{display:block}
+#warn big{display:block;font:20px/1.2 "Do Hyeon",sans-serif;margin-bottom:2px}
+#perf{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(max(14px,env(safe-area-inset-bottom)) + 44px);font-size:12px;padding:6px 10px;display:none;font-variant-numeric:tabular-nums;width:max-content;max-width:min(94vw,520px);text-align:center}
+#perf.on{display:block}
+@media (max-width:620px){#perf{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 248px);max-width:calc(100vw - 24px)}}
+@media (max-height:480px){#perf{max-width:min(46vw,420px);bottom:max(8px,env(safe-area-inset-bottom))}}
+@media (max-width:560px){#tide{width:206px;padding:8px 10px}#tnum{font-size:28px}#tchart{height:46px}#tnext{display:none}}
+@media (max-height:480px){#tide{width:212px;padding:7px 10px}#tnum{font-size:24px}#tchart{height:34px;margin:3px 0}#tnext,#tide .meta span+span{display:none}#tide .skip{margin-top:5px}#tide .btn{min-height:36px;padding:4px 8px}#act{height:54px;min-width:96px;font-size:19px}#shot,#viewb{height:42px}#stick{width:124px;height:124px}#knob{width:52px;height:52px;margin:-26px}}
+</style>
+<canvas id="view" aria-label="연습용 바다 3D 화면"></canvas>
+<div class="hud" id="hud">
+  <section id="tide" class="card" aria-label="물때 시계">
+    <div class="lv"><div><div class="lab">물 높이</div><div id="tnum">+0.0 m</div></div><div id="tst"></div></div>
+    <canvas id="tchart" aria-hidden="true"></canvas>
+    <div class="meta"><span id="tclock">07:00</span><span id="tphase">사리 무렵</span><span id="tcomp">1분 = 바다 1시간</span></div>
+    <div id="tnext"></div>
+    <div class="skip"><button class="btn" id="skLow" type="button" aria-label="썰물 때까지 시간 건너뛰기"><svg viewBox="0 0 24 24"><path d="M5 6l7 6-7 6M13 6l7 6-7 6"/></svg>썰물로</button><button class="btn" id="skHigh" type="button" aria-label="밀물 때까지 시간 건너뛰기"><svg viewBox="0 0 24 24"><path d="M5 6l7 6-7 6M13 6l7 6-7 6"/></svg>밀물로</button></div>
+  </section>
+  <div id="tools">
+    <button class="ib" id="bJournal" type="button" aria-label="항해록 열기"><svg viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/></svg><b id="jBadge">0</b></button>
+    <button class="ib" id="bSettings" type="button" aria-label="설정 열기"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+  </div>
+  <div id="msgs"><div id="toast" class="card" role="status" aria-live="polite"></div><div id="warn" role="alert"></div></div>
+  <div id="perf" class="card"></div>
+  <div id="stick" aria-hidden="true"><div id="knob"></div></div>
+  <div id="acts">
+    <button id="viewb" type="button" aria-label="시점 바꾸기"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span id="viewl">높이 보기</span></button>
+    <button id="shot" type="button"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span id="shotl">사진</span></button>
+    <button id="act" type="button" disabled>—</button>
+  </div>
+  <div id="keys" class="card">W A S D·방향키 이동 · E 내리기/오르기 · F 사진 · V 시점 · J 항해록 · 화면 끌기 둘러보기</div>
+</div>
+
+<style>
+.overlay{position:fixed;inset:0;display:none;z-index:20}
+.overlay.on{display:grid}
+#start{place-items:end center;background:linear-gradient(180deg,rgba(6,42,51,0) 0%,rgba(6,42,51,.35) 38%,rgba(6,42,51,.94) 72%);padding:24px max(18px,env(safe-area-inset-right)) max(26px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left))}
+#start .in{width:min(560px,100%)}
+#start .tag{display:inline-block;background:var(--sand);color:#3b2a0b;border-radius:999px;padding:4px 12px;font-size:13px;font-weight:600;margin-bottom:10px}
+#start h1{font-size:clamp(34px,8vw,50px);line-height:1.05;margin-bottom:12px}
+#start p{margin:0 0 10px;font-size:16px;color:var(--ink);max-width:62ch}
+#start ul{margin:0 0 12px;padding-left:18px;color:var(--muted);font-size:14.5px}
+#start li{margin:3px 0}
+#start .note{font-size:13px;color:var(--muted);border-left:3px solid var(--coral);padding:4px 0 4px 10px;margin:12px 0 16px}
+#go{width:100%;max-width:340px;height:58px;border-radius:16px;background:var(--coral);color:#2a0d02;font:24px/1 "Do Hyeon",sans-serif;box-shadow:0 8px 22px rgba(0,0,0,.35)}
+#missed{place-items:center;background:rgba(3,20,26,.82);padding:20px}
+#missed .in{max-width:420px;text-align:center}
+#missed h2{font-size:30px;margin-bottom:8px;color:var(--sand)}
+#missed p{color:var(--muted);margin:0 0 18px}
+.big{height:54px;padding:0 22px;border-radius:14px;background:var(--coral);color:#2a0d02;font:21px/1 "Do Hyeon",sans-serif}
+#finder{background:transparent;place-items:center;pointer-events:none}
+#frame{position:absolute;border:2px solid rgba(255,248,234,.9);border-radius:6px;box-shadow:0 0 0 200vmax rgba(2,16,20,.5)}
+#frame i{position:absolute;inset:0;background:linear-gradient(rgba(255,248,234,.22),rgba(255,248,234,.22)) 33.3% 0/1px 100% no-repeat,linear-gradient(rgba(255,248,234,.22),rgba(255,248,234,.22)) 66.6% 0/1px 100% no-repeat,linear-gradient(rgba(255,248,234,.22),rgba(255,248,234,.22)) 0 33.3%/100% 1px no-repeat,linear-gradient(rgba(255,248,234,.22),rgba(255,248,234,.22)) 0 66.6%/100% 1px no-repeat}
+#ghost{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.42;display:none}
+#fTop{position:absolute;left:50%;transform:translateX(-50%);top:max(12px,env(safe-area-inset-top));width:min(92vw,520px);padding:10px 14px;text-align:center;font-size:14px;pointer-events:auto}
+#fTop strong{display:block;font:19px/1.2 "Do Hyeon",sans-serif}
+#fBot{position:absolute;left:0;right:0;bottom:max(18px,env(safe-area-inset-bottom));display:flex;justify-content:center;gap:12px;pointer-events:auto}
+#snap{width:76px;height:76px;border-radius:50%;background:var(--ink);border:5px solid var(--coral);color:#2a0d02;font:17px/1 "Do Hyeon",sans-serif}
+#fClose{height:52px;align-self:center;padding:0 18px;border-radius:14px;background:var(--card);border:1px solid var(--line)}
+#ghostT{height:52px;align-self:center;padding:0 14px;border-radius:14px;background:var(--card);border:1px solid var(--line);font-size:13px}
+</style>
+<div id="start" class="overlay on" role="dialog" aria-labelledby="stT">
+  <div class="in">
+    <span class="tag">0단계 물때 시안</span>
+    <h1 id="stT">물이 빠지면,<br>바다 한가운데 길이 생깁니다</h1>
+    <p>배를 몰아 남쪽 바다로 가 보세요. 물이 빠지면 모래톱이 드러납니다. 내려서서 걸어 보고, 물이 돌아오기 전에 배로 돌아오세요.</p>
+    <ul>
+      <li>부표 옆 관측 지점에서 썰물 한 장, 밀물 한 장을 찍으면 항해록에 짝이 맞춰집니다.</li>
+      <li id="stComp">게임의 1분은 바다의 1시간입니다. 설정에서 압축과 축척을 바꿔 볼 수 있어요.</li>
+    </ul>
+    <div class="note">지어낸 연습용 바다입니다. 실제 장소, 물때, 지형과 다릅니다. 실제 바다에 갈 때는 물때표와 현장 안내를 따르세요.</div>
+    <button id="go" type="button">출항하기</button>
+  </div>
+</div>
+<div id="missed" class="overlay" role="alertdialog" aria-labelledby="miT">
+  <div class="in card" style="padding:22px">
+    <h2 id="miT">물때를 놓쳤어요</h2>
+    <p>실제 바다였다면 구조가 필요한 상황입니다. 걷는 동안에는 물때 시계를 보고, 물이 돌아온다는 알림이 뜨면 바로 배로 돌아오세요.</p>
+    <button class="big" id="miGo" type="button">배에서 다시 시작</button>
+  </div>
+</div>
+<div id="finder" class="overlay" aria-label="관측 사진 찍기">
+  <div id="frame"><i></i><img id="ghost" alt=""></div>
+  <div id="fTop" class="card"><strong>관측 지점 · 부표 옆</strong><span id="fMsg">늘 같은 자리, 같은 방향으로 찍습니다.</span></div>
+  <div id="fBot"><button id="ghostT" type="button">지난 사진 겹치기</button><button id="snap" type="button" aria-label="찍기">찍기</button><button id="fClose" type="button">닫기</button></div>
+</div>
+
+<style>
+.sheet{position:fixed;left:0;right:0;bottom:0;max-height:82vh;overflow:auto;z-index:15;background:#0a3743;border-top:1px solid var(--line);border-radius:18px 18px 0 0;padding:16px max(16px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));transform:translateY(105%);transition:transform .25s ease;overscroll-behavior:contain;-webkit-user-select:text;user-select:text}
+.sheet.open{transform:none}
+@media (min-width:900px){.sheet{left:auto;top:0;width:430px;max-height:none;border-radius:0;border-top:0;border-left:1px solid var(--line);transform:translateX(105%)}}
+.sheet header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;position:sticky;top:-16px;background:#0a3743;padding:4px 0 8px;z-index:1}
+.sheet h2{font-size:26px;color:var(--sand)}
+.sheet h3{font-size:18px;margin:16px 0 6px;color:var(--sand)}
+.sheet p,.sheet li{color:var(--muted);font-size:14px}
+.sheet .x{width:44px;height:44px;border-radius:12px;border:1px solid var(--line)}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.slot{border:1px dashed var(--line);border-radius:10px;aspect-ratio:4/3;display:grid;place-items:center;text-align:center;font-size:12.5px;color:var(--muted);overflow:hidden;position:relative;background:rgba(0,0,0,.15)}
+.slot img{width:100%;height:100%;object-fit:cover;display:block}
+.slot span{position:absolute;left:0;right:0;bottom:0;background:rgba(3,20,26,.75);color:var(--ink);font-size:12px;padding:4px 6px}
+.stamps{display:flex;flex-wrap:wrap;gap:8px}
+.stamp{border:2px solid var(--coral);color:var(--ink);border-radius:12px;padding:6px 10px;font-size:13px;transform:rotate(-1.5deg)}
+.stamp small{display:block;color:var(--muted);font-size:11.5px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.grid img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px;display:block}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.seg button{min-height:46px;border-radius:10px;border:1px solid var(--line);background:rgba(243,221,176,.08);font-size:14px}
+.seg button[aria-pressed=true]{background:var(--sand);color:#3b2a0b;font-weight:600;border-color:transparent}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid rgba(243,221,176,.14)}
+.tg{width:58px;height:34px;border-radius:17px;background:rgba(243,221,176,.18);position:relative;flex:none}
+.tg::after{content:"";position:absolute;left:4px;top:4px;width:26px;height:26px;border-radius:50%;background:var(--ink);transition:left .2s}
+.tg[aria-checked=true]{background:var(--coral)}
+.tg[aria-checked=true]::after{left:28px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.quiz{border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:6px;background:rgba(0,0,0,.15)}
+.quiz .opts{display:grid;gap:6px;margin-top:8px}
+.quiz .opts button{min-height:46px;border-radius:10px;border:1px solid var(--line);background:rgba(243,221,176,.08);text-align:left;padding:8px 12px}
+.quiz .opts button.ok{background:#1f7a5a;border-color:transparent}
+.quiz .opts button.no{background:rgba(255,106,61,.25)}
+.small{font-size:12.5px;color:var(--muted)}
+</style>
+<aside class="sheet" id="journal" aria-label="항해록" aria-hidden="true">
+  <header><h2>항해록</h2><button class="x" type="button" data-close aria-label="닫기">✕</button></header>
+  <div id="jBody"></div>
+</aside>
+<aside class="sheet" id="settings" aria-label="설정" aria-hidden="true">
+  <header><h2>설정</h2><button class="x" type="button" data-close aria-label="닫기">✕</button></header>
+  <h3>시간 압축</h3>
+  <div class="seg" id="segComp"><button data-v="30" type="button">30배</button><button data-v="60" type="button">60배</button><button data-v="120" type="button">120배</button></div>
+  <p id="compNote" class="small"></p>
+  <h3>축척</h3>
+  <div class="seg" id="segScale"><button data-v="3" type="button">1/3</button><button data-v="4" type="button">1/4</button><button data-v="5" type="button">1/5</button></div>
+  <p class="small">섬과 모래톱의 가로 크기를 줄이는 비율입니다. 많이 줄일수록 모래밭이 가팔라져 물가가 천천히 움직이고, 걷는 거리가 짧아집니다. 물 높이는 줄이지 않습니다.</p>
+  <h3>물때 맞추기</h3>
+  <div class="two"><button class="btn" id="toSpring" type="button">사리 무렵으로</button><button class="btn" id="toNeap" type="button">조금 무렵으로</button></div>
+  <p class="small">사리는 물이 크게 드나드는 때, 조금은 작게 드나드는 때입니다. 조금 무렵에는 모래톱이 드러나지 않습니다.</p>
+  <h3>보기와 소리</h3>
+  <div class="row"><span>소리</span><button class="tg" id="tgSound" role="switch" aria-checked="true" aria-label="소리"></button></div>
+  <div class="row"><span>흔들림 줄이기</span><button class="tg" id="tgCalm" role="switch" aria-checked="false" aria-label="흔들림 줄이기"></button></div>
+  <div class="row"><span>성능 보기</span><button class="tg" id="tgPerf" role="switch" aria-checked="false" aria-label="성능 보기"></button></div>
+  <h3>다시 하기</h3>
+  <button class="btn" id="restart" type="button" style="width:100%">처음 물때부터 다시</button>
+  <p class="small" style="margin-top:14px">이 시안은 검토용입니다. 바다·섬·모래톱은 지어낸 것이고, 물때는 인천항 관측 평균에서 뽑은 두 가지 주기로 만든 본보기입니다.</p>
+</aside>
+
+<script type="module">
+import * as THREE from 'three';
+{
+const $=s=>document.querySelector(s);
+const qs=new URLSearchParams(location.search);
+const TEST=qs.has('test');
+const root=document.documentElement;
+if(matchMedia('(pointer: coarse)').matches) root.classList.add('coarse');
+addEventListener('touchstart',()=>root.classList.add('coarse'),{once:true,passive:true});
+
+/* ---------- 설정 ---------- */
+const KEY='seomhang-tidebox-v1';
+const S={comp:60,scale:4,sound:true,calm:false,perf:false};
+if(!TEST){try{Object.assign(S,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){}}
+if(qs.get('comp'))S.comp=+qs.get('comp');
+if(qs.get('scale'))S.scale=+qs.get('scale');
+if(qs.has('perf'))S.perf=true;
+if(![30,60,120].includes(S.comp))S.comp=60;
+if(![3,4,5].includes(S.scale))S.scale=4;
+const save=()=>{if(TEST)return;try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const calm=()=>S.calm||RM;
+
+/* ---------- 물때 모형 (두 주기) ---------- */
+const TAU=Math.PI*2,M2=2.92,S2=1.11,TM=12.4206012,TS=12;
+const BEAT=1/(1/TS-1/TM);
+const CREST=-2.0,DRAFT=0.7;
+const lvl=t=>M2*Math.cos(TAU*t/TM)+S2*Math.cos(TAU*t/TS);
+const rate=t=>-(M2*TAU/TM)*Math.sin(TAU*t/TM)-(S2*TAU/TS)*Math.sin(TAU*t/TS);
+function nextExt(t,kind){let a=t,ra=rate(a);const st=1/30;
+  for(let i=0;i<900;i++){const b=a+st,rb=rate(b);
+    if(kind==='low'?(ra<0&&rb>=0):(ra>0&&rb<=0)){let lo=a,hi=b;for(let k=0;k<24;k++){const m=(lo+hi)/2;if((rate(m)<0)===(ra<0))lo=m;else hi=m;}return(lo+hi)/2;}
+    a=b;ra=rb;}
+  return t+6;}
+function nextCross(t,h,up){let a=t,va=lvl(a)-h;if(up?va>=0:va<=0)return t;const st=1/30;
+  for(let i=0;i<1080;i++){const b=a+st,vb=lvl(b)-h;
+    if(up?vb>=0:vb<=0){let lo=a,hi=b;for(let k=0;k<24;k++){const m=(lo+hi)/2,vm=lvl(m)-h;if(up?vm>=0:vm<=0)hi=m;else lo=m;}return hi;}
+    a=b;}
+  return null;}
+const wetTop=t=>{let m=-99;for(let i=0;i<=12;i++)m=Math.max(m,lvl(t-1.5*i/12));return m;};
+const T0=1.13,OFF=7-T0;
+const clk=t=>{const h=(((t+OFF)%24)+24)%24,H=Math.floor(h),M=Math.floor((h-H)*60);return String(H).padStart(2,'0')+':'+String(M).padStart(2,'0');};
+function phase(t){const d=(((t%BEAT)+BEAT)%BEAT)/24,half=BEAT/24,f=Math.min(d,half-d);
+  return{days:f,name:f<2.2?'사리 무렵':f>5.2?'조금 무렵':'중간 물때'};}
+const fmtL=v=>(v>=0?'+':'−')+Math.abs(v).toFixed(1)+' m';
+
+/* ---------- 지형 (실제 크기 미터로 정의, 가로만 축척) ---------- */
+const W={A:1800,B:575,IX:400,IZ:-1800,IR:700,RX:1200,RZ:2600,RR:230,SIZE:8000,PX:400,PZ0:-1150,PZ1:-900,BX:150,BZ:-860};
+function hsh(i,j){let h=(Math.imul(i,374761393)+Math.imul(j,668265263))|0;h=Math.imul(h^(h>>>13),1274126177);h^=h>>>16;return(h>>>0)/4294967295;}
+function vn(x,y){const i=Math.floor(x),j=Math.floor(y),fx=x-i,fy=y-j,u=fx*fx*(3-2*fx),v=fy*fy*(3-2*fy);
+  const a=hsh(i,j),b=hsh(i+1,j),c=hsh(i,j+1),d=hsh(i+1,j+1);return(a+(b-a)*u+(c-a)*v+(a-b-c+d)*u*v)*2-1;}
+const fbm=(x,y)=>vn(x,y)*.6+vn(x*2.07+5.2,y*2.07-1.3)*.3+vn(x*4.3-2.7,y*4.3+7.1)*.1;
+const sm=x=>{x=Math.min(1,Math.max(0,x));return x*x*(3-2*x);};
+function Hreal(x,z){
+  let h=-9.2+1.1*fbm(x/1100+3.1,z/1100-1.7);
+  const r=Math.hypot(x/W.A,z/W.B);
+  const bar=r<1?CREST-2.4*r*r:-4.4-5*sm((r-1)/0.7);
+  h=Math.max(h,bar+(r<1.15?0.1*fbm(x/80,z/80):0));
+  const n=fbm(x/420+9,z/420-4),RR=W.IR*(1+0.1*n);
+  const d=Math.hypot(x-W.IX,(z-W.IZ)*1.15);
+  const isl=d<RR?2.2+44*Math.pow(1-d/RR,1.5)*(0.82+0.18*fbm(x/240,z/240)):2.2-11.4*sm((d-RR)/420);
+  h=Math.max(h,isl);
+  const dr=Math.hypot(x-W.RX,z-W.RZ);
+  const rock=dr<W.RR?3+24*Math.pow(1-dr/W.RR,0.7):3-12.2*sm((dr-W.RR)/140);
+  return Math.max(h,rock);}
+
+/* ---------- 렌더러와 장면 ---------- */
+const canvas=$('#view');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'});
+const baseDpr=TEST?1:Math.min(devicePixelRatio||1,2);
+let dpr=baseDpr;renderer.setPixelRatio(dpr);
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(55,1,0.3,3000);
+const obsCam=new THREE.PerspectiveCamera(50,4/3,0.3,3000);
+const hemi=new THREE.HemisphereLight(0xcfe7ea,0x6b5a3e,1);scene.add(hemi);
+const sunL=new THREE.DirectionalLight(0xffffff,2);scene.add(sunL);scene.add(sunL.target);
+scene.fog=new THREE.Fog(0xcfe7ea,300,1100);
+
+const U={uWater:{value:0},uWet:{value:0},uTime:{value:0},uSun:{value:new THREE.Vector3(0,1,0)},uSunCol:{value:new THREE.Vector3(1,1,1)},uAmb:{value:new THREE.Vector3(.4,.45,.5)},
+  uFogC:{value:new THREE.Vector3(.8,.9,.91)},uFogN:{value:300},uFogF:{value:1100},uSkyH:{value:new THREE.Vector3(.8,.9,.91)},uSkyZ:{value:new THREE.Vector3(.3,.6,.77)},
+  uLight:{value:1},uCalm:{value:0},uH:{value:null},uL:{value:2000},uN:{value:208},uMoon:{value:new THREE.Vector3(0,1,0)},uMoonI:{value:0},uLin:{value:0}};
+const NOISE=`float hs(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float nz(vec2 p){vec2 i=floor(p),f=fract(p);vec2 u=f*f*(3.-2.*f);return mix(mix(hs(i),hs(i+vec2(1.,0.)),u.x),mix(hs(i+vec2(0.,1.)),hs(i+vec2(1.,1.)),u.x),u.y);}`;
+const OUTF=`uniform float uLin;vec3 tmap(vec3 x){return mix(x,.82+.18*(1.-exp(-(x-.82)/.18)),step(.82,x));}
+vec3 outc(vec3 c){c=clamp(c,0.,1.);return mix(c,mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(.04045,c)),uLin);}`;
+const terrainMat=new THREE.ShaderMaterial({uniforms:U,
+  vertexShader:`varying vec3 vW;varying vec3 vN;void main(){vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vN=normal;gl_Position=projectionMatrix*viewMatrix*w;}`,
+  fragmentShader:`precision highp float;uniform float uWater,uWet,uLight,uFogN,uFogF;uniform vec3 uSun,uSunCol,uAmb,uFogC;varying vec3 vW;varying vec3 vN;${NOISE}${OUTF}
+void main(){vec3 N=normalize(vN);float h=vW.y,sl=1.-N.y;
+vec3 sand=vec3(.87,.78,.58),seabed=vec3(.50,.47,.38),grass=vec3(.36,.50,.29),forest=vec3(.21,.36,.22),rock=vec3(.47,.44,.40);
+float rip=nz(vW.xz*vec2(1.7,.6))*.55+nz(vW.xz*3.1+7.)*.45;
+vec3 c=mix(seabed,sand,smoothstep(-7.,-1.5,h));c*=.93+.13*rip;
+c=mix(c,grass,smoothstep(3.,6.5,h)*(1.-smoothstep(.35,.6,sl)));
+c=mix(c,forest,smoothstep(11.,20.,h)*(1.-smoothstep(.42,.62,sl)));
+c=mix(c,rock,smoothstep(.45,.65,sl)*smoothstep(1.,4.,h));
+float ab=h-uWater;
+float wet=ab<0.?1.:1.-smoothstep(0.,max(uWet-uWater,.06),ab);
+c=mix(c,c*vec3(.6,.58,.55),wet*.78);
+float df=max(dot(N,uSun),0.);vec3 lit=c*(uAmb+uSunCol*df);
+vec3 V=normalize(cameraPosition-vW);vec3 R=reflect(-uSun,N);
+lit+=uSunCol*pow(max(dot(R,V),0.),36.)*wet*step(0.,ab)*.55;
+lit=tmap(lit);if(ab<0.)lit=mix(lit,lit*vec3(.5,.74,.76),smoothstep(0.,4.,-ab));
+float fd=length(cameraPosition-vW);lit=mix(lit,uFogC,smoothstep(uFogN,uFogF,fd));
+gl_FragColor=vec4(outc(lit),1.);}`});
+const waterMat=new THREE.ShaderMaterial({uniforms:U,transparent:true,depthWrite:false,
+  vertexShader:`varying vec3 vW;void main(){vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`,
+  fragmentShader:`precision highp float;uniform sampler2D uH;uniform float uL,uN,uWater,uTime,uCalm,uLight,uFogN,uFogF;uniform vec3 uSun,uSunCol,uSkyH,uSkyZ,uFogC;varying vec3 vW;${NOISE}${OUTF}
+void main(){vec2 f=clamp((vW.xz+uL*.5)/uL,0.,1.);vec2 uv=(f*(uN-1.)+.5)/uN;
+float h=texture2D(uH,uv).r;float dp=uWater-h;if(dp<-.08)discard;
+float t=uTime*(1.-.75*uCalm);vec2 p=vW.xz*.32;
+float a=nz(p+vec2(t*.55,t*.35)),b=nz(p*2.3-vec2(t*.45,-t*.62)),c=nz(p*.23+vec2(-t*.07,t*.04));
+vec3 N=normalize(vec3((a-.5)*.3+(b-.5)*.16+(c-.5)*.26,1.,(b-.5)*.3+(a-.5)*.1+(c-.5)*.26));
+vec3 V=normalize(cameraPosition-vW);float fr=pow(1.-max(dot(N,V),0.),3.)*.8+.07;
+vec3 deep=vec3(.04,.24,.30),mid=vec3(.08,.41,.46),sh=vec3(.44,.74,.67);
+vec3 col=mix(sh,mid,smoothstep(0.,2.2,dp));col=mix(col,deep,smoothstep(2.2,9.,dp));
+col=mix(col*max(uLight,.25),mix(uSkyH,uSkyZ,.35),fr*.55);
+vec3 R=reflect(-V,N);col+=uSunCol*pow(max(dot(R,uSun),0.),320.)*1.1;
+float band=1.-smoothstep(0.,.2,dp);
+float fn=nz(vW.xz*1.6+vec2(t*.9,0.))*.6+nz(vW.xz*4.-vec2(0.,t*1.25))*.4;
+float foam=band*smoothstep(.5,.86,fn+band*.3);
+col=mix(col,vec3(.97,.97,.93)*max(uLight,.35),foam*.7);
+float al=mix(.36,.93,smoothstep(0.,3.6,dp));al=max(al,foam*.9);
+float fd=length(cameraPosition-vW);float fg=smoothstep(uFogN,uFogF,fd);col=mix(col,uFogC,fg);al=mix(al,1.,fg);
+gl_FragColor=vec4(outc(tmap(col)),al);}`});
+const skyMat=new THREE.ShaderMaterial({uniforms:U,side:THREE.BackSide,depthWrite:false,fog:false,
+  vertexShader:`varying vec3 vD;void main(){vD=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+  fragmentShader:`precision highp float;uniform vec3 uSkyH,uSkyZ,uSun,uSunCol,uMoon;uniform float uMoonI;varying vec3 vD;${OUTF}
+void main(){vec3 d=normalize(vD);float e=max(d.y,0.);vec3 c=mix(uSkyH,uSkyZ,pow(e,.55));
+float s=max(dot(d,uSun),0.);c+=uSunCol*(pow(s,700.)*2.6+pow(s,9.)*.18)*step(-.04,uSun.y);
+float m=max(dot(d,uMoon),0.);c+=vec3(.92,.94,1.)*smoothstep(.99935,.9997,m)*uMoonI;
+if(d.y<0.)c=uSkyH;gl_FragColor=vec4(outc(c),1.);}`});
+const sky=new THREE.Mesh(new THREE.SphereGeometry(1,24,12),skyMat);sky.renderOrder=-1;scene.add(sky);
+
+let L=2000,N=208,Hg=null,terrain=null,water=null,trees=null,heightTex=null,s=S.scale;
+const gx=x=>x/s,gz=z=>z/s;
+function hAt(x,z){const fx=(x+L/2)/L*(N-1),fz=(z+L/2)/L*(N-1);
+  if(fx<0||fz<0||fx>N-1||fz>N-1)return -9.6;
+  const ix=Math.min(N-2,Math.floor(fx)),iz=Math.min(N-2,Math.floor(fz)),u=fx-ix,v=fz-iz;
+  const a=Hg[iz*N+ix],b=Hg[iz*N+ix+1],c=Hg[(iz+1)*N+ix],d=Hg[(iz+1)*N+ix+1];
+  return a*(1-u)*(1-v)+b*u*(1-v)+c*(1-u)*v+d*u*v;}
+
+const lam=c=>new THREE.MeshLambertMaterial({color:c});
+const boatG=new THREE.Group(),pier=new THREE.Group(),buoy=new THREE.Group(),marker=new THREE.Group(),light=new THREE.Group(),person=new THREE.Group();
+{const hg=new THREE.BoxGeometry(2.3,0.9,6.2,1,1,6),p=hg.attributes.position;
+  for(let i=0;i<p.count;i++){let x=p.getX(i),y=p.getY(i),z=p.getZ(i);const bw=z<0?sm((-z-0.4)/2.7):0;x*=(1-0.86*bw);if(y<0)x*=.72;if(bw>0)y+=.28*bw*(y>0?1:.3);p.setXYZ(i,x,y,z);}
+  hg.computeVertexNormals();const hull=new THREE.Mesh(hg,lam(0xf4efe4));hull.position.y=.2;
+  const cab=new THREE.Mesh(new THREE.BoxGeometry(1.6,1.1,1.8),lam(0x2a6f7d));cab.position.set(0,1.2,1.0);
+  const mast=new THREE.Mesh(new THREE.CylinderGeometry(.06,.06,2.4,6),lam(0xe8e2d4));mast.position.set(0,2.6,.7);
+  const flag=new THREE.Mesh(new THREE.PlaneGeometry(.9,.5),new THREE.MeshLambertMaterial({color:0xff6a3d,side:THREE.DoubleSide}));flag.position.set(.46,3.5,.7);flag.rotation.y=Math.PI/2;
+  boatG.add(hull,cab,mast,flag);scene.add(boatG);}
+{const body=new THREE.Mesh(new THREE.CapsuleGeometry(.3,.9,4,10),lam(0xff6a3d));body.position.y=.78;
+  const head=new THREE.Mesh(new THREE.SphereGeometry(.21,14,10),lam(0xf1d2b0));head.position.y=1.62;
+  person.add(body,head);person.visible=false;scene.add(person);}
+{const b=new THREE.Mesh(new THREE.CylinderGeometry(.55,.7,1.3,12),lam(0xff6a3d));b.position.y=.3;
+  const top=new THREE.Mesh(new THREE.CylinderGeometry(.08,.08,1.8,6),lam(0xfff8ea));top.position.y=1.7;
+  buoy.add(b,top);scene.add(buoy);}
+{const pole=new THREE.Mesh(new THREE.CylinderGeometry(.07,.07,2.6,6),lam(0x6b4a2a));pole.position.y=1.3;
+  const fl=new THREE.Mesh(new THREE.PlaneGeometry(.8,.45),new THREE.MeshLambertMaterial({color:0xf3ddb0,side:THREE.DoubleSide}));fl.position.set(.4,2.3,0);
+  marker.add(pole,fl);scene.add(marker);}
+{const t=new THREE.Mesh(new THREE.CylinderGeometry(1.3,1.8,9,12),lam(0xfff8ea));t.position.y=4.5;
+  const cap=new THREE.Mesh(new THREE.CylinderGeometry(1.5,1.5,1.6,12),lam(0xd9452b));cap.position.y=9.8;
+  const lamp=new THREE.Mesh(new THREE.SphereGeometry(.9,10,8),new THREE.MeshBasicMaterial({color:0xfff1c2}));lamp.position.y=11.2;light.userData.lamp=lamp;
+  light.add(t,cap,lamp);scene.add(light);}
+const deck=new THREE.Mesh(new THREE.BoxGeometry(3,.4,1),lam(0x8a6a48));pier.add(deck);
+const postGeo=new THREE.CylinderGeometry(.18,.18,1,6),posts=new THREE.InstancedMesh(postGeo,lam(0x5d4630),24);pier.add(posts);scene.add(pier);
+
+function buildWorld(){
+  s=S.scale;L=W.SIZE/s;
+  if(terrain){scene.remove(terrain,water,trees);terrain.geometry.dispose();water.geometry.dispose();trees.geometry.dispose();trees.material.dispose();heightTex.dispose();}
+  Hg=new Float32Array(N*N);const pos=new Float32Array(N*N*3),half=new Uint16Array(N*N);
+  for(let iz=0;iz<N;iz++)for(let ix=0;ix<N;ix++){const x=-L/2+ix*L/(N-1),z=-L/2+iz*L/(N-1),h=Hreal(x*s,z*s),k=iz*N+ix;
+    Hg[k]=h;pos[k*3]=x;pos[k*3+1]=h;pos[k*3+2]=z;half[k]=THREE.DataUtils.toHalfFloat(h);}
+  const idx=new Uint32Array((N-1)*(N-1)*6);let q=0;
+  for(let iz=0;iz<N-1;iz++)for(let ix=0;ix<N-1;ix++){const a=iz*N+ix,b=a+1,c=a+N,d=c+1;idx[q++]=a;idx[q++]=c;idx[q++]=b;idx[q++]=b;idx[q++]=c;idx[q++]=d;}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(pos,3));g.setIndex(new THREE.BufferAttribute(idx,1));g.computeVertexNormals();
+  terrain=new THREE.Mesh(g,terrainMat);scene.add(terrain);
+  heightTex=new THREE.DataTexture(half,N,N,THREE.RedFormat,THREE.HalfFloatType);heightTex.magFilter=heightTex.minFilter=THREE.LinearFilter;heightTex.needsUpdate=true;
+  U.uH.value=heightTex;U.uL.value=L;U.uN.value=N;
+  const wg=new THREE.PlaneGeometry(L*1.7,L*1.7,1,1);wg.rotateX(-Math.PI/2);water=new THREE.Mesh(wg,waterMat);water.renderOrder=2;scene.add(water);
+  const tg=new THREE.ConeGeometry(2.1,6.5,7);tg.translate(0,3.1,0);trees=new THREE.InstancedMesh(tg,lam(0x2f5a32),160);
+  const m=new THREE.Matrix4(),qq=new THREE.Quaternion(),sc=new THREE.Vector3();let n=0,seed=7;const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647;};
+  for(let i=0;i<4000&&n<160;i++){const x=W.IX+(rnd()*2-1)*W.IR,z=W.IZ+(rnd()*2-1)*W.IR,h=Hreal(x,z);
+    if(h<6||h>40)continue;const sl=Math.abs(Hreal(x+12,z)-h)+Math.abs(Hreal(x,z+12)-h);if(sl>4.5)continue;
+    const k=.8+rnd()*.6;sc.set(k,k*(.9+rnd()*.4),k);m.compose(new THREE.Vector3(gx(x),h-.3,gz(z)),qq,sc);trees.setMatrixAt(n++,m);}
+  trees.count=n;trees.instanceMatrix.needsUpdate=true;scene.add(trees);
+  const px=gx(W.PX),z0=gz(W.PZ0),z1=gz(W.PZ1),len=z1-z0;
+  deck.scale.set(1,1,len);deck.position.set(px,4.9,(z0+z1)/2);
+  let pc=0;for(let i=0;i<=11;i++){const z=z0+len*i/11;for(const sx of[-1.3,1.3]){const hb=hAt(px+sx,z),ht=4.8-hb;m.compose(new THREE.Vector3(px+sx,hb+ht/2,z),qq,sc.set(1,Math.max(.2,ht),1));posts.setMatrixAt(pc++,m);}}
+  posts.count=pc;posts.instanceMatrix.needsUpdate=true;
+  buoyPos.set(gx(W.BX),gz(W.BZ));
+  light.position.set(gx(W.RX),Hreal(W.RX,W.RZ)-.5,gz(W.RZ));
+  marker.position.set(0,hAt(0,0),0);
+  camera.far=obsCam.far=L*0.95;camera.updateProjectionMatrix();obsCam.updateProjectionMatrix();
+  sky.scale.setScalar(L*0.75);
+  U.uFogN.value=scene.fog.near=L*.15;U.uFogF.value=scene.fog.far=L*.56;}
+const buoyPos=new THREE.Vector2();
+
+/* ---------- 상태 ---------- */
+let t=T0,lv=lvl(t),rt=rate(t),mode='boat',view=0,camYaw=0,camPitch=0,started=false,paused=false,skip=null,finder=false,missedOpen=false;
+const boat={x:0,z:0,h:0,v:0,grounded:false,anchored:false,push:null};
+const pl={x:0,z:0,yaw:0};
+const J={stamps:[],pair:{low:null,high:null},free:[],quiz:null,unseen:0};
+const found={bar:false,crest:false};
+function placeBoatStart(){boat.x=gx(W.PX);boat.z=gz(W.PZ1)+25/s+4;boat.h=0;boat.v=0;boat.grounded=false;boat.anchored=false;camYaw=0;}
+function resetAll(){t=T0;mode='boat';person.visible=false;placeBoatStart();J.stamps=[];J.pair={low:null,high:null};J.free=[];J.quiz=null;J.unseen=0;found.bar=found.crest=false;skip=null;renderJournal();badge();}
+
+/* ---------- 입력 ---------- */
+const keys=new Set();
+addEventListener('keydown',e=>{if(e.target.closest&&e.target.closest('input,textarea'))return;const k=e.key.toLowerCase();
+  if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();
+  if(k==='escape'){closeSheets();if(finder)closeFinder();return;}
+  if(!started)return;
+  if(k==='e')doAct();else if(k==='f')doShot();else if(k==='v')toggleView();else if(k==='j')openSheet('journal');else keys.add(k);});
+addEventListener('keyup',e=>keys.delete(e.key.toLowerCase()));
+addEventListener('blur',()=>keys.clear());
+const stick=$('#stick'),knob=$('#knob');let sid=null,sv={x:0,y:0},sc0={x:0,y:0};
+function mvStick(e){let dx=e.clientX-sc0.x,dy=e.clientY-sc0.y;const R=56,m=Math.hypot(dx,dy);if(m>R){dx*=R/m;dy*=R/m;}sv={x:dx/R,y:-dy/R};knob.style.transform=`translate(${dx}px,${dy}px)`;}
+stick.addEventListener('pointerdown',e=>{sid=e.pointerId;stick.setPointerCapture(sid);const r=stick.getBoundingClientRect();sc0={x:r.left+r.width/2,y:r.top+r.height/2};mvStick(e);e.preventDefault();});
+stick.addEventListener('pointermove',e=>{if(e.pointerId===sid)mvStick(e);});
+const endS=e=>{if(e.pointerId!==sid)return;sid=null;sv={x:0,y:0};knob.style.transform='';};
+stick.addEventListener('pointerup',endS);stick.addEventListener('pointercancel',endS);
+let drag=null;
+canvas.addEventListener('pointerdown',e=>{drag={id:e.pointerId,x:e.clientX,y:e.clientY};canvas.setPointerCapture(e.pointerId);});
+canvas.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id||finder)return;camYaw+=(e.clientX-drag.x)*.006;camPitch=Math.max(-.5,Math.min(.6,camPitch+(e.clientY-drag.y)*.004));drag.x=e.clientX;drag.y=e.clientY;});
+canvas.addEventListener('pointerup',()=>drag=null);canvas.addEventListener('pointercancel',()=>drag=null);
+function input(){let x=sv.x,y=sv.y;
+  if(keys.has('w')||keys.has('arrowup'))y+=1;if(keys.has('s')||keys.has('arrowdown'))y-=1;
+  if(keys.has('d')||keys.has('arrowright'))x+=1;if(keys.has('a')||keys.has('arrowleft'))x-=1;
+  return{x:Math.max(-1,Math.min(1,x)),y:Math.max(-1,Math.min(1,y))};}
+
+/* ---------- 소리 (합성음) ---------- */
+let AC=null,master=null,waveG=null;
+function audioOn(){if(AC||TEST)return;try{AC=new(window.AudioContext||window.webkitAudioContext)();}catch(e){return;}
+  master=AC.createGain();master.gain.value=S.sound?.55:0;master.connect(AC.destination);
+  const len=AC.sampleRate*2,buf=AC.createBuffer(1,len,AC.sampleRate),d=buf.getChannelData(0);let b0=0,b1=0,b2=0;
+  for(let i=0;i<len;i++){const w=Math.random()*2-1;b0=.99*b0+w*.05;b1=.96*b1+w*.08;b2=.6*b2+w*.2;d[i]=(b0+b1+b2)*.33;}
+  const src=AC.createBufferSource();src.buffer=buf;src.loop=true;const f=AC.createBiquadFilter();f.type='lowpass';f.frequency.value=650;
+  waveG=AC.createGain();waveG.gain.value=0;src.connect(f).connect(waveG).connect(master);src.start();}
+function tone(fs,dur=.18,type='sine',vol=.16){if(!AC||!S.sound)return;const now=AC.currentTime;
+  fs.forEach((f,i)=>{const o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.value=f;const st=now+i*.1;
+    g.gain.setValueAtTime(0,st);g.gain.linearRampToValueAtTime(vol,st+.015);g.gain.exponentialRampToValueAtTime(.0001,st+dur);o.connect(g).connect(master);o.start(st);o.stop(st+dur+.05);});}
+function shutterSnd(){if(!AC||!S.sound)return;const n=AC.createBufferSource(),b=AC.createBuffer(1,AC.sampleRate*.06,AC.sampleRate),d=b.getChannelData(0);
+  for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*(1-i/d.length);n.buffer=b;const g=AC.createGain();g.gain.value=.25;n.connect(g).connect(master);n.start();}
+
+/* ---------- 알림 ---------- */
+let toastT=0;
+function toast(msg,sec=3.2){const el=$('#toast');el.textContent=msg;el.classList.add('on');toastT=sec;}
+const warnEl=$('#warn');let warnOn=false,lastBeep=99;
+
+/* ---------- 행동 ---------- */
+function depthAt(x,z){return lv-hAt(x,z);}
+function findDry(x,z,maxR){let best=null,bd=1e9;
+  for(let r=2;r<=maxR;r+=2){const n=Math.max(8,Math.round(r*1.2));for(let i=0;i<n;i++){const a=TAU*i/n,px=x+Math.cos(a)*r,pz=z+Math.sin(a)*r;if(depthAt(px,pz)<-.06&&r<bd){bd=r;best={x:px,z:pz};}}if(best)return best;}
+  return null;}
+function findDeep(x,z,need,maxR){if(depthAt(x,z)>=need)return{x,z};
+  for(let r=3;r<=maxR;r+=3){const n=Math.max(10,Math.round(r*1.1));let best=null,bv=-1e9;for(let i=0;i<n;i++){const a=TAU*i/n,px=x+Math.cos(a)*r,pz=z+Math.sin(a)*r,d=depthAt(px,pz);if(d>=need&&d>bv){bv=d;best={x:px,z:pz};}}if(best)return best;}
+  return null;}
+function nearWater(x,z,r){for(let i=0;i<12;i++){const a=TAU*i/12;if(depthAt(x+Math.cos(a)*r,z+Math.sin(a)*r)>.3)return true;}return depthAt(x,z)>.08;}
+let actKind=null;
+function evalAct(){actKind=null;
+  if(skip||finder||missedOpen)return null;
+  if(mode==='boat'){if(Math.abs(boat.v)<2.2&&findDry(boat.x,boat.z,40))return actKind='land';if(boat.grounded)return actKind='push';}
+  else{const d=Math.hypot(pl.x-boat.x,pl.z-boat.z);if(d<110&&nearWater(pl.x,pl.z,6))return actKind='board';}
+  return null;}
+function doAct(){const k=evalAct();if(!k)return;
+  if(k==='land'){const p=findDry(boat.x,boat.z,40);if(!p)return;pl.x=p.x;pl.z=p.z;pl.yaw=boat.h;mode='walk';person.visible=true;
+    const fall=rt<0?Math.max(0,lv-lvl(nextExt(t,'low'))):0;const a=findDeep(boat.x,boat.z,DRAFT+fall+.3,96);
+    const moved=a&&Math.hypot(a.x-boat.x,a.z-boat.z)>1;if(a){boat.x=a.x;boat.z=a.z;}boat.v=0;boat.anchored=true;camYaw=0;
+    toast(moved?'내려섰어요. 배는 물이 더 빠져도 뜰 수 있는 깊은 쪽에 닻을 내렸어요.':'내려섰어요. 배는 그 자리에 닻을 내렸어요.',4);tone([392,523],.14);}
+  else if(k==='board'){const p=findDeep(pl.x,pl.z,DRAFT+.25,40)||{x:boat.x,z:boat.z};boat.x=p.x;boat.z=p.z;boat.anchored=false;mode='boat';person.visible=false;warnEl.classList.remove('on');warnOn=false;camYaw=0;tone([523,392],.14);toast('배에 올랐어요.');}
+  else if(k==='push'){const p=findDeep(boat.x,boat.z,DRAFT+.6,70);if(p){boat.push={x0:boat.x,z0:boat.z,x1:p.x,z1:p.z,k:0};toast('깊은 쪽으로 밀어냈어요.');}else toast('주변이 모두 얕아요. 물이 들 때까지 기다리세요.');}}
+
+/* ---------- 시점 ---------- */
+function toggleView(){view=view?0:1;$('#viewl').textContent=view?'가까이 보기':'높이 보기';}
+const tmpV=new THREE.Vector3(),focus=new THREE.Vector3();let snapCam=true;
+function updateCamera(dt){
+  if(finder){setObsPose(camera);return;}
+  let tx,tz,ty,yaw,dist,hgt;
+  if(mode==='boat'){tx=boat.x;tz=boat.z;ty=boatG.position.y+1.2;yaw=boat.h+camYaw;dist=view?40:13;hgt=view?44:5.2;}
+  else{tx=pl.x;tz=pl.z;ty=person.position.y+1.3;yaw=pl.yaw+camYaw;dist=view?24:6.4;hgt=view?26:2.6;}
+  hgt+=camPitch*dist*.9;
+  focus.set(tx,ty,tz);
+  const cx=tx-Math.sin(yaw)*dist,cz=tz-Math.cos(yaw)*dist;let cy=ty+hgt;
+  cy=Math.max(cy,hAt(cx,cz)+1.6,lv+.8);
+  const k=snapCam?1:1-Math.exp(-dt*(TEST?60:5));snapCam=false;tmpV.set(cx,cy,cz);camera.position.lerp(tmpV,k);
+  camera.lookAt(tx+Math.sin(yaw)*(view?10:4),ty,tz+Math.cos(yaw)*(view?10:4));}
+function setObsPose(cam){const bx=buoyPos.x,bz=buoyPos.y;cam.position.set(bx-3.2,lv+2.4,bz-4.2);cam.lookAt(gx(W.RX),lv+4,gz(W.RZ));}
+
+/* ---------- 사진 ---------- */
+const PW=960,PH=720;let rtg=null;
+function capture(cam){if(!rtg){rtg=new THREE.WebGLRenderTarget(PW,PH,{depthBuffer:true});rtg.texture.colorSpace=THREE.SRGBColorSpace;}
+  const sp=sky.position.clone();sky.position.copy(cam.position);
+  U.uLin.value=1;renderer.setRenderTarget(rtg);renderer.clear();renderer.render(scene,cam);U.uLin.value=0;const px=new Uint8Array(PW*PH*4);renderer.readRenderTargetPixels(rtg,0,0,PW,PH,px);renderer.setRenderTarget(null);
+  sky.position.copy(sp);
+  const c=document.createElement('canvas');c.width=PW;c.height=PH;const g=c.getContext('2d'),id=g.createImageData(PW,PH);
+  for(let y=0;y<PH;y++)id.data.set(px.subarray((PH-1-y)*PW*4,(PH-y)*PW*4),y*PW*4);g.putImageData(id,0,0);return c.toDataURL('image/jpeg',.86);}
+const nearBuoy=()=>{const x=mode==='boat'?boat.x:pl.x,z=mode==='boat'?boat.z:pl.z;return Math.hypot(x-buoyPos.x,z-buoyPos.y)<14;};
+let ghostOn=true;
+function doShot(){if(!started||skip||missedOpen)return;
+  if(nearBuoy()){openFinder();return;}
+  const fc=new THREE.PerspectiveCamera(Math.max(camera.fov,50),4/3,.3,camera.far);fc.position.copy(camera.position);fc.quaternion.copy(camera.quaternion);fc.updateProjectionMatrix();
+  const url=capture(fc);J.free.unshift({url,clock:clk(t),level:lv});if(J.free.length>12)J.free.pop();J.unseen++;badge();shutterSnd();toast('사진을 앨범에 넣었어요.');renderJournal();}
+function frameRect(){const W0=innerWidth,H0=innerHeight;let h=Math.min(H0*.62,W0*.92*3/4);let w=h*4/3;return{w,h,x:(W0-w)/2,y:(H0-h)/2-(H0<500?0:H0*.02)};}
+function layoutFinder(){const r=frameRect(),f=$('#frame');Object.assign(f.style,{left:r.x+'px',top:r.y+'px',width:r.w+'px',height:r.h+'px'});
+  camera.fov=2*Math.atan(Math.tan(25*Math.PI/180)*innerHeight/r.h)*180/Math.PI;camera.updateProjectionMatrix();}
+function photoKind(){return lv<=CREST-.4?'low':lv>=1.5?'high':'mid';}
+function openFinder(){finder=true;root.classList.add('finding');$('#finder').classList.add('on');$('#hud').style.visibility='hidden';layoutFinder();
+  const k=photoKind(),other=k==='low'?J.pair.high:k==='high'?J.pair.low:(J.pair.low||J.pair.high);
+  const gi=$('#ghost');if(other){gi.src=other.url;gi.style.display=ghostOn?'block':'none';$('#ghostT').style.display='';}else{gi.style.display='none';$('#ghostT').style.display='none';}
+  $('#fMsg').textContent=k==='mid'?'지금은 중간 물때예요. 썰물(−2.4 m 이하)이나 밀물(+1.5 m 이상)에 찍어야 짝 사진이 됩니다.':other?'흐린 그림은 지난번 사진입니다. 달라진 것을 찾아보세요.':'늘 같은 자리, 같은 방향으로 찍습니다.';}
+function closeFinder(){finder=false;root.classList.remove('finding');$('#finder').classList.remove('on');$('#hud').style.visibility='';camera.fov=55;camera.updateProjectionMatrix();}
+function snap(){setObsPose(obsCam);obsCam.updateMatrixWorld();const url=capture(obsCam),k=photoKind();shutterSnd();
+  const rec={url,clock:clk(t),level:lv,t};
+  if(k==='mid'){J.free.unshift(rec);toast('중간 물때 사진은 앨범에 넣었어요.');}
+  else{const had=!!(J.pair.low&&J.pair.high);J.pair[k]=rec;toast(k==='low'?'썰물 사진을 남겼어요.':'밀물 사진을 남겼어요.');
+    if(!had&&J.pair.low&&J.pair.high){J.stamps.push({title:'물때 짝 사진 완성',clock:clk(t),level:lv});setTimeout(()=>{openSheet('journal');},700);tone([523,659,784],.22);}}
+  J.unseen++;badge();renderJournal();closeFinder();}
+
+/* ---------- 항해록 ---------- */
+function badge(){const b=$('#jBadge');b.textContent=J.unseen;b.classList.toggle('on',J.unseen>0);}
+function slot(rec,label){return rec?`<div class="slot"><img src="${rec.url}" alt="${label} 사진"><span>${label} · ${rec.clock} · ${fmtL(rec.level)}</span></div>`:`<div class="slot">${label} 사진을<br>아직 찍지 않았어요</div>`;}
+function renderJournal(){const p=J.pair;let h='';
+  h+=`<h3>발견</h3>`+(J.stamps.length?`<div class="stamps">${J.stamps.map(s=>`<div class="stamp">${s.title}<small>${s.clock} · 물 높이 ${fmtL(s.level)}</small></div>`).join('')}</div>`:`<p>아직 발견한 것이 없어요. 물이 빠질 때 남쪽 바다를 지켜보세요.</p>`);
+  h+=`<h3>물때 짝 사진 · 부표 옆</h3><div class="pair">${slot(p.low,'썰물')}${slot(p.high,'밀물')}</div>`;
+  if(p.low&&p.high){const dh=Math.abs(p.high.t-p.low.t),H=Math.floor(dh),M=Math.round((dh-H)*60);
+    h+=`<div class="quiz" id="quiz"><strong class="dh" style="font-size:18px">물음 카드</strong><p style="margin:6px 0 0">두 사진의 물 높이 차이는 ${Math.abs(p.high.level-p.low.level).toFixed(1)} m, 시각 차이는 바다 시간으로 ${H}시간 ${M}분입니다. 물은 약 12시간 25분마다 다시 차오릅니다.</p><p style="margin:6px 0 0;color:var(--ink)">그렇다면 이 모래톱은 하루에 몇 번 드러날까요?</p>
+    <div class="opts">${[['한 번',0],['대개 두 번',1],['네 번',0]].map(([o,ok])=>`<button type="button" data-ok="${ok}">${o}</button>`).join('')}</div><p id="qFb" class="small"></p></div>`;}
+  h+=`<h3>앨범</h3>`+(J.free.length?`<div class="grid">${J.free.map(f=>`<img src="${f.url}" alt="${f.clock} 사진">`).join('')}</div>`:`<p>[사진]을 누르면 지금 보이는 장면이 여기에 들어갑니다.</p>`);
+  h+=`<p class="small" style="margin-top:16px">시안에서는 이 화면을 닫으면 기록이 지워집니다. 실제 게임에서는 기기 안에 저장합니다.</p>`;
+  $('#jBody').innerHTML=h;
+  const qz=$('#quiz');if(qz){const show=(ok,pick)=>{qz.querySelectorAll('button').forEach(x=>{x.classList.toggle('ok',x.dataset.ok==='1');x.disabled=true;if(x.textContent===pick&&!ok)x.classList.add('no');});
+      $('#qFb').textContent=ok?'맞아요. 썰물이 하루에 대개 두 번 오기 때문입니다. 다만 조금 무렵에는 물이 덜 빠져 드러나지 않을 수도 있어요.':'정답은 ‘대개 두 번’입니다. 썰물이 하루에 대개 두 번 오기 때문이에요. 조금 무렵에는 드러나지 않을 수도 있어요.';};
+    if(J.quiz)show(J.quiz.ok,J.quiz.pick);
+    else qz.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{const ok=b.dataset.ok==='1';J.quiz={ok,pick:b.textContent};show(ok,b.textContent);}));}}
+function openSheet(id){closeSheets();const el=document.getElementById(id);el.classList.add('open');el.setAttribute('aria-hidden','false');if(id==='journal'){J.unseen=0;badge();renderJournal();}if(id==='settings')syncSettings();}
+function closeSheets(){document.querySelectorAll('.sheet.open').forEach(el=>{el.classList.remove('open');el.setAttribute('aria-hidden','true');});}
+document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',closeSheets));
+
+/* ---------- 설정 ---------- */
+function syncSettings(){document.querySelectorAll('#segComp button').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.v===S.comp)));
+  document.querySelectorAll('#segScale button').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.v===S.scale)));
+  $('#compNote').textContent=`게임의 1분 = 바다의 ${S.comp===30?'30분':S.comp===60?'1시간':'2시간'}. 밀물에서 다음 밀물까지 약 ${(TM*60/S.comp).toFixed(1)}분 걸립니다.`;
+  $('#tgSound').setAttribute('aria-checked',String(S.sound));$('#tgCalm').setAttribute('aria-checked',String(S.calm));$('#tgPerf').setAttribute('aria-checked',String(S.perf));
+  $('#tcomp').textContent=`1분 = 바다 ${S.comp===30?'30분':S.comp===60?'1시간':'2시간'}`;
+  $('#perf').classList.toggle('on',S.perf);}
+document.querySelectorAll('#segComp button').forEach(b=>b.addEventListener('click',()=>{S.comp=+b.dataset.v;save();syncSettings();}));
+document.querySelectorAll('#segScale button').forEach(b=>b.addEventListener('click',()=>{const v=+b.dataset.v;if(v===S.scale)return;const k=S.scale/v;
+  boat.x*=k;boat.z*=k;pl.x*=k;pl.z*=k;S.scale=v;save();buildWorld();syncSettings();toast(`축척을 1/${v}로 바꿨어요.`);}));
+const jumpTo=neap=>{if(mode==='walk'){toast('배에 오른 뒤 바꿀 수 있어요.');return;}const base=Math.floor(t/BEAT)+1;t=base*BEAT+(neap?BEAT/2:0)+T0;closeSheets();toast(neap?'조금 무렵으로 왔어요. 물이 작게 드나듭니다.':'사리 무렵으로 왔어요. 물이 크게 드나듭니다.');};
+$('#toSpring').addEventListener('click',()=>jumpTo(false));$('#toNeap').addEventListener('click',()=>jumpTo(true));
+$('#tgSound').addEventListener('click',()=>{S.sound=!S.sound;if(master)master.gain.value=S.sound?.55:0;save();syncSettings();});
+$('#tgCalm').addEventListener('click',()=>{S.calm=!S.calm;save();syncSettings();});
+$('#tgPerf').addEventListener('click',()=>{S.perf=!S.perf;save();syncSettings();});
+$('#restart').addEventListener('click',()=>{resetAll();closeSheets();toast('처음 물때로 돌아왔어요.');});
+$('#bJournal').addEventListener('click',()=>openSheet('journal'));$('#bSettings').addEventListener('click',()=>openSheet('settings'));
+$('#act').addEventListener('click',doAct);$('#shot').addEventListener('click',doShot);$('#viewb').addEventListener('click',toggleView);
+$('#snap').addEventListener('click',snap);$('#fClose').addEventListener('click',closeFinder);
+$('#ghostT').addEventListener('click',()=>{ghostOn=!ghostOn;$('#ghost').style.display=ghostOn?'block':'none';});
+$('#miGo').addEventListener('click',()=>{missedOpen=false;$('#missed').classList.remove('on');warnEl.classList.remove('on');warnOn=false;lastBeep=99;mode='boat';person.visible=false;boat.anchored=false;camYaw=0;});
+$('#go').addEventListener('click',start);
+function start(){started=true;$('#start').classList.remove('on');audioOn();toast('남쪽 바다를 보세요. 물이 빠지면 모래톱이 드러납니다.',4.5);}
+
+/* ---------- 건너뛰기 ---------- */
+function startSkip(kind){if(skip||!started)return;const to=nextExt(t,kind);
+  if(mode==='walk'){const hp=hAt(pl.x,pl.z);let mx=-99;for(let i=0;i<=40;i++)mx=Math.max(mx,lvl(t+(to-t)*i/40));if(mx>hp-.1){toast('걷는 동안에는 물이 차오르는 쪽으로 건너뛸 수 없어요. 배에 오른 뒤 건너뛰세요.',4);return;}}
+  skip={from:t,to,dur:Math.min(5,1.4+(to-t)*.4),k:0,kind};}
+$('#skLow').addEventListener('click',()=>startSkip('low'));$('#skHigh').addEventListener('click',()=>startSkip('high'));
+
+/* ---------- 물때 시계 그리기 ---------- */
+const tc=$('#tchart'),tg2=tc.getContext('2d');
+function drawChart(){const w=tc.clientWidth,h=tc.clientHeight;if(!w||!h)return;const d=Math.min(2,devicePixelRatio||1);if(tc.width!==Math.round(w*d)){tc.width=Math.round(w*d);tc.height=Math.round(h*d);}
+  const g=tg2;g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,w,h);const t0=t-1.5,span=14,Y=v=>h/2-v/4.6*(h/2-3),X=x=>(x-t0)/span*w;
+  g.fillStyle='rgba(243,221,176,.18)';g.beginPath();g.moveTo(0,h);for(let i=0;i<=80;i++){const tt=t0+span*i/80;g.lineTo(X(tt),Y(Math.min(lvl(tt),CREST)));}g.lineTo(w,h);g.closePath();
+  g.save();g.beginPath();g.rect(0,Y(CREST),w,h);g.clip();g.fillStyle='rgba(243,221,176,.45)';g.beginPath();g.moveTo(0,Y(CREST));for(let i=0;i<=80;i++){const tt=t0+span*i/80;g.lineTo(X(tt),Y(Math.min(lvl(tt),CREST)));}g.lineTo(w,Y(CREST));g.closePath();g.fill();g.restore();
+  g.setLineDash([3,3]);g.strokeStyle='rgba(243,221,176,.8)';g.lineWidth=1;g.beginPath();g.moveTo(0,Y(CREST));g.lineTo(w,Y(CREST));g.stroke();g.setLineDash([]);
+  g.strokeStyle='#8fe0d6';g.lineWidth=2;g.beginPath();for(let i=0;i<=120;i++){const tt=t0+span*i/120,x=X(tt),y=Y(lvl(tt));i?g.lineTo(x,y):g.moveTo(x,y);}g.stroke();
+  const nx=X(t);g.strokeStyle='rgba(255,248,234,.7)';g.beginPath();g.moveTo(nx,0);g.lineTo(nx,h);g.stroke();g.fillStyle='#ff6a3d';g.beginPath();g.arc(nx,Y(lv),4,0,TAU);g.fill();
+  g.fillStyle='rgba(255,248,234,.85)';g.font='10px "IBM Plex Sans KR",sans-serif';g.fillText('모래톱 꼭대기',w-62,Y(CREST)-3);}
+const ARR={dn:'<svg viewBox="0 0 24 24"><path d="M12 4v15M6 13l6 6 6-6"/></svg>',up:'<svg viewBox="0 0 24 24"><path d="M12 20V5M6 11l6-6 6 6"/></svg>'};
+let lastDir=0;
+function updateTideUI(){const ph=phase(t);$('#tnum').textContent=fmtL(lv);
+  const dir=rt<0?-1:1;if(dir!==lastDir){$('#tst').innerHTML=(dir<0?ARR.dn+'빠지는 중':ARR.up+'드는 중');lastDir=dir;}
+  $('#tclock').textContent=clk(t);$('#tphase').textContent=ph.name;
+  const nl=nextExt(t,'low'),nh=nextExt(t,'high');$('#tnext').textContent=`다음 썰물 ${clk(nl)} (${fmtL(lvl(nl))}) · 다음 밀물 ${clk(nh)} (${fmtL(lvl(nh))})`;drawChart();}
+
+/* ---------- 갱신 ---------- */
+const fwd=h=>[Math.sin(h),Math.cos(h)];
+let shallowT=0,slowT=0,uiT=0,warnT=0,auT=0,prevRt=rate(T0),simT=0;
+function update(dt){
+  simT+=dt;U.uTime.value=simT;U.uCalm.value=calm()?1:0;
+  if(toastT>0){toastT-=dt;if(toastT<=0)$('#toast').classList.remove('on');}
+  if(started&&!missedOpen){
+    if(skip){skip.k=Math.min(1,skip.k+dt/skip.dur);const e=skip.k<.5?2*skip.k*skip.k:1-Math.pow(-2*skip.k+2,2)/2;t=skip.from+(skip.to-skip.from)*e;
+      if(skip.k>=1){t=skip.to;toast(skip.kind==='low'?`가장 낮은 물입니다 (${fmtL(lvl(t))}).`:`가장 높은 물입니다 (${fmtL(lvl(t))}).`);skip=null;}}
+    else t+=dt*S.comp/3600;}
+  lv=lvl(t);rt=rate(t);U.uWater.value=lv;U.uWet.value=wetTop(t);water.position.y=lv;
+  const inp=(started&&!skip&&!finder&&!missedOpen)?input():{x:0,y:0};
+  if(mode==='boat'){
+    if(boat.push){boat.push.k=Math.min(1,boat.push.k+dt/1.4);const e=sm(boat.push.k);boat.x=boat.push.x0+(boat.push.x1-boat.push.x0)*e;boat.z=boat.push.z0+(boat.push.z1-boat.push.z0)*e;if(boat.push.k>=1)boat.push=null;}
+    const d0=depthAt(boat.x,boat.z);boat.grounded=d0<DRAFT*.9&&!boat.push;
+    if(!boat.grounded&&!boat.push){const acc=inp.y>0?4.6*inp.y:3.4*inp.y;boat.v+=acc*dt;boat.v-=boat.v*.55*dt;boat.v=Math.max(-3.5,Math.min(10.5,boat.v));
+      boat.h-=inp.x*.95*dt*Math.min(1,Math.abs(boat.v)/2.5+.3)*(boat.v<-.2?-1:1);
+      const[fx,fz]=fwd(boat.h),nx=boat.x+fx*boat.v*dt,nz=boat.z+fz*boat.v*dt;
+      if(depthAt(nx,nz)<DRAFT){boat.v*=-.25;if(shallowT<=0){toast('너무 얕아요. 물이 들 때 다시 오거나 돌아가세요.');shallowT=4;}}
+      else{boat.x=nx;boat.z=nz;}
+      const lim=L*.47;boat.x=Math.max(-lim,Math.min(lim,boat.x));boat.z=Math.max(-lim,Math.min(lim,boat.z));}
+    else if(boat.grounded&&!boat.push)boat.v=0;}
+  else{
+    const[cx,cz]=fwd(pl.yaw+camYaw);const rx=-cz,rz=cx;let mx=cx*inp.y+rx*inp.x,mz=cz*inp.y+rz*inp.x;const m=Math.hypot(mx,mz);
+    if(m>.05){mx/=Math.max(1,m);mz/=Math.max(1,m);const dHere=depthAt(pl.x,pl.z),sp=dHere>.15?1.3:2.8;const nx=pl.x+mx*sp*dt,nz=pl.z+mz*sp*dt;
+      if(depthAt(nx,nz)<.45){pl.x=nx;pl.z=nz;}else if(slowT<=0){toast('더 깊은 물로는 걸어갈 수 없어요.');slowT=3;}
+      const ang=Math.atan2(mx,mz);person.rotation.y=ang;}
+    const dHere=depthAt(pl.x,pl.z);
+    if(dHere>.35&&!missedOpen){missedOpen=true;$('#missed').classList.add('on');warnEl.classList.remove('on');warnOn=false;tone([330,262],.3,'triangle');}
+    warnT-=dt;if(warnT<=0&&!missedOpen){warnT=.25;const hp=hAt(pl.x,pl.z),tr=nextCross(t,hp-.02,true);const secs=tr==null?1e9:(tr-t)*3600/S.comp;
+      if(secs<110&&(rt>0||secs<30)){const gm=Math.round((tr-t)*60),gh=Math.floor(gm/60),gmm=gm%60;
+        warnEl.innerHTML=`<big>물이 돌아옵니다</big>이 자리에 물이 닿기까지 약 ${Math.max(0,Math.round(secs))}초 (바다 시간 ${gh?gh+'시간 ':''}${gmm}분). 배로 돌아가세요.`;warnEl.classList.add('on');warnOn=true;
+        const bk=secs<30?30:secs<60?60:99;if(bk<lastBeep){tone([880,880],.1,'square',.07);lastBeep=bk;}}
+      else{if(warnOn){warnEl.classList.remove('on');warnOn=false;}lastBeep=99;}}}
+  shallowT-=dt;slowT-=dt;
+  if(started&&prevRt<0&&rt>=0&&!skip&&(mode==='walk'||Math.hypot(boat.x,boat.z)<L*.3))toast('물이 들기 시작했어요.');prevRt=rt;
+  const fxz=mode==='boat'?[boat.x,boat.z]:[pl.x,pl.z];
+  if(started&&!found.bar&&lv<CREST-.02&&Math.hypot(fxz[0],fxz[1])<L*.32){found.bar=true;J.stamps.push({title:'모래톱 발견',clock:clk(t),level:lv});J.unseen++;badge();toast('모래톱이 드러났어요! 항해록에 발견 도장이 찍혔어요.',4);tone([659,988],.24);}
+  if(mode==='walk'&&!found.crest&&Math.hypot(pl.x,pl.z)<7){found.crest=true;J.stamps.push({title:'모래톱 꼭대기에 섬',clock:clk(t),level:lv});J.unseen++;badge();toast('모래톱 꼭대기에 섰어요.');tone([523,784],.2);}
+  const bob=calm()?0:Math.sin(simT*1.3)*.06;const hb=hAt(boat.x,boat.z);
+  boatG.position.set(boat.x,Math.max(lv,hb+DRAFT*.6)+bob,boat.z);boatG.rotation.set(calm()?0:Math.sin(simT*.9)*.02,boat.h+Math.PI,calm()?0:Math.sin(simT*1.1)*.025);
+  person.position.set(pl.x,Math.max(hAt(pl.x,pl.z),lv-.3),pl.z);
+  buoy.position.set(buoyPos.x,lv+bob*.6,buoyPos.y);
+  updateSun();updateCamera(dt);sky.position.copy(camera.position);
+  uiT-=dt;if(uiT<=0){uiT=.2;updateTideUI();updateButtons();}
+  auT-=dt;if(auT<=0&&waveG){auT=.3;let md=99;for(let i=0;i<10;i++){const a=TAU*i/10;md=Math.min(md,Math.abs(depthAt(fxz[0]+Math.cos(a)*25,fxz[1]+Math.sin(a)*25)));}
+    const v=(.12+.5*(1-sm(md/4)))*(started?1:.4);waveG.gain.setTargetAtTime(v,AC.currentTime,.4);}}
+function updateButtons(){const k=evalAct(),a=$('#act');a.disabled=!k;a.textContent=k==='land'?'내리기':k==='board'?'배에 오르기':k==='push'?'밀어내기':mode==='boat'?'배 타는 중':'걷는 중';
+  const ob=started&&nearBuoy();$('#shot').classList.toggle('obs',ob);$('#shotl').textContent=ob?'관측 사진':'사진';
+  $('#skLow').disabled=$('#skHigh').disabled=!!skip;}
+const skyCols={dH:[.80,.90,.91],dZ:[.31,.62,.77],sH:[.96,.71,.52],sZ:[.27,.44,.62],nH:[.10,.17,.26],nZ:[.03,.06,.12]};
+const mix3=(a,b,k)=>[a[0]+(b[0]-a[0])*k,a[1]+(b[1]-a[1])*k,a[2]+(b[2]-a[2])*k];
+const sunDir=new THREE.Vector3();
+function updateSun(){const hr=(((t+OFF)%24)+24)%24,phi=(hr-6)/12*Math.PI,se=Math.sin(TAU*(hr-6)/24),el=se*62*Math.PI/180;
+  sunDir.set(Math.cos(phi)*Math.cos(el),Math.sin(el),Math.sin(phi)*Math.cos(el)).normalize();
+  const day=sm((se+.05)/.3),dusk=sm(1-Math.abs(se)/.35)*sm((se+.2)/.22);
+  let H=mix3(skyCols.nH,skyCols.dH,day),Z=mix3(skyCols.nZ,skyCols.dZ,day);H=mix3(H,skyCols.sH,dusk*.75);Z=mix3(Z,skyCols.sZ,dusk*.5);
+  U.uSkyH.value.set(...H);U.uSkyZ.value.set(...Z);U.uFogC.value.set(...H);scene.fog.color.setRGB(H[0],H[1],H[2],THREE.SRGBColorSpace);scene.background=scene.fog.color;
+  const moonI=(1+Math.cos(TAU*t/(2*BEAT)))/2;U.uMoon.value.set(-sunDir.x,Math.abs(sunDir.y)*.8+.25,-sunDir.z).normalize();U.uMoonI.value=moonI*(1-day);
+  const useSun=day>.02,L0=useSun?sunDir:U.uMoon.value;U.uSun.value.copy(L0);
+  const sc=mix3([1,.93,.8],[1.,.98,.94],sm(se/.5));const si=useSun?.18+.62*day:.16*moonI+.05;U.uSunCol.value.set(sc[0]*si,sc[1]*si,sc[2]*si*(useSun?1:1.15));
+  const am=.17+.19*day;U.uAmb.value.set(am*.9+H[0]*.12,am*.95+H[1]*.12,am+H[2]*.14);U.uLight.value=.35+.65*day;
+  sunL.position.copy(L0).multiplyScalar(500).add(camera.position);sunL.target.position.copy(camera.position);sunL.intensity=useSun?2.2*day+.2:.25*moonI+.05;sunL.color.setRGB(sc[0],sc[1],sc[2],THREE.SRGBColorSpace);
+  hemi.intensity=.35+.75*day;light.userData.lamp.visible=day<.35;}
+
+/* ---------- 성능 ---------- */
+let fpsAcc=0,fpsN=0,fpsShow=0,perfT=0,govT=0,govAcc=0,govN=0;
+function perfTick(dt){fpsAcc+=dt;fpsN++;perfT-=dt;govAcc+=dt;govN++;govT-=dt;
+  if(govT<=0&&!TEST){govT=2.5;const avg=govAcc/govN*1000;govAcc=0;govN=0;
+    if(avg>30&&dpr>.75){dpr=Math.max(.75,dpr-.25);renderer.setPixelRatio(dpr);resize();}else if(avg<15&&dpr<baseDpr){dpr=Math.min(baseDpr,dpr+.25);renderer.setPixelRatio(dpr);resize();}}
+  if(perfT<=0){perfT=.5;fpsShow=fpsN/fpsAcc;fpsAcc=0;fpsN=0;if(S.perf)$('#perf').textContent=perfText();}}
+function perfText(){const i=renderer.info.render,re=Math.sqrt(Math.max(0,(CREST-lv)/2.4));
+  let shore='—';if(re>0&&re<1){const v=Math.abs(rt)/(4.8*re)*(W.B/s)/(3600/S.comp);shore=v.toFixed(2)+' m/s';}
+  let exp='—';const a=nextCross(t,CREST,false);if(a!=null){const b=nextCross(a+.01,CREST,true);if(b!=null&&lvl((a+b)/2)<CREST)exp=((b-a)*60/S.comp*60/60).toFixed(1)+'분';}
+  if(lv<CREST){const b=nextCross(t,CREST,true);if(b!=null)exp='남은 '+((b-t)*60/S.comp*60/60).toFixed(1)+'분';}
+  return`fps ${fpsShow.toFixed(0)} · 그리기 ${i.calls} · 삼각형 ${(i.triangles/1000).toFixed(0)}천 · 화질 ${dpr.toFixed(2)} | 드러난 넓이 ${(Math.min(1,re*re)*100).toFixed(0)}% · 물가(짧은 축) ${shore} · 이번 노출 ${exp}`;}
+
+/* ---------- 크기 ---------- */
+function layoutMsgs(){const m=$('#msgs'),t=$('#tide').getBoundingClientRect(),tl=$('#tools').getBoundingClientRect(),w=innerWidth;
+  if(w<620){m.style.top=Math.round(t.bottom+8)+'px';m.style.width=(w-24)+'px';}
+  else{const half=Math.min(w/2-t.right,tl.left-w/2)-12;m.style.top=Math.round(t.top)+'px';m.style.width=Math.round(Math.min(460,Math.max(240,2*half)))+'px';}}
+function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();if(finder)layoutFinder();layoutMsgs();}
+addEventListener('resize',resize);
+
+/* ---------- 시작 ---------- */
+buildWorld();placeBoatStart();resize();syncSettings();renderJournal();update(0);updateTideUI();
+try{document.fonts&&document.fonts.ready.then(layoutMsgs);}catch(e){}
+$('#stComp').textContent=`게임의 1분은 바다의 ${S.comp===30?'30분':S.comp===60?'1시간':'2시간'}입니다. 설정에서 압축과 축척을 바꿔 볼 수 있어요.`;
+function frame(dt){update(dt);perfTick(dt);renderer.render(scene,camera);}
+if(TEST){
+  window.__probe={start:()=>start(),
+    step:(sec=1/60,n=1)=>{for(let i=0;i<n;i++)update(sec);renderer.render(scene,camera);return window.__probe.state();},
+    state:()=>({t,lv:+lv.toFixed(3),rate:+rt.toFixed(3),clock:clk(t),mode,act:evalAct(),boat:{x:+boat.x.toFixed(1),z:+boat.z.toFixed(1),h:+boat.h.toFixed(2),grounded:boat.grounded},pl:{x:+pl.x.toFixed(1),z:+pl.z.toFixed(1)},
+      found:{...found},pair:{low:!!J.pair.low,high:!!J.pair.high},stamps:J.stamps.length,free:J.free.length,missed:missedOpen,warn:warnOn?warnEl.textContent:null,finder,calls:renderer.info.render.calls,tris:renderer.info.render.triangles,L,scale:S.scale,comp:S.comp,perf:perfText()}),
+    setT:v=>{t=v;}, setBoat:(x,z,h)=>{boat.x=x;boat.z=z;if(h!=null)boat.h=h;boat.v=0;}, setPl:(x,z)=>{pl.x=x;pl.z=z;}, act:()=>doAct(), shot:()=>doShot(), snap:()=>snap(), closeFinder:()=>closeFinder(),
+    view:()=>toggleView(), skip:k=>startSkip(k), journal:()=>openSheet('journal'), settings:()=>openSheet('settings'), close:()=>closeSheets(), perfOn:()=>{S.perf=true;syncSettings();$('#perf').textContent=perfText();},
+    scale:v=>{const b=document.querySelector(`#segScale button[data-v="${v}"]`);b&&b.click();}, comp:v=>{S.comp=v;syncSettings();}, toNeap:()=>jumpTo(true), toSpring:()=>jumpTo(false),
+    level:tt=>lvl(tt), nextExt:(tt,k)=>nextExt(tt,k), nextCross:(tt,h,u)=>nextCross(tt,h,u), hAt:(x,z)=>hAt(x,z), buoy:()=>({x:buoyPos.x,z:buoyPos.y}), yaw:v=>{camYaw=v;}};
+  renderer.render(scene,camera);
+}else{let last=performance.now();
+  renderer.setAnimationLoop(()=>{const now=performance.now();const dt=Math.min(.05,(now-last)/1000);last=now;if(document.hidden)return;frame(dt);});}
+}
+</script>
+</body>
+</html>

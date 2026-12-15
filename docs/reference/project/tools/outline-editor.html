@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>섬 윤곽 편집기 · 인천 섬항해록 개발 도구</title>
+<style>
+:root{color-scheme:dark;--bg:#062a33;--panel:#0a3743;--ink:#fff8ea;--sand:#f3ddb0;--coral:#ff6a3d;--line:rgba(243,221,176,.3)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,"Apple SD Gothic Neo",sans-serif;word-break:keep-all}
+#app{display:grid;grid-template-columns:320px 1fr;height:100%}
+#panel{background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:12px}
+#panel h1{font-size:17px;margin:0 0 4px;color:var(--sand)}
+#panel h2{font-size:13px;margin:14px 0 6px;color:var(--sand);border-top:1px solid var(--line);padding-top:10px}
+#panel p.hint{margin:4px 0;font-size:12px;opacity:.8}
+button,input,select{font:inherit;color:inherit}
+button{background:#0f4b59;border:1px solid var(--line);border-radius:8px;padding:6px 9px;margin:2px 2px 2px 0;cursor:pointer}
+button.on{background:var(--coral);color:#2a0d02;border-color:var(--coral)}
+button:disabled{opacity:.45;cursor:default}
+label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 0}
+input[type=number],input[type=text]{width:120px;background:#062a33;border:1px solid var(--line);border-radius:6px;padding:4px 6px}
+input[type=range]{width:130px}
+#list button{display:block;width:100%;text-align:left}
+#list button.sel{outline:2px solid var(--coral)}
+#status{margin-top:10px;font-size:12px;white-space:pre-wrap;color:#ffd6c9}
+#wrap{position:relative;overflow:hidden}
+#cv{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+#help{position:absolute;right:10px;bottom:10px;background:rgba(5,34,42,.85);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:12px;max-width:360px}
+@media (max-width:760px){#app{grid-template-columns:1fr;grid-template-rows:1fr 45%}#panel{order:2;border-right:0;border-top:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="panel">
+    <h1>섬 윤곽 편집기</h1>
+    <p class="hint">실제 크기(m)로 그립니다. 게임은 가로세로를 1/4로 줄입니다. 위쪽이 북쪽입니다. 실제 위도·경도는 저장하지 않습니다.</p>
+    <h2>파일</h2>
+    <button id="bNew" type="button">새 권역(빈 바다)</button>
+    <button id="bSample" type="button">예시(연습 바다) 불러오기</button>
+    <button id="bOpen" type="button">윤곽 파일 열기</button>
+    <button id="bSave" type="button">윤곽 파일 저장</button>
+    <input id="fOpen" type="file" accept=".json,application/json" hidden>
+    <h2>참고 그림 <small>(저장되지 않음)</small></h2>
+    <button id="bImg" type="button">그림 불러오기</button>
+    <button id="bImgMove" type="button">그림 옮기기</button>
+    <button id="bImgClear" type="button">그림 지우기</button>
+    <input id="fImg" type="file" accept="image/*" hidden>
+    <label>그림 폭(m) <input id="imgW" type="number" value="8000" min="100" step="100"></label>
+    <label>투명도 <input id="imgA" type="range" min="0" max="1" step="0.05" value="0.5"></label>
+    <p class="hint">이용 조건이 분명한 그림만 깔고 따라 그리세요. 그 밖의 지도는 옆에 띄워 놓고 보면서 손으로 단순하게 그립니다. 쓴 자료는 출처 장부에 적습니다.</p>
+    <h2>권역</h2>
+    <label>이름 <input id="rName" type="text"></label>
+    <label>한 변(m) <input id="rSize" type="number" min="500" max="40000" step="100"></label>
+    <h2>추가</h2>
+    <button id="bAddIsl" type="button">섬 그리기</button>
+    <button id="bDone" type="button" disabled>완료</button>
+    <button id="bAddPeak" type="button">봉우리 추가</button>
+    <button id="bAddBar" type="button">모래톱 추가</button>
+    <h2>목록</h2>
+    <div id="list"></div>
+    <h2>선택한 것</h2>
+    <div id="props"><p class="hint">목록이나 그림에서 고르세요.</p></div>
+    <button id="bDel" type="button">선택한 것 지우기</button>
+    <h2>보기</h2>
+    <button id="bPreview" type="button">높이 미리보기</button>
+    <div id="status"></div>
+  </div>
+  <div id="wrap">
+    <canvas id="cv"></canvas>
+    <div id="help">빈 곳 끌기: 화면 옮기기 · 휠: 크게/작게 · 점 끌기: 옮기기 · 점 사이 ＋ 누르기: 점 넣기 · Delete: 고른 점 지우기 · 섬 그리기: 누를 때마다 점, 두 번 누르거나 '완료'로 끝</div>
+  </div>
+</div>
+<script type="module" src="/src/tools/outline-editor.ts"></script>
+</body>
+</html>

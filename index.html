@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>인천 섬항해록 · 시험판</title>
+<meta name="description" content="물때를 읽으며 인천의 섬을 여행하는 3D 게임의 시험판. 개인이 만든 비영리 게임입니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=IBM+Plex+Sans+KR:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<canvas id="view" aria-label="바다 3D 화면"></canvas>
+<div id="labels" aria-hidden="true"></div>
+<div class="hud" id="hud">
+  <section id="tide" class="card" aria-label="물때 시계">
+    <div class="lv"><div><div class="lab">물 높이</div><div id="tnum">+0.0 m</div></div><div id="tst"></div></div>
+    <canvas id="tchart" aria-hidden="true"></canvas>
+    <div class="meta"><span id="tclock">07:00</span><span id="tphase">사리 무렵</span><span id="tcomp">1분 = 바다 1시간</span></div>
+    <div id="tnext"></div>
+    <div class="skip"><button class="btn" id="skLow" type="button" aria-label="썰물 때까지 시간 건너뛰기"><svg viewBox="0 0 24 24"><path d="M5 6l7 6-7 6M13 6l7 6-7 6"/></svg>썰물로</button><button class="btn" id="skHigh" type="button" aria-label="밀물 때까지 시간 건너뛰기"><svg viewBox="0 0 24 24"><path d="M5 6l7 6-7 6M13 6l7 6-7 6"/></svg>밀물로</button></div>
+  </section>
+  <div id="tools">
+    <button class="ib" id="bCard" type="button" aria-label="섬 카드 열기" hidden><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h6M7 14h10"/></svg><b id="cDot">!</b></button>
+    <button class="ib" id="bMap" type="button" aria-label="해도 열기"><svg viewBox="0 0 24 24"><path d="M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z"/><path d="M9 4v13.5M15 6.5V20"/></svg></button>
+    <button class="ib" id="bJournal" type="button" aria-label="항해록 열기"><svg viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/></svg><b id="jBadge">0</b></button>
+    <button class="ib" id="bSettings" type="button" aria-label="설정 열기"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+  </div>
+  <div id="msgs"><div id="toast" class="card" role="status" aria-live="polite"></div><div id="warn" role="alert"></div></div>
+  <div id="perf" class="card"></div>
+  <div id="stick" aria-hidden="true"><div id="knob"></div></div>
+  <div id="acts">
+    <button id="viewb" type="button" aria-label="시점 바꾸기"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span id="viewl">높이 보기</span></button>
+    <button id="shot" type="button"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span id="shotl">사진</span></button>
+    <button id="act" type="button" disabled>배 타는 중</button>
+  </div>
+  <div id="keys" class="card">W A S D·방향키 이동 · E 내리기/오르기 · F 사진 · J 항해록 · M 해도 · C 섬 카드 · V 시점 · 화면 끌기 둘러보기</div>
+</div>
+
+<div id="finder" class="overlay" aria-label="관측 사진 찍기">
+  <div id="frame"><i></i><img id="ghost" alt=""></div>
+  <div id="fTop" class="card"><strong id="fName">관측 지점</strong><span id="fMsg">늘 같은 자리, 같은 방향으로 찍습니다.</span></div>
+  <div id="fBot"><button id="ghostT" type="button" aria-pressed="true">지난 사진 겹치기</button><button id="snap" type="button" aria-label="찍기">찍기</button><button id="fClose" type="button">닫기</button></div>
+</div>
+
+<div id="photoFull" class="overlay" role="alertdialog" aria-labelledby="pfMsg">
+  <div class="in card pad">
+    <p id="pfMsg"></p>
+    <div class="two"><button class="btn" id="pfNo" type="button">넣지 않기</button><button class="big" id="pfYes" type="button">지우고 넣기</button></div>
+  </div>
+</div>
+
+<div id="start" class="overlay on" role="dialog" aria-labelledby="stT">
+  <div class="in">
+    <span class="tag">시험판 · 만드는 중</span>
+    <h1 id="stT">물이 빠지면,<br>바다 한가운데 길이 생깁니다</h1>
+    <p>배를 몰아 큰풀안 앞바다의 풀등을 찾아가 보세요. 물이 빠져 모래가 드러나면 내려서 걸어 볼 수 있고, 물이 돌아오기 전에 배로 돌아와야 해요.</p>
+    <p id="stModel" hidden>지금의 물때는 연습용 모형입니다.</p>
+    <div class="note">개인이 만든 비영리 게임입니다. 등장하는 기관의 공식 콘텐츠가 아닙니다. 게임의 섬, 물때, 거리는 실제와 다릅니다. 실제 방문은 물때표와 현장 안내를 따르세요.</div>
+    <button id="go" type="button">출항하기</button>
+    <button id="stAbout" class="link" type="button">정보 · 자료 출처</button>
+  </div>
+</div>
+
+<div id="missed" class="overlay" role="alertdialog" aria-labelledby="miT">
+  <div class="in card pad">
+    <h2 id="miT">물때를 놓쳤어요</h2>
+    <p>실제 바다였다면 구조가 필요한 상황입니다. 걷는 동안에는 물때 시계를 보고, 물이 돌아온다는 알림이 뜨면 바로 배로 돌아오세요.</p>
+    <button class="big" id="miGo" type="button">배에서 다시 시작</button>
+  </div>
+</div>
+
+<aside class="sheet" id="journal" aria-label="항해록" aria-hidden="true">
+  <header><h2>항해록</h2><button class="x" type="button" data-close aria-label="닫기">✕</button></header>
+  <div id="jBody"></div>
+</aside>
+
+<aside class="sheet" id="seaMap" aria-label="해도" aria-hidden="true">
+  <header><h2>해도</h2><button class="x" type="button" data-close aria-label="닫기">✕</button></header>
+  <div id="mapWrap"><canvas id="mapCv" aria-label="바다 지도(게임 속 가상의 지도)"></canvas></div>
+  <p id="mapNow" class="small"></p>
+  <ul id="mapLegend" class="legend" aria-label="색 설명"></ul>
+  <ol id="mapSpots" class="small"></ol>
+  <p id="mapNote" class="small"></p>
+</aside>
+
+<aside class="sheet" id="islandCard" aria-label="섬 카드" aria-hidden="true">
+  <header><h2 id="cardT">섬 카드</h2><button class="x" type="button" data-close aria-label="닫기">✕</button></header>
+  <div id="cardBody"></div>
+</aside>
+
+<aside class="sheet" id="about" aria-label="정보와 자료 출처" aria-hidden="true">
+  <header><h2>정보 · 자료 출처</h2><button class="x" type="button" data-close aria-label="닫기">✕</button></header>
+  <div id="aboutBody"></div>
+</aside>
+
+<aside class="sheet" id="settings" aria-label="설정" aria-hidden="true">
+  <header><h2>설정</h2><button class="x" type="button" data-close aria-label="닫기">✕</button></header>
+  <h3>시간 압축</h3>
+  <div class="seg" id="segComp"><button data-v="30" type="button">30배</button><button data-v="60" type="button">60배</button><button data-v="120" type="button">120배</button></div>
+  <p id="compNote" class="small"></p>
+  <h3>물때 맞추기</h3>
+  <div class="two"><button class="btn" id="toSpring" type="button">사리 무렵으로</button><button class="btn" id="toNeap" type="button">조금 무렵으로</button></div>
+  <p class="small">사리는 물이 크게 드나드는 때, 조금은 작게 드나드는 때입니다.</p>
+  <h3>소리와 보기</h3>
+  <div class="row"><span>소리</span><button class="tg" id="tgSound" type="button" role="switch" aria-checked="true" aria-label="소리"></button></div>
+  <p class="small">파도 소리, 알림음, 찰칵 소리가 나요. 아이폰은 무음 스위치가 켜져 있으면 들리지 않을 수 있어요.</p>
+  <div class="row"><span>흔들림 줄이기</span><button class="tg" id="tgCalm" type="button" role="switch" aria-checked="false" aria-label="흔들림 줄이기"></button></div>
+  <p id="calmNote" class="small"></p>
+  <div class="row"><span>글자 크게</span><button class="tg" id="tgBig" type="button" role="switch" aria-checked="false" aria-label="글자 크게"></button></div>
+  <p class="small">안내, 설정, 항해록의 글자를 크게 보여 줘요.</p>
+  <div class="row"><span>성능 보기</span><button class="tg" id="tgPerf" type="button" role="switch" aria-checked="false" aria-label="성능 보기"></button></div>
+  <p id="saveNote" class="small"></p>
+  <h3>다시 하기</h3>
+  <button class="btn wide" id="restart" type="button">처음 물때부터 다시</button>
+  <h3>정보</h3>
+  <button class="btn wide" id="bAbout" type="button">정보 · 자료 출처</button>
+</aside>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,185 @@
+import { describe, expect, it } from 'vitest';
+import { Journal, MAX_PHOTOS } from './journal';
+import { MemoryStore, dataUrlToBlob, openJournalStore, MEMORY_NOTICE, type JournalStore } from './store';
+import { StampBook } from './stamps';
+
+const blob = (n = 1) => new Blob([new Uint8Array(n)], { type: 'image/jpeg' });
+const photo = (slot: 'low' | 'high' | 'free', vp = 'buoy', level = -3) => ({ vp, slot, blob: blob(), clock: '12:00', level, t: 6 });
+const stamp = (id: string) => ({ id, title: `도장 ${id}`, clock: '07:00', level: -2.1 });
+
+async function make(store: JournalStore = new MemoryStore()) {
+  const notes: string[] = [];
+  const stamps = new StampBook();
+  const j = new Journal(store, stamps, (m) => notes.push(m));
+  await j.init();
+  return { j, stamps, notes, store };
+}
+
+describe('항해록: 사진 짝', () => {
+  it('썰물·밀물을 한 지점에 모두 넣으면 짝이 완성된다(한 번만)', async () => {
+    const { j } = await make();
+    const a = await j.addPhoto(photo('low'));
+    expect(a).toMatchObject({ status: 'added', pairCompleted: false, replaced: false });
+    const b = await j.addPhoto(photo('high'));
+    expect(b).toMatchObject({ status: 'added', pairCompleted: true });
+    const c = await j.addPhoto(photo('high'));
+    expect(c).toMatchObject({ status: 'added', replaced: true, pairCompleted: false }); // 다시 찍으면 바꿔 넣을 뿐
+    expect(j.pair('buoy').low).not.toBeNull();
+    expect(j.pair('buoy').high).not.toBeNull();
+    expect(j.count()).toBe(2);
+  });
+
+  it('지점마다 따로 짝을 맞춘다', async () => {
+    const { j } = await make();
+    await j.addPhoto(photo('low', 'a'));
+    await j.addPhoto(photo('high', 'b'));
+    expect(j.pair('a').high).toBeNull();
+    expect(j.pair('b').low).toBeNull();
+    expect(j.pairedIds.sort()).toEqual(['a', 'b']);
+  });
+
+  it('앨범은 가장 최근 사진이 앞에 온다', async () => {
+    const { j } = await make();
+    const a = await j.addPhoto(photo('free'));
+    const b = await j.addPhoto(photo('free'));
+    expect(a.status === 'added' && b.status === 'added').toBe(true);
+    expect(j.album.map((p) => p.id)).toEqual([(b as { photo: { id: string } }).photo.id, (a as { photo: { id: string } }).photo.id]);
+  });
+
+  it('새 사진과 도장은 배지(안 본 기록)에 센다. 열어 보면 0', async () => {
+    const { j, stamps } = await make();
+    await j.addPhoto(photo('free'));
+    stamps.add(stamp('x'));
+    expect(j.unseen).toBe(2);
+    j.markSeen();
+    expect(j.unseen).toBe(0);
+  });
+});
+
+describe('항해록: 60장 한도', () => {
+  async function fill(j: Journal, n: number) {
+    for (let i = 0; i < n; i++) await j.addPhoto(photo('free'));
+  }
+
+  it('60장이 차면 묻지 않고는 더 넣지 않는다', async () => {
+    const { j } = await make();
+    await fill(j, MAX_PHOTOS);
+    expect(j.count()).toBe(60);
+    expect((await j.addPhoto(photo('free'))).status).toBe('full');
+    expect(j.count()).toBe(60);
+  });
+
+  it("dropOldest로 허락하면 앨범의 오래된 사진부터 지우고 넣는다", async () => {
+    const { j } = await make();
+    await fill(j, MAX_PHOTOS);
+    const oldest = j.album[j.album.length - 1].id;
+    const r = await j.addPhoto(photo('free'), { dropOldest: true });
+    expect(r.status).toBe('added');
+    expect(j.count()).toBe(60);
+    expect(j.album.some((p) => p.id === oldest)).toBe(false);
+  });
+
+  it('짝 칸을 바꿔 찍는 것은 가득 차 있어도 된다', async () => {
+    const { j } = await make();
+    await j.addPhoto(photo('low'));
+    await fill(j, MAX_PHOTOS - 1);
+    expect(j.count()).toBe(60);
+    expect((await j.addPhoto(photo('low'))).status).toBe('added');
+    expect(j.count()).toBe(60);
+  });
+});
+
+describe('항해록: 저장과 불러오기', () => {
+  it('도장·사진·물음 카드 답이 저장소를 거쳐 다시 불러와진다', async () => {
+    const store = new MemoryStore();
+    const first = await make(store);
+    first.stamps.add(stamp('a'));
+    await first.j.addPhoto(photo('low'));
+    await first.j.addPhoto(photo('high'));
+    await first.j.addPhoto(photo('free'));
+    first.j.answerQuiz({ ok: true, pick: '대개 두 번' });
+    await new Promise((r) => setTimeout(r, 0)); // 저장이 끝나기를 기다린다
+
+    const second = await make(store); // 새로고침한 것처럼 같은 저장소에서 다시 연다
+    expect(second.stamps.all().map((s) => s.id)).toEqual(['a']);
+    expect(second.j.pair('buoy').low).not.toBeNull();
+    expect(second.j.pair('buoy').high).not.toBeNull();
+    expect(second.j.album).toHaveLength(1);
+    expect(second.j.quiz).toEqual({ ok: true, pick: '대개 두 번' });
+    expect(second.j.count()).toBe(3);
+  });
+
+  it('물음 카드 답은 한 번만 받는다', async () => {
+    const { j } = await make();
+    j.answerQuiz({ ok: false, pick: '한 번' });
+    j.answerQuiz({ ok: true, pick: '대개 두 번' });
+    expect(j.quiz).toEqual({ ok: false, pick: '한 번' });
+  });
+
+  it('기록 지우기: 도장·사진·답이 모두 사라지고, 다시 열어도 없다', async () => {
+    const store = new MemoryStore();
+    const { j, stamps } = await make(store);
+    stamps.add(stamp('a'));
+    await j.addPhoto(photo('low'));
+    await j.addPhoto(photo('free'));
+    j.answerQuiz({ ok: true, pick: 'x' });
+    await new Promise((r) => setTimeout(r, 0));
+    await j.clearAll();
+    expect(j.count()).toBe(0);
+    expect(j.quiz).toBeNull();
+    expect(stamps.all()).toHaveLength(0);
+    const again = await make(store);
+    expect(again.stamps.all()).toHaveLength(0);
+    expect(again.j.count()).toBe(0);
+    expect(again.j.quiz).toBeNull();
+  });
+});
+
+describe('항해록: 저장이 안 되는 환경', () => {
+  it('저장소를 못 열면 메모리로 돌고, 안내는 한 번만 한다', async () => {
+    const store = await openJournalStore(undefined);
+    expect(store.kind).toBe('memory');
+    const { j, notes } = await make(store);
+    await j.addPhoto(photo('free'));
+    await j.addPhoto(photo('free'));
+    expect(notes).toEqual([MEMORY_NOTICE]);
+    expect(j.count()).toBe(2);
+  });
+
+  it('쓰다가 저장이 실패해도 놀이는 계속되고 안내는 한 번', async () => {
+    class Broken extends MemoryStore {
+      override async putPhoto(): Promise<void> {
+        throw new Error('quota');
+      }
+    }
+    const store = new Broken();
+    // 불러오기는 되고 쓰기만 실패하는 저장소
+    const notes: string[] = [];
+    const j = new Journal(Object.assign(store, { kind: 'idb' as never }), new StampBook(), (m) => notes.push(m));
+    await j.init();
+    const a = await j.addPhoto(photo('free'));
+    const b = await j.addPhoto(photo('free'));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(a.status).toBe('added');
+    expect(b.status).toBe('added');
+    expect(j.count()).toBe(2);
+    expect(notes).toEqual([MEMORY_NOTICE]);
+  });
+
+  it('IndexedDB 열기가 던져도 메모리 저장소를 돌려준다', async () => {
+    const factory = {
+      open() {
+        throw new Error('SecurityError');
+      },
+    } as unknown as IDBFactory;
+    expect((await openJournalStore(factory)).kind).toBe('memory');
+  });
+});
+
+describe('data URL 바꾸기', () => {
+  it('JPEG data URL을 Blob으로 바꾼다', async () => {
+    const b = dataUrlToBlob('data:image/jpeg;base64,AAEC');
+    expect(b.type).toBe('image/jpeg');
+    expect([...new Uint8Array(await b.arrayBuffer())]).toEqual([0, 1, 2]);
+  });
+});

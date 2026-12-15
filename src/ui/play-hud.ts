@@ -1,0 +1,72 @@
+/**
+ * 놀이 화면의 버튼과 띠(DOM): 행동 버튼(#act), 시점 버튼(#viewb), 사진 버튼(#shot),
+ * 물이 돌아온다는 경고 띠(#warn), 물때 놓침 화면(#missed).
+ * 계산은 하지 않는다. 글자와 켜고 끄기만 맡는다.
+ */
+import { HUD_T } from './texts';
+export class PlayHud {
+  private readonly act = document.getElementById('act') as HTMLButtonElement;
+  private readonly viewl = document.getElementById('viewl') as HTMLElement;
+  private readonly shot = document.getElementById('shot') as HTMLButtonElement;
+  private readonly shotl = document.getElementById('shotl') as HTMLElement;
+  private readonly warn = document.getElementById('warn') as HTMLElement;
+  private readonly missed = document.getElementById('missed') as HTMLElement;
+  private readonly miGo = document.getElementById('miGo') as HTMLButtonElement;
+
+  constructor() {
+    // 손가락으로 쓰는 기기(또는 처음 화면을 만지면)에서는 화면 조이스틱을 보이고 키 안내를 감춘다
+    const root = document.documentElement;
+    if (matchMedia('(pointer: coarse)').matches) root.classList.add('coarse');
+    addEventListener('touchstart', () => root.classList.add('coarse'), { once: true, passive: true });
+  }
+
+  /** 시작 화면이 닫힌 뒤에만 조작 버튼을 보인다 */
+  setPlaying(on: boolean): void {
+    document.body.classList.toggle('playing', on);
+  }
+
+  setAct(label: string, enabled: boolean): void {
+    if (this.act.textContent !== label) this.act.textContent = label;
+    this.act.disabled = !enabled;
+  }
+
+  setView(high: boolean): void {
+    this.viewl.textContent = high ? HUD_T.viewNear : HUD_T.viewHigh;
+  }
+
+  /** 관측 자리 가까이에서는 사진 버튼이 '관측 사진'이 된다(7단계) */
+  setShot(obs: boolean): void {
+    this.shot.classList.toggle('obs', obs);
+    this.shotl.textContent = obs ? HUD_T.shotObs : HUD_T.shot;
+  }
+
+  showWarn(html: string | null): void {
+    if (html === null) {
+      this.warn.classList.remove('on');
+      return;
+    }
+    this.warn.innerHTML = html;
+    this.warn.classList.add('on');
+  }
+
+  showMissed(open: boolean): void {
+    this.missed.classList.toggle('on', open);
+    if (open) this.miGo.focus({ preventScroll: true });
+  }
+
+  onRestartFromBoat(f: () => void): void {
+    this.miGo.addEventListener('click', f);
+  }
+
+  onAct(f: () => void): void {
+    this.act.addEventListener('click', f);
+  }
+
+  onView(f: () => void): void {
+    document.getElementById('viewb')!.addEventListener('click', f);
+  }
+
+  onShot(f: () => void): void {
+    this.shot.addEventListener('click', f);
+  }
+}

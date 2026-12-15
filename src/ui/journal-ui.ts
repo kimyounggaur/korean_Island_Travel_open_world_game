@@ -1,0 +1,129 @@
+/**
+ * 항해록 화면(#journal): 발견 도장, 지점별 물때 짝 사진, 물음 카드, 앨범, 기록 지우기.
+ * 글자는 모두 이 파일에서 만들고, 안에 들어가는 이름은 HTML로 쓰기 전에 걸러 낸다.
+ */
+import type { Journal, PhotoView } from '../journal/journal';
+import { esc } from './html';
+import { fmtLevel } from './tide-card';
+import { JOURNAL_T } from './texts';
+
+export interface JournalVp {
+  id: string;
+  name: string;
+}
+
+export const JT = JOURNAL_T;
+
+export { esc };
+
+function slot(rec: PhotoView | null, label: string): string {
+  return rec
+    ? `<div class="slot"><img src="${esc(rec.url)}" alt="${JT.photoAlt(label)}"><span>${label} · ${esc(rec.clock)} · ${fmtLevel(rec.level)}</span></div>`
+    : `<div class="slot">${JT.slotEmpty(label)}</div>`;
+}
+
+/** 두 사진의 시각 차이(바다 시간)를 '1시간 5분'처럼 */
+export function hoursText(dt: number): string {
+  const d = Math.abs(dt);
+  let h = Math.floor(d);
+  let m = Math.round((d - h) * 60);
+  if (m === 60) {
+    h += 1;
+    m = 0;
+  }
+  return JT.hours(h, m);
+}
+
+export class JournalUi {
+  private armed = 0;
+
+  constructor(
+    private readonly journal: Journal,
+    private readonly vps: () => JournalVp[],
+    private readonly body: HTMLElement,
+    private readonly onCleared: () => void,
+  ) {
+    journal.onChange(() => {
+      if (this.isOpen()) this.render();
+    });
+    body.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button');
+      if (!b) return;
+      if (b.dataset.quiz !== undefined) this.answer(b);
+      else if (b.id === 'jClear') this.clickClear(b);
+    });
+  }
+
+  private isOpen(): boolean {
+    return this.body.closest('.sheet')?.classList.contains('open') ?? false;
+  }
+
+  private answer(b: HTMLButtonElement): void {
+    if (this.journal.quiz) return;
+    this.journal.answerQuiz({ ok: b.dataset.ok === '1', pick: b.textContent ?? '' });
+    this.render();
+  }
+
+  private clickClear(b: HTMLButtonElement): void {
+    const now = performance.now();
+    if (now - this.armed > 4000 || this.armed === 0) {
+      this.armed = now;
+      b.textContent = JT.clearArmed;
+      b.classList.add('warn');
+      setTimeout(() => {
+        if (performance.now() - this.armed >= 3990 && this.body.contains(b)) {
+          b.textContent = JT.clear;
+          b.classList.remove('warn');
+          this.armed = 0;
+        }
+      }, 4000);
+      return;
+    }
+    this.armed = 0;
+    void this.journal.clearAll().then(() => {
+      this.render();
+      this.onCleared();
+    });
+  }
+
+  render(): void {
+    const j = this.journal;
+    let h = `<h3>${JT.stampsH}</h3>`;
+    const stamps = j.stamps.all();
+    h += stamps.length
+      ? `<div class="stamps">${stamps.map((s) => `<div class="stamp">${esc(s.title)}<small>${esc(JT.stampMeta(s.clock, fmtLevel(s.level)))}</small></div>`).join('')}</div>`
+      : `<p>${JT.stampsEmpty}</p>`;
+    let quizShown = false;
+    for (const v of this.vps()) {
+      const p = j.pair(v.id);
+      h += `<h3>${esc(JT.pairH(v.name))}</h3><div class="pair">${slot(p.low, JT.low)}${slot(p.high, JT.high)}</div>`;
+      if (p.low && p.high && !quizShown) {
+        quizShown = true;
+        h += this.quizHtml(p.low, p.high);
+      }
+    }
+    h += `<h3>${JT.albumH}</h3>`;
+    h += j.album.length ? `<div class="grid">${j.album.map((f) => `<img src="${esc(f.url)}" alt="${esc(JT.photoAlt(f.clock))}">`).join('')}</div>` : `<p>${JT.albumEmpty}</p>`;
+    h += `<p class="small" style="margin-top:16px">${JT.storage}</p>`;
+    h += `<button class="btn" id="jClear" type="button" style="width:100%;margin-top:8px">${JT.clear}</button>`;
+    this.body.innerHTML = h;
+    this.armed = 0;
+  }
+
+  private quizHtml(low: PhotoView, high: PhotoView): string {
+    const q = this.journal.quiz;
+    const dh = Math.abs(high.level - low.level).toFixed(1);
+    const opts = JT.quizOpts
+      .map(([label, ok]) => {
+        const cls = q ? (ok ? 'ok' : q.pick === label ? 'no' : '') : '';
+        return `<button type="button" data-quiz data-ok="${ok ? 1 : 0}" class="${cls}"${q ? ' disabled' : ''}>${label}</button>`;
+      })
+      .join('');
+    const fb = q ? (q.ok ? JT.quizYes : JT.quizNo) : '';
+    return (
+      `<div class="quiz" id="quiz"><strong class="dh" style="font-size:18px">${JT.quizH}</strong>` +
+      `<p style="margin:6px 0 0">${JT.pairDiff(dh, hoursText(high.t - low.t))}</p>` +
+      `<p style="margin:6px 0 0;color:var(--ink)">${JT.quizQ}</p><div class="opts">${opts}</div><p id="qFb" class="small">${fb}</p></div>`
+    );
+  }
+}

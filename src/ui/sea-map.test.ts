@@ -1,0 +1,160 @@
+import { describe, expect, it } from 'vitest';
+import { DRAFT } from '../play/boat';
+import { CELL, LAND_H, MID_DEPTH, SHOAL_DEPTH, cellOf, classify, fitView, isDry, isShore, mapAspect, mapBounds, paintCells, scaleBar, type XZ } from './sea-map';
+
+describe('해도 범위와 축척', () => {
+  it('범위: 모든 점이 들어오고 둘레에 여유가 있다', () => {
+    const pts: XZ[] = [[-200, 20], [-100, -50], [700, 0], [650, -80], [300, 150]];
+    const b = mapBounds(pts, 0.1);
+    // 내용: x −200~700(900), z −80~150(230)
+    expect(b.x0).toBeCloseTo(-200 - 90);
+    expect(b.x1).toBeCloseTo(700 + 90);
+    expect(b.z0).toBeCloseTo(-80 - 23);
+    expect(b.z1).toBeCloseTo(150 + 23);
+  });
+
+  it('점이 없으면 기본 범위', () => {
+    const b = mapBounds([]);
+    expect(b.x1 - b.x0).toBeGreaterThan(0);
+    expect(b.z1 - b.z0).toBeGreaterThan(0);
+  });
+
+  it('점이 한 개여도 넓이가 있다', () => {
+    const b = mapBounds([[10, 10]]);
+    expect(b.x1 - b.x0).toBeGreaterThan(0);
+    expect(b.z1 - b.z0).toBeGreaterThan(0);
+  });
+
+  it('가로세로 비는 0.5~1 안으로 맞춘다', () => {
+    expect(mapAspect({ x0: 0, x1: 1000, z0: 0, z1: 100 })).toBe(0.5);
+    expect(mapAspect({ x0: 0, x1: 1000, z0: 0, z1: 700 })).toBeCloseTo(0.7);
+    expect(mapAspect({ x0: 0, x1: 100, z0: 0, z1: 900 })).toBe(1);
+  });
+
+  it('화면에 꼭 맞게: 범위의 네 모서리가 화면 안에 들어오고 가운데에 놓인다', () => {
+    const b = { x0: -300, x1: 800, z0: -100, z1: 300 };
+    const f = fitView(b, 360, 240);
+    const px = (x: number) => f.ox + x * f.k;
+    const pz = (z: number) => f.oz + z * f.k;
+    expect(px(b.x0)).toBeGreaterThanOrEqual(-1e-9);
+    expect(px(b.x1)).toBeLessThanOrEqual(360 + 1e-9);
+    expect(pz(b.z0)).toBeGreaterThanOrEqual(-1e-9);
+    expect(pz(b.z1)).toBeLessThanOrEqual(240 + 1e-9);
+    // 가로가 꽉 차는 경우(1100×400 → 360×240에서는 가로 기준): 위아래가 같은 여백
+    expect(px(b.x0)).toBeCloseTo(0);
+    expect(px(b.x1)).toBeCloseTo(360);
+    expect(pz(b.z0) - 0).toBeCloseTo(240 - pz(b.z1));
+  });
+
+  it('축척 막대는 깔끔한 게임 m이고 목표 길이 근처다', () => {
+    for (const k of [0.02, 0.05, 0.1, 0.3, 1]) {
+      const sb = scaleBar(k, 120);
+      expect([1, 2, 2.5, 5].some((f) => Math.abs(Math.log10(sb.m / f) - Math.round(Math.log10(sb.m / f))) < 1e-9), `${sb.m}`).toBe(true);
+      expect(sb.px).toBeCloseTo(sb.m * k);
+      expect(sb.px).toBeGreaterThan(120 * 0.7);
+      expect(sb.px).toBeLessThan(120 * 1.8);
+    }
+    expect(scaleBar(0.1, 100).m).toBe(1000);
+  });
+});
+
+describe('해도 칸 분류', () => {
+  it('땅 높이가 물 높이 이상이면 드러난 곳, 아주 높으면 늘 마른 땅', () => {
+    expect(cellOf(-1, -2)).toBe(CELL.sand); // 물이 −2, 땅 −1 → 드러남
+    expect(cellOf(2, 0)).toBe(CELL.sand);
+    expect(cellOf(LAND_H, 3)).toBe(CELL.land);
+    expect(cellOf(80, 3.3)).toBe(CELL.land);
+  });
+
+  it('물 아래는 깊이에 따라 얕은 곳·얕은 물·깊은 물', () => {
+    const lv = 0;
+    expect(cellOf(-(SHOAL_DEPTH - 0.05), lv)).toBe(CELL.shoal);
+    expect(cellOf(-(SHOAL_DEPTH + 0.05), lv)).toBe(CELL.mid);
+    expect(cellOf(-(MID_DEPTH - 0.05), lv)).toBe(CELL.mid);
+    expect(cellOf(-(MID_DEPTH + 0.05), lv)).toBe(CELL.deep);
+  });
+
+  it('배가 걸리는 깊이는 배 흘수보다 약간 깊다', () => {
+    expect(SHOAL_DEPTH).toBeGreaterThan(DRAFT);
+    expect(SHOAL_DEPTH).toBeLessThan(DRAFT + 1);
+  });
+
+  it('풀등(꼭대기 −2 m): 물이 높으면 깊은 물, 물이 −2 m 아래면 드러난 모래', () => {
+    expect(cellOf(-2, 3.3)).toBe(CELL.deep);
+    expect(cellOf(-2, 0)).toBe(CELL.mid);
+    expect(cellOf(-2, -1.5)).toBe(CELL.shoal);
+    expect(cellOf(-2, -2.4)).toBe(CELL.sand);
+  });
+
+  it('마른 칸 판정', () => {
+    expect(isDry(CELL.sand)).toBe(true);
+    expect(isDry(CELL.land)).toBe(true);
+    expect(isDry(CELL.shoal)).toBe(false);
+    expect(isDry(CELL.deep)).toBe(false);
+  });
+});
+
+describe('해도 칸 만들기·색칠', () => {
+  // 가운데 x∈[−50, 50]이 섬(높이 20 m), 나머지는 깊이 12 m 바다
+  const island = (x: number) => (Math.abs(x) <= 50 ? 20 : -12);
+  const view = { k: 1, ox: 100, oz: 50 }; // 게임 x −100~100이 화면 0~200
+  const cw = 100;
+  const ch = 50;
+  const cellPx = 2;
+
+  it('좌표 변환이 맞는다: 섬 가운데 칸은 땅, 가장자리 칸은 깊은 물', () => {
+    const cls = classify((x) => island(x), 0, view, cw, ch, cellPx);
+    expect(cls.length).toBe(cw * ch);
+    expect(cls[25 * cw + 50]).toBe(CELL.land); // 화면 x≈101 → 게임 x≈1
+    expect(cls[25 * cw + 0]).toBe(CELL.deep);
+    expect(cls[25 * cw + 99]).toBe(CELL.deep);
+  });
+
+  it('섬의 너비: 게임 100 m가 칸 약 50개(2 px씩)', () => {
+    const cls = classify((x) => island(x), 0, view, cw, ch, cellPx);
+    let land = 0;
+    for (let i = 0; i < cw; i++) if (cls[25 * cw + i] === CELL.land) land++;
+    expect(land).toBeGreaterThanOrEqual(49);
+    expect(land).toBeLessThanOrEqual(51);
+  });
+
+  it('해안선: 마른 칸 중 물과 맞닿은 칸만', () => {
+    const cls = classify((x) => island(x), 0, view, cw, ch, cellPx);
+    const row = 25;
+    const dry: number[] = [];
+    for (let i = 0; i < cw; i++) if (isDry(cls[row * cw + i])) dry.push(i);
+    const shore = dry.filter((i) => isShore(cls, cw, ch, i, row));
+    expect(shore).toEqual([dry[0], dry[dry.length - 1]]);
+    // 물 칸은 해안선이 아니다
+    expect(isShore(cls, cw, ch, 0, row)).toBe(false);
+  });
+
+  it('색칠: 해안선은 잉크색, 땅·깊은 물은 서로 다른 색, 불투명', () => {
+    const cls = classify((x) => island(x), 0, view, cw, ch, cellPx);
+    const px = paintCells(cls, cw, ch);
+    expect(px.length).toBe(cw * ch * 4);
+    const at = (i: number, j: number) => [...px.slice((j * cw + i) * 4, (j * cw + i) * 4 + 4)];
+    const land = at(50, 25);
+    const deep = at(2, 25);
+    expect(land).not.toEqual(deep);
+    expect(land[3]).toBe(255);
+    // 섬 왼쪽 가장자리(해안선)는 어두운 잉크색
+    let first = -1;
+    for (let i = 0; i < cw; i++) if (isDry(cls[25 * cw + i])) {
+      first = i;
+      break;
+    }
+    const edge = at(first, 25);
+    expect(edge[0] + edge[1] + edge[2]).toBeLessThan(land[0] + land[1] + land[2] - 100);
+  });
+
+  it('물이 빠지면 같은 모래가 드러난다(풀등 모양: 가운데 −1 m 언덕)', () => {
+    const bar = (x: number) => (Math.abs(x) <= 40 ? -1 : -12);
+    const hi = classify(bar, 3, view, cw, ch, cellPx);
+    const lo = classify(bar, -1.5, view, cw, ch, cellPx);
+    expect(hi[25 * cw + 50]).toBe(CELL.deep); // 깊이 4 → 깊은 물
+    expect(isDry(lo[25 * cw + 50])).toBe(true);
+    expect(hi.some((c) => isDry(c))).toBe(false);
+    expect(lo.some((c) => isDry(c))).toBe(true);
+  });
+});

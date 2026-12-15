@@ -1,0 +1,87 @@
+/**
+ * 배·사람을 따라가는 카메라 자리 계산. 화면(three)을 모르는 순수 계산이다.
+ * 가까이 보기와 높이 보기, 위아래 둘러보기(pitch)는 0단계 시안과 같다.
+ */
+export interface FollowTarget {
+  x: number;
+  z: number;
+  /** 바라보는 높이의 바탕(배나 사람의 높이) */
+  y: number;
+  /** 카메라가 바라보는 방향(라디안, 앞이 (sin, cos)) */
+  yaw: number;
+}
+
+export interface CamPose {
+  px: number;
+  py: number;
+  pz: number;
+  lx: number;
+  ly: number;
+  lz: number;
+}
+
+export const CAM = {
+  boat: { near: { dist: 13, hgt: 5.2, look: 4, lift: 1.2 }, high: { dist: 40, hgt: 44, look: 10, lift: 1.2 } },
+  walk: { near: { dist: 6.4, hgt: 2.6, look: 4, lift: 1.3 }, high: { dist: 24, hgt: 26, look: 10, lift: 1.3 } },
+  /** 땅과 물에서 카메라가 떨어져야 하는 높이(m) */
+  aboveGround: 1.6,
+  aboveWater: 0.8,
+  /** 따라붙는 빠르기(1/s) */
+  follow: 5,
+  pitchMin: -0.5,
+  pitchMax: 0.6,
+} as const;
+
+/**
+ * 세로로 긴 화면(폰 세로)에서는 같은 거리에서 배가 화면 가득 차 보이므로 조금 더 물러난다.
+ * aspect(가로÷세로)가 1 이상이면 그대로, 0.46 같은 폰 세로에서는 약 1.3배.
+ */
+export const widen = (aspect: number): number => (aspect < 1 ? 1 + (1 - aspect) * 0.55 : 1);
+
+/** 목표를 따라가는 카메라가 있어야 할 자리와 바라볼 자리 */
+export function followPose(
+  t: FollowTarget,
+  walking: boolean,
+  high: boolean,
+  pitch: number,
+  heightAt: (x: number, z: number) => number,
+  level: number,
+  aspect = 16 / 9,
+): CamPose {
+  const c = (walking ? CAM.walk : CAM.boat)[high ? 'high' : 'near'];
+  const w = widen(aspect);
+  const dist = c.dist * w;
+  const ty = t.y + c.lift;
+  const hgt = c.hgt * w + pitch * dist * 0.9;
+  const sx = Math.sin(t.yaw);
+  const cz0 = Math.cos(t.yaw);
+  const px = t.x - sx * dist;
+  const pz = t.z - cz0 * dist;
+  const py = Math.max(ty + hgt, heightAt(px, pz) + CAM.aboveGround, level + CAM.aboveWater);
+  return { px, py, pz, lx: t.x + sx * c.look, ly: ty, lz: t.z + cz0 * c.look };
+}
+
+/** 위아래 둘러보기 각도를 한도 안에 둔다 */
+export const clampPitch = (p: number): number => Math.max(CAM.pitchMin, Math.min(CAM.pitchMax, p));
+
+/** 카메라 자리를 부드럽게 따라붙게 하는 상태. 처음(또는 snap 뒤)에는 한 번에 간다. */
+export class CameraRig {
+  x = 0;
+  y = 0;
+  z = 0;
+  private snapNext = true;
+
+  snap(): void {
+    this.snapNext = true;
+  }
+
+  /** dt초 뒤의 카메라 자리를 돌려준다(look은 그대로) */
+  update(dt: number, pose: CamPose): CamPose {
+    const k = this.snapNext ? 1 : 1 - Math.exp(-dt * CAM.follow);
+    this.snapNext = false;
+    this.x += (pose.px - this.x) * k;
+    this.y += (pose.py - this.y) * k;
+    this.z += (pose.pz - this.z) * k;
+    return { ...pose, px: this.x, py: this.y, pz: this.z };
+  }
+}

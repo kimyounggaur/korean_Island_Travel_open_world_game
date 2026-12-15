@@ -1,0 +1,176 @@
+import * as THREE from 'three';
+import { DRAFT } from '../play/boat';
+
+/**
+ * 놀이에 쓰는 물건 모양: 배, 서 있는 사람, 관측 표시(부표·말뚝).
+ * 모양과 색은 0단계 시안과 같다. 재질은 모두 합쳐 쓴다.
+ */
+const sm = (x: number) => {
+  const c = Math.min(1, Math.max(0, x));
+  return c * c * (3 - 2 * c);
+};
+
+const lambert = (color: number, double = false) =>
+  new THREE.MeshLambertMaterial({ color, side: double ? THREE.DoubleSide : THREE.FrontSide });
+
+function makeHullGeometry(): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(2.3, 0.9, 6.2, 1, 1, 6);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i);
+    let y = p.getY(i);
+    const z = p.getZ(i);
+    // 뱃머리(−z)는 뾰족하게, 바닥은 좁게
+    const bw = z < 0 ? sm((-z - 0.4) / 2.7) : 0;
+    x *= 1 - 0.86 * bw;
+    if (y < 0) x *= 0.72;
+    if (bw > 0) y += 0.28 * bw * (y > 0 ? 1 : 0.3);
+    p.setXYZ(i, x, y, z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+export type MarkerKind = 'buoy' | 'post';
+export interface MarkerSpec {
+  id: string;
+  x: number;
+  z: number;
+  kind: MarkerKind;
+}
+
+/** 놀이 물건들을 담은 한 덩어리. scene.add(actors.group) 해서 쓴다. */
+export class Actors {
+  readonly group = new THREE.Group();
+  readonly boat = new THREE.Group();
+  readonly person = new THREE.Group();
+  private photoMode = false;
+  private wantPerson = false;
+  /** 흔들림 줄이기: 켜면 배와 부표가 출렁이지 않는다(높이만 물을 따라간다) */
+  calm = false;
+  private readonly markers = new Map<string, { kind: MarkerKind; g: THREE.Group; x: number; z: number }>();
+  private readonly disposables: Array<{ dispose(): void }> = [];
+  private readonly mats = {
+    hull: lambert(0xf4efe4),
+    cab: lambert(0x2a6f7d),
+    mast: lambert(0xe8e2d4),
+    flag: lambert(0xff6a3d, true),
+    person: lambert(0xff6a3d),
+    head: lambert(0xf1d2b0),
+    white: lambert(0xfff8ea),
+  };
+
+  constructor() {
+    const m = this.mats;
+    this.disposables.push(...Object.values(m));
+    // 배
+    const hull = new THREE.Mesh(this.own(makeHullGeometry()), m.hull);
+    hull.position.y = 0.2;
+    const cab = new THREE.Mesh(this.own(new THREE.BoxGeometry(1.6, 1.1, 1.8)), m.cab);
+    cab.position.set(0, 1.2, 1.0);
+    const mast = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.06, 0.06, 2.4, 6)), m.mast);
+    mast.position.set(0, 2.6, 0.7);
+    const flag = new THREE.Mesh(this.own(new THREE.PlaneGeometry(0.9, 0.5)), m.flag);
+    flag.position.set(0.46, 3.5, 0.7);
+    flag.rotation.y = Math.PI / 2;
+    this.boat.add(hull, cab, mast, flag);
+    // 사람
+    const body = new THREE.Mesh(this.own(new THREE.CapsuleGeometry(0.3, 0.9, 4, 10)), m.person);
+    body.position.y = 0.78;
+    const head = new THREE.Mesh(this.own(new THREE.SphereGeometry(0.21, 14, 10)), m.head);
+    head.position.y = 1.62;
+    this.person.add(body, head);
+    this.person.visible = false;
+    this.group.add(this.boat, this.person);
+  }
+
+  /** 관측 자리 표시를 새로 놓는다. 물 위는 부표, 땅 위는 말뚝. */
+  setMarkers(list: MarkerSpec[], heightAt: (x: number, z: number) => number): void {
+    for (const v of this.markers.values()) this.group.remove(v.g);
+    this.markers.clear();
+    const m = this.mats;
+    const orange = lambert(0xff6a3d);
+    this.disposables.push(orange);
+    for (const s of list) {
+      const g = new THREE.Group();
+      if (s.kind === 'buoy') {
+        const body = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.55, 0.7, 1.3, 12)), orange);
+        body.position.y = 0.3;
+        const top = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.08, 0.08, 1.8, 6)), m.white);
+        top.position.y = 1.7;
+        g.add(body, top);
+      } else {
+        const pole = new THREE.Mesh(this.own(new THREE.CylinderGeometry(0.1, 0.12, 2.6, 6)), m.white);
+        pole.position.y = 1.3;
+        const cap = new THREE.Mesh(this.own(new THREE.BoxGeometry(0.7, 0.45, 0.06)), orange);
+        cap.position.set(0.38, 2.3, 0);
+        g.add(pole, cap);
+      }
+      g.position.set(s.x, s.kind === 'post' ? Math.max(0, heightAt(s.x, s.z)) : 0, s.z);
+      this.group.add(g);
+      this.markers.set(s.id, { kind: s.kind, g, x: s.x, z: s.z });
+    }
+  }
+
+  private own<T extends THREE.BufferGeometry>(g: T): T {
+    this.disposables.push(g);
+    return g;
+  }
+
+  /** 부표를 물 높이에 맞춰 흔들리게 한다 */
+  floatMarkers(level: number, simT: number): void {
+    let i = 0;
+    for (const v of this.markers.values()) {
+      if (v.kind === 'buoy') {
+        v.g.position.y = level + (this.calm ? 0 : Math.sin(simT * 1.1 + i) * 0.05);
+        v.g.rotation.z = this.calm ? 0 : Math.sin(simT * 0.8 + i) * 0.03;
+      }
+      i++;
+    }
+  }
+
+  /** 배를 놓는다. 높이는 물 위(또는 바닥에 얹힌 높이) + 출렁임. 돌려준 값이 배의 높이. */
+  placeBoat(x: number, z: number, heading: number, level: number, groundY: number, simT: number): number {
+    const bob = this.calm ? 0 : Math.sin(simT * 1.3) * 0.06;
+    const y = Math.max(level, groundY + DRAFT * 0.6) + bob;
+    this.boat.position.set(x, y, z);
+    // 모델의 뱃머리는 −z. 진행 방향 (sin h, cos h)로 향하게 h + π만큼 돌린다
+    this.boat.rotation.set(this.calm ? 0 : Math.sin(simT * 0.9) * 0.02, heading + Math.PI, this.calm ? 0 : Math.sin(simT * 1.1) * 0.025);
+    return y;
+  }
+
+  /** 사람을 놓는다. 걷는 방향 angle(라디안). 돌려준 값이 사람의 발 높이. */
+  placePerson(x: number, z: number, angle: number, level: number, groundY: number): number {
+    const y = Math.max(groundY, level - 0.3);
+    this.person.position.set(x, y, z);
+    if (!Number.isNaN(angle)) this.person.rotation.y = angle;
+    return y;
+  }
+
+  /** 걷는 중일 때만 사람을 보인다. 사진기가 열려 있는 동안에는 늘 감춘다. */
+  setPersonVisible(v: boolean): void {
+    this.wantPerson = v;
+    this.person.visible = v && !this.photoMode;
+  }
+
+  /** 관측 사진기가 열려 있는 동안은 풍경만 보이게 배와 사람을 감춘다(짝 사진이 늘 같은 그림이 되도록) */
+  setPhotoMode(on: boolean): void {
+    this.photoMode = on;
+    this.boat.visible = !on;
+    this.person.visible = this.wantPerson && !on;
+  }
+
+  /** 그려지는 물건 수(그리기 횟수 점검용) */
+  get meshCount(): number {
+    let n = 0;
+    this.group.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) n++;
+    });
+    return n;
+  }
+
+  dispose(): void {
+    for (const d of this.disposables) d.dispose();
+    this.disposables.length = 0;
+  }
+}

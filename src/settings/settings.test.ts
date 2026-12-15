@@ -1,0 +1,182 @@
+import { describe, expect, it } from 'vitest';
+import {
+  COMP_CHOICES,
+  DEFAULT_SETTINGS,
+  SETTINGS_KEY,
+  SettingsStore,
+  deviceStore,
+  effectiveCalm,
+  loadSettings,
+  parseSettings,
+  saveSettings,
+  serializeSettings,
+  watchReducedMotion,
+  type KeyValueStore,
+} from './settings';
+
+function memStore(init: Record<string, string> = {}): KeyValueStore & { data: Record<string, string>; writes: number } {
+  const o = {
+    data: { ...init },
+    writes: 0,
+    getItem: (k: string) => (k in o.data ? o.data[k] : null),
+    setItem: (k: string, v: string) => {
+      o.data[k] = v;
+      o.writes++;
+    },
+  };
+  return o;
+}
+
+describe('설정 읽기', () => {
+  it('저장된 글이 없거나 깨졌으면 기본값', () => {
+    expect(parseSettings(null)).toEqual(DEFAULT_SETTINGS);
+    expect(parseSettings('')).toEqual(DEFAULT_SETTINGS);
+    expect(parseSettings('{깨진')).toEqual(DEFAULT_SETTINGS);
+    expect(parseSettings('[1,2]')).toEqual(DEFAULT_SETTINGS);
+    expect(parseSettings('null')).toEqual(DEFAULT_SETTINGS);
+    expect(parseSettings('7')).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('기본값: 시간 60배, 소리 켬, 나머지 꺼짐', () => {
+    expect(DEFAULT_SETTINGS).toEqual({ comp: 60, sound: true, calm: false, perf: false, bigText: false });
+    expect(COMP_CHOICES).toEqual([30, 60, 120]);
+  });
+
+  it('칸마다 따로 검사: 잘못된 칸만 기본값으로', () => {
+    const s = parseSettings(JSON.stringify({ comp: 45, sound: 'no', calm: true, perf: 1, bigText: true, extra: 9 }));
+    expect(s).toEqual({ comp: 60, sound: true, calm: true, perf: false, bigText: true });
+    expect(parseSettings(JSON.stringify({ comp: 120 })).comp).toBe(120);
+    expect(parseSettings(JSON.stringify({ comp: '120' })).comp).toBe(60);
+  });
+
+  it('저장하고 읽으면 같다', () => {
+    const s = { comp: 30, sound: false, calm: true, perf: true, bigText: true };
+    expect(parseSettings(serializeSettings(s))).toEqual(s);
+  });
+
+  it('저장 글에는 설정 다섯 칸만 들어간다(다른 정보 없음)', () => {
+    const raw = serializeSettings({ ...DEFAULT_SETTINGS });
+    expect(Object.keys(JSON.parse(raw)).sort()).toEqual(['bigText', 'calm', 'comp', 'perf', 'sound']);
+  });
+});
+
+describe('기기 저장', () => {
+  it('저장소가 없거나 예외를 내도 놀이는 계속된다', () => {
+    expect(loadSettings(null)).toEqual(DEFAULT_SETTINGS);
+    expect(saveSettings(null, DEFAULT_SETTINGS)).toBe(false);
+    const bad: KeyValueStore = {
+      getItem: () => {
+        throw new Error('denied');
+      },
+      setItem: () => {
+        throw new Error('quota');
+      },
+    };
+    expect(loadSettings(bad)).toEqual(DEFAULT_SETTINGS);
+    expect(saveSettings(bad, DEFAULT_SETTINGS)).toBe(false);
+  });
+
+  it('localStorage 접근만으로 예외가 나는 환경에서도 null을 돌려준다', () => {
+    const win = {
+      get localStorage(): Storage {
+        throw new Error('SecurityError');
+      },
+    } as unknown as Pick<Window, 'localStorage'>;
+    expect(deviceStore(win)).toBeNull();
+    expect(deviceStore(undefined)).toBeNull();
+  });
+
+  it('저장하면 정해진 열쇠에 들어간다', () => {
+    const m = memStore();
+    expect(saveSettings(m, { ...DEFAULT_SETTINGS, sound: false })).toBe(true);
+    expect(JSON.parse(m.data[SETTINGS_KEY]).sound).toBe(false);
+    expect(loadSettings(m).sound).toBe(false);
+  });
+});
+
+describe('흔들림 줄이기', () => {
+  it('설정이 켜져 있거나 운영체제가 동작 줄이기를 켰으면 켜진다', () => {
+    expect(effectiveCalm({ calm: false }, false)).toBe(false);
+    expect(effectiveCalm({ calm: true }, false)).toBe(true);
+    expect(effectiveCalm({ calm: false }, true)).toBe(true);
+    expect(effectiveCalm({ calm: true }, true)).toBe(true);
+  });
+
+  it('운영체제 설정을 읽고 바뀜을 듣는다', () => {
+    let handler: ((e: MediaQueryListEvent) => void) | null = null;
+    let removed = 0;
+    const mq = {
+      matches: true,
+      addEventListener: (_: string, h: (e: MediaQueryListEvent) => void) => {
+        handler = h;
+      },
+      removeEventListener: () => {
+        removed++;
+      },
+    } as unknown as MediaQueryList;
+    const seen: boolean[] = [];
+    const w = watchReducedMotion({ matchMedia: () => mq } as unknown as Pick<Window, 'matchMedia'>, (r) => seen.push(r));
+    expect(w.now).toBe(true);
+    handler!({ matches: false } as MediaQueryListEvent);
+    expect(seen).toEqual([false]);
+    w.stop();
+    expect(removed).toBe(1);
+  });
+
+  it('지원하지 않는 환경에서는 늘 false', () => {
+    expect(watchReducedMotion(undefined, () => undefined).now).toBe(false);
+    const w = watchReducedMotion({ matchMedia: () => { throw new Error('x'); } } as unknown as Pick<Window, 'matchMedia'>, () => undefined);
+    expect(w.now).toBe(false);
+    expect(() => w.stop()).not.toThrow();
+  });
+});
+
+describe('설정 보관함', () => {
+  it('저장된 값을 불러오고, 바꾸면 저장하고 알린다', () => {
+    const m = memStore({ [SETTINGS_KEY]: JSON.stringify({ comp: 120, bigText: true }) });
+    const st = new SettingsStore(m);
+    expect(st.value.comp).toBe(120);
+    expect(st.value.bigText).toBe(true);
+    expect(st.saved).toBe(true);
+    const got: string[][] = [];
+    st.onChange((_s, ch) => got.push([...ch]));
+    st.set({ sound: false, calm: true });
+    expect(got).toEqual([['sound', 'calm']]);
+    expect(m.writes).toBe(1);
+    expect(loadSettings(m)).toMatchObject({ comp: 120, sound: false, calm: true, bigText: true });
+  });
+
+  it('달라지지 않았으면 저장도 알림도 없다', () => {
+    const m = memStore();
+    const st = new SettingsStore(m);
+    let n = 0;
+    st.onChange(() => n++);
+    st.set({ sound: true, comp: 60 });
+    st.set({});
+    expect(n).toBe(0);
+    expect(m.writes).toBe(0);
+  });
+
+  it('잘못된 시간 압축 값은 받지 않고 이전 값으로 둔다', () => {
+    const st = new SettingsStore(memStore());
+    st.set({ comp: 77 });
+    expect(st.value.comp).toBe(60);
+  });
+
+  it('저장소를 못 쓰면 saved가 false이고 이번 접속에서는 계속 바뀐다', () => {
+    const st = new SettingsStore(null);
+    expect(st.saved).toBe(false);
+    st.set({ calm: true });
+    expect(st.value.calm).toBe(true);
+    expect(st.saved).toBe(false);
+  });
+
+  it('저장이 예외를 내면 saved가 false로 바뀐다', () => {
+    const bad: KeyValueStore = { getItem: () => null, setItem: () => { throw new Error('quota'); } };
+    const st = new SettingsStore(bad);
+    expect(st.saved).toBe(true);
+    st.set({ perf: true });
+    expect(st.saved).toBe(false);
+    expect(st.value.perf).toBe(true);
+  });
+});

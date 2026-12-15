@@ -1,0 +1,668 @@
+import './styles.css';
+import { SeaScene } from './render/sea-scene';
+import { loadHeightfield } from './world/heightfield';
+import { PROTOTYPE_MODEL, level, maxOver, nextExtreme, nextSpringNeap, type TideModel } from './tide';
+import { GameClock } from './play/clock';
+import { TideCard, compText } from './ui/tide-card';
+import type { TideFile } from './tide/tide-file';
+import { layoutMsgs } from './ui/layout';
+import { IslandLabels, type LabelSpec } from './ui/labels';
+import { headingFromBearing, loadPlaces, nearestCard, toGamePlaces, type CardZone, type Places } from './world/places';
+import { planPier, planTrees } from './world/props-plan';
+import { Actors, type MarkerSpec } from './render/actors';
+import { PlaySession, type Start } from './play/session';
+import { PlayInput } from './play/input';
+import { CameraRig, followPose } from './play/camera';
+import { findDeep } from './play/boat';
+import { StampBook } from './journal/stamps';
+import { Journal } from './journal/journal';
+import { openJournalStore } from './journal/store';
+import { JournalUi, JT } from './ui/journal-ui';
+import { PhotoFlow, type ObsSpot } from './photo/flow';
+import { FACTS, isCardId, type CardId } from './data/island-facts';
+import { loadIslands } from './data/islands';
+import { aboutHtml } from './ui/about';
+import { CT, IslandCardUi } from './ui/island-card';
+import { Toaster } from './ui/toast';
+import { PlayHud } from './ui/play-hud';
+import { Guide, GUIDE_TEXT } from './play/guide';
+import { MapSheet, buildMapSpec } from './ui/map-sheet';
+import { GameAudio, onFirstGesture } from './audio/audio';
+import { shoreDistance, waveGain } from './audio/synth';
+import { SettingsStore, deviceStore, effectiveCalm, watchReducedMotion } from './settings/settings';
+import { SET_T, SYS_T } from './ui/texts';
+import { FpsMeter } from './ui/perf-meter';
+
+/** 단계 2에서 만드는 물때 파일(src/data/tide.json). 없으면 0단계 시안의 2성분 모형을 쓴다. */
+const tideFiles = import.meta.glob<TideFile>('./data/tide.json', { eager: true, import: 'default' });
+const tideFile: TideFile | undefined = Object.values(tideFiles)[0];
+const model: TideModel = tideFile?.model ?? PROTOTYPE_MODEL;
+/**
+ * 시작 시각 이동(시간). 놀이를 시작하고 풀등이 드러나기까지 실제 3분 안팎이 되도록 시작을 앞뒤로 옮기는 설정값이다.
+ * 물때 파일을 새로 맞춘 뒤 `npm run tide:start`를 돌려 보고, 안내하는 값을 여기에 넣는다. 기본 모형은 0으로 3.0분이다.
+ * 시작을 옮기면 화면 시계도 같은 만큼 옮겨진다(물때와 시각의 관계는 그대로).
+ */
+const START_SHIFT_H = 0;
+const START = (tideFile?.start ?? 1.13) + START_SHIFT_H;
+const clock = new GameClock(START, 60, tideFile?.clockOffset ?? 7 - 1.13);
+/** 설정(시간 압축·소리·흔들림 줄이기·성능 보기·글자 크게)은 이 기기 안에만 저장된다. 소리는 첫 누름 뒤에 켠다. */
+const settings = new SettingsStore(deviceStore());
+const audio = new GameAudio(settings.value.sound);
+let osReduceMotion = false;
+clock.comp = settings.value.comp;
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const canvas = $<HTMLCanvasElement>('view');
+const sea = new SeaScene(canvas);
+const card = new TideCard(model, { crest: -2.0 });
+const labels = new IslandLabels($('labels'));
+const toaster = new Toaster($('toast'));
+const stamps = new StampBook();
+const actors = new Actors();
+sea.scene.add(actors.group);
+const input = new PlayInput(canvas, $('stick'), $('knob'));
+const hud = new PlayHud();
+const rig = new CameraRig();
+/** 배·사람·걷기·경고를 맡는 놀이 상태. 지형을 불러온 뒤(init)에 만든다. */
+let play: PlaySession | null = null;
+let journal: Journal | null = null;
+let journalUi: JournalUi | null = null;
+let photo: PhotoFlow | null = null;
+let obsSpots: ObsSpot[] = [];
+/** 섬 카드(9단계): 관광공사 자료와 카드 화면, 카드가 열리는 구역, 지금 열 수 있는 카드 */
+const islands = loadIslands();
+let cardUi: IslandCardUi | null = null;
+let cardZones: CardZone[] = [];
+let nearCard: CardId | null = null;
+const noticedCards = new Set<CardId>();
+const openedCards = new Set<CardId>();
+/** 처음 10분 안내(10단계): 흐름 순서대로 말풍선을 한 번씩. 놀이를 시작한 뒤 흐른 실제 초와 풀등 꼭대기 높이 */
+const guide = new Guide();
+let guideT = 0;
+let barCrest: number | null = null;
+/** 해도 시트(10단계) */
+let mapSheet: MapSheet | null = null;
+/** 시작 화면이 떠 있는 동안 생긴 안내(저장소를 못 쓸 때): 놀이를 시작하면 한 번 보여 준다 */
+let pendingNotice: string | null = null;
+let startPose: Start = { x: 0, z: 0, h: 0 };
+let heightAtFn: (x: number, z: number) => number = () => 0;
+let high = false;
+let simT = 0;
+let started = false;
+let showPerf = settings.value.perf;
+let uiT = 0;
+/** 성능 보기용 fps 세기. 게임 쪽 dt는 0.05초로 잘라 쓰므로 실제로 흐른 시간을 따로 넣는다 */
+const meter = new FpsMeter();
+
+function moonBrightness(t: number): number {
+  const s2 = model.terms.find((c) => c.name === 'S2');
+  const m2 = model.terms.find((c) => c.name === 'M2');
+  const beatH = s2 && m2 ? 360 / (s2.speed - m2.speed) : 354.37;
+  return (1 + Math.cos((2 * Math.PI * t) / (2 * beatH))) / 2;
+}
+
+function closeSheets(): void {
+  document.querySelectorAll('.sheet.open').forEach((el) => {
+    el.classList.remove('open');
+    el.setAttribute('aria-hidden', 'true');
+  });
+}
+function openSheet(id: string): void {
+  closeSheets();
+  const el = $(id);
+  el.classList.add('open');
+  el.setAttribute('aria-hidden', 'false');
+  syncSettings();
+}
+function syncSettings(): void {
+  const v = settings.value;
+  document.querySelectorAll<HTMLButtonElement>('#segComp button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.v) === clock.comp)));
+  $('compNote').textContent = SET_T.compNote(compText(clock.comp), (744.2 / clock.comp).toFixed(1));
+  $('tgSound').setAttribute('aria-checked', String(v.sound));
+  // 기기의 '동작 줄이기'가 켜져 있으면 흔들림 줄이기는 늘 켜진 모습이고, 이 화면에서는 바꿀 수 없다(기기 설정을 따른다).
+  $('tgCalm').setAttribute('aria-checked', String(v.calm || osReduceMotion));
+  ($('tgCalm') as HTMLButtonElement).disabled = osReduceMotion;
+  $('tgBig').setAttribute('aria-checked', String(v.bigText));
+  $('tgPerf').setAttribute('aria-checked', String(showPerf));
+  $('perf').classList.toggle('on', showPerf);
+  $('calmNote').textContent = osReduceMotion ? SET_T.calmNoteOs : SET_T.calmNote;
+  $('saveNote').textContent = settings.saved ? SET_T.saved : SET_T.notSaved;
+}
+
+/** 설정이 바뀐 것(또는 처음 값)을 화면·소리·장면에 적용한다 */
+function applySettings(syncComp = false): void {
+  const v = settings.value;
+  if (syncComp) clock.comp = v.comp;
+  audio.setEnabled(v.sound);
+  const calm = effectiveCalm(v, osReduceMotion);
+  sea.setCalm(calm);
+  actors.calm = calm;
+  document.documentElement.dataset.calm = calm ? '1' : '0';
+  document.documentElement.dataset.big = v.bigText ? '1' : '0';
+  if (v.perf && !showPerf) meter.reset();
+  showPerf = v.perf;
+  syncSettings();
+}
+
+/** 항해록을 연다. 열면 새 기록 표시가 사라진다 */
+function openJournal(): void {
+  if (!journal || !journalUi) return;
+  photo?.close();
+  journalUi.render();
+  openSheet('journal');
+  journal.markSeen();
+}
+
+/** 단추와 J키: 열려 있으면 닫고, 닫혀 있으면 연다 */
+function toggleJournal(): void {
+  if ($('journal').classList.contains('open')) closeSheets();
+  else openJournal();
+}
+
+/** 섬 카드를 연다(가까이 있는 섬·곳의 카드) */
+function openCard(): void {
+  if (!nearCard || !cardUi || photo?.isOpen) return;
+  cardUi.render(nearCard);
+  openedCards.add(nearCard);
+  $('bCard').classList.remove('new');
+  openSheet('islandCard');
+}
+
+/** 단추와 C키: 열려 있으면 닫고, 닫혀 있으면 연다 */
+function toggleCard(): void {
+  if ($('islandCard').classList.contains('open')) closeSheets();
+  else openCard();
+}
+
+/** 해도를 그린다(시트가 열려 있을 때만) */
+function refreshMap(): void {
+  if (!mapSheet || !play || !$('seaMap').classList.contains('open')) return;
+  const at = play.at;
+  mapSheet.refresh({ x: at.x, z: at.z, h: play.boat.h, lv: play.lv, walking: play.mode === 'walk' }, play.rt);
+}
+
+/** 단추와 M키: 열려 있으면 닫고, 닫혀 있으면 연다 */
+function toggleMap(): void {
+  if ($('seaMap').classList.contains('open')) {
+    closeSheets();
+    return;
+  }
+  if (!started || !mapSheet) return;
+  photo?.close();
+  play?.refresh();
+  openSheet('seaMap');
+  refreshMap();
+}
+
+/** 처음 10분 안내를 처음부터. 이미 도장이 있는 사람(다시 온 사람)에게는 조종·점선 안내를 건너뛴다 */
+function resetGuide(): void {
+  guide.reset();
+  guideT = 0;
+  if (stamps.all().length > 0) {
+    guide.mark('drive');
+    guide.mark('tideline');
+  }
+}
+
+/** 지금 낼 안내가 있으면 다른 알림이 없을 때 보여 준다 */
+function syncGuide(): void {
+  const p = play;
+  if (!started || !p || !photo || !journal) return;
+  const spot = obsSpots[0]?.id;
+  const pr = spot ? journal.pair(spot) : { low: null, high: null };
+  const busy = photo.isOpen || p.missedOpen || p.warnOn || clock.skipping || !!document.querySelector('.sheet.open') || $('start').classList.contains('on');
+  const id = guide.next({
+    elapsed: guideT,
+    mode: p.mode,
+    lv: p.lv,
+    rt: p.rt,
+    crest: barCrest,
+    barDist: p.barDist(),
+    canLand: p.evalAct() === 'land',
+    lowShot: !!pr.low,
+    highShot: !!pr.high,
+    pairDone: stamps.all().some((x) => x.id.startsWith('pair-')),
+    busy,
+  });
+  if (id && toaster.showIfIdle(GUIDE_TEXT[id].msg, GUIDE_TEXT[id].sec)) guide.mark(id);
+}
+
+/** 지금 자리에서 열 수 있는 카드를 찾아 단추를 보이고 감춘다. 처음 가까워진 카드는 한 번 알려 준다. */
+function syncCard(): void {
+  const at = started && play ? play.at : null;
+  const n = at ? nearestCard(cardZones, at.x, at.z) : null;
+  nearCard = n && isCardId(n.id) ? n.id : null;
+  const b = $('bCard');
+  b.hidden = nearCard === null;
+  if (!nearCard) return;
+  const name = FACTS[nearCard].name;
+  b.setAttribute('aria-label', CT.open(name));
+  b.classList.toggle('new', !openedCards.has(nearCard));
+  if (!noticedCards.has(nearCard) && toaster.showIfIdle(CT.avail(name), 5)) noticedCards.add(nearCard);
+}
+
+function syncBadge(): void {
+  const b = $('jBadge');
+  const n = journal?.unseen ?? 0;
+  b.textContent = String(n);
+  b.classList.toggle('on', n > 0);
+}
+
+/** 알림음. 소리가 꺼져 있거나 아직 켜지 못했으면 조용히 넘어간다 */
+function tone(freqs: number[], dur?: number, type?: 'sine' | 'square' | 'triangle'): void {
+  audio.tone(freqs, dur, type);
+}
+
+/** 처음 자리(또는 다시 시작)에서 놀이를 되돌린다 */
+function resetPlay(): void {
+  if (!play) return;
+  photo?.close();
+  play.reset(startPose);
+  input.camYaw = 0;
+  input.camPitch = 0;
+  high = false;
+  hud.setView(false);
+  actors.setPersonVisible(false);
+  rig.snap();
+}
+
+/** 시작 화면을 닫고 놀이를 연다(지형을 다 불러오기 전에 눌렀다면 불러온 뒤에 이어서 연다) */
+function applyStart(): void {
+  if (!started || !play) return;
+  $('start').classList.remove('on');
+  hud.setPlaying(true);
+  sea.controls.enabled = false;
+  input.locked = play.missedOpen;
+  rig.snap();
+  if (pendingNotice) {
+    toaster.show(pendingNotice, 6);
+    pendingNotice = null;
+  }
+}
+
+function syncButtons(): void {
+  if (!play) return;
+  const k = play.evalAct();
+  hud.setAct(play.actLabel(k), !!k);
+  hud.setShot(!!photo?.near());
+  ($('skLow') as HTMLButtonElement).disabled = ($('skHigh') as HTMLButtonElement).disabled = clock.skipping;
+}
+
+function doAct(): void {
+  if (!started || !play || photo?.isOpen) return;
+  const k = play.doAct();
+  if (k === 'land' || k === 'board') input.camYaw = 0;
+  syncButtons();
+}
+
+function toggleView(): void {
+  if (!started || photo?.isOpen) return;
+  high = !high;
+  hud.setView(high);
+}
+
+function skipTo(kind: 'low' | 'high'): void {
+  const to = nextExtreme(model, clock.t, kind);
+  if (to === null) return;
+  if (play && !play.trySkip(to)) return;
+  clock.skipTo(to);
+}
+
+function wireUi(): void {
+  $('go').addEventListener('click', () => {
+    started = true;
+    meter.reset();
+    if (play) applyStart();
+    else $('start').classList.remove('on');
+  });
+  $('skLow').addEventListener('click', () => skipTo('low'));
+  $('skHigh').addEventListener('click', () => skipTo('high'));
+  $('bSettings').addEventListener('click', () => openSheet('settings'));
+  $('bJournal').addEventListener('click', toggleJournal);
+  $('bCard').addEventListener('click', toggleCard);
+  $('bMap').addEventListener('click', toggleMap);
+  $('bAbout').addEventListener('click', () => openSheet('about'));
+  $('stAbout').addEventListener('click', () => openSheet('about'));
+  $('stModel').hidden = !!tideFile; // 실제 예측 물때를 아직 반영하지 않았으면 시작 화면에도 밝힌다
+  document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeSheets));
+  document.querySelectorAll<HTMLButtonElement>('#segComp button').forEach((b) =>
+    b.addEventListener('click', () => settings.set({ comp: Number(b.dataset.v) })),
+  );
+  $('tgSound').addEventListener('click', () => settings.set({ sound: !settings.value.sound }));
+  $('tgCalm').addEventListener('click', () => {
+    // 기기의 '동작 줄이기'가 켜져 있으면 화면에서는 늘 켜진 것으로 보인다. 누르면 설정 값만 바뀐다.
+    settings.set({ calm: !settings.value.calm });
+    syncSettings();
+  });
+  $('tgBig').addEventListener('click', () => settings.set({ bigText: !settings.value.bigText }));
+  $('toSpring').addEventListener('click', () => {
+    const t = nextSpringNeap(model, clock.t, 'spring');
+    if (t !== null) clock.t = t;
+  });
+  $('toNeap').addEventListener('click', () => {
+    const t = nextSpringNeap(model, clock.t, 'neap');
+    if (t !== null) clock.t = t;
+  });
+  $('tgPerf').addEventListener('click', () => settings.set({ perf: !settings.value.perf }));
+  settings.onChange((_s, changed) => applySettings(changed.includes('comp')));
+  // 소리는 첫 누름(터치·클릭·키) 뒤에만 켠다. 화면이 가려지면 멈춘다.
+  onFirstGesture(window, () => audio.unlock());
+  document.addEventListener('visibilitychange', () => audio.setHidden(document.hidden));
+  const rm = watchReducedMotion(window, (r) => {
+    osReduceMotion = r;
+    applySettings();
+  });
+  osReduceMotion = rm.now;
+  applySettings();
+  $('restart').addEventListener('click', () => {
+    clock.t = START;
+    resetPlay();
+    resetGuide();
+    closeSheets();
+  });
+  hud.onAct(doAct);
+  hud.onView(toggleView);
+  hud.onShot(() => photo?.doShot());
+  hud.onRestartFromBoat(() => {
+    play?.restartFromBoat();
+    input.camYaw = 0;
+    rig.snap();
+    syncButtons();
+  });
+  input.handlers = {
+    act: doAct,
+    view: toggleView,
+    shot: () => photo?.doShot(),
+    journal: toggleJournal,
+    card: toggleCard,
+    map: toggleMap,
+    escape: () => {
+      if (photo?.isOpen) photo.close();
+      else closeSheets();
+    },
+  };
+}
+
+/** 이번 프레임의 배·사람 자리와 카메라를 정한다. */
+function updatePlay(dt: number, lv: number): void {
+  const p = play;
+  if (!p) return;
+  if (started) p.update(dt, photo?.isOpen ? { x: 0, y: 0 } : input.read(), input.camYaw);
+  const b = p.boat;
+  const by = actors.placeBoat(b.x, b.z, b.h, lv, heightAtFn(b.x, b.z), simT);
+  actors.setPersonVisible(p.mode === 'walk');
+  const py = actors.placePerson(p.pl.x, p.pl.z, p.plAngle, lv, heightAtFn(p.pl.x, p.pl.z));
+  actors.floatMarkers(lv, simT);
+  if (!started) return;
+  if (photo?.applyCamera(sea.camera, lv)) return;
+  const walking = p.mode === 'walk';
+  const target = walking ? { x: p.pl.x, z: p.pl.z, y: py, yaw: p.pl.yaw + input.camYaw } : { x: b.x, z: b.z, y: by, yaw: b.h + input.camYaw };
+  const pose = rig.update(dt, followPose(target, walking, high, input.camPitch, heightAtFn, lv, innerWidth / innerHeight));
+  sea.camera.position.set(pose.px, pose.py, pose.pz);
+  sea.camera.lookAt(pose.lx, pose.ly, pose.lz);
+}
+
+/** 파도 소리 크기: 물가에 가까울수록 크게, 깊은 바다 한가운데는 작게(시작 화면에서는 더 작게) */
+function syncWaves(): void {
+  if (!play) return;
+  const at = play.at;
+  audio.setWave(waveGain(shoreDistance(play.depthAt, at.x, at.z), started));
+}
+
+function frame(dt: number): void {
+  if (started) {
+    clock.advance(dt);
+    guideT += dt;
+  }
+  simT += dt;
+  const t = clock.t;
+  const lv = level(model, t);
+  updatePlay(dt, lv);
+  toaster.tick(dt);
+  sea.setTide(lv, maxOver(model, t));
+  sea.setTimeOfDay(clock.hourOfDay(), moonBrightness(t));
+  sea.render(dt);
+  labels.update(sea.camera, innerWidth, innerHeight);
+  uiT -= dt;
+  if (uiT <= 0) {
+    uiT = 0.25;
+    card.update(clock);
+    syncButtons();
+    syncCard();
+    syncGuide();
+    refreshMap();
+    syncWaves();
+    photo?.tick();
+    if (showPerf) {
+      const i = sea.info();
+      $('perf').textContent = SYS_T.perf(
+        { now: Math.round(meter.current), avg: Math.round(meter.average), low: Math.round(meter.lowest), seconds: Math.floor(meter.seconds) },
+        i.calls,
+        Math.round(i.triangles / 1000),
+      );
+    }
+  }
+}
+
+/** 장소 파일의 이름표를 화면 위 글자 자리로 바꾼다. 높이는 땅(바다는 0 m) 위로 lift만큼 띄운다. */
+function labelSpecs(gp: Places | null, hAt: (x: number, z: number) => number): LabelSpec[] {
+  return (gp?.labels ?? []).map((l) => ({
+    name: l.name,
+    x: l.x,
+    y: Math.max(hAt(l.x, l.z), 0) + (l.lift ?? 12),
+    z: l.z,
+    kind: l.kind ?? 'island',
+  }));
+}
+
+/** 관측 자리 표시: 물 위(바닥이 0.5 m보다 깊은 곳)는 부표, 땅 위는 말뚝 */
+const markerKind = (hAt: (x: number, z: number) => number, v: { x: number; z: number }): 'buoy' | 'post' => (hAt(v.x, v.z) < -0.5 ? 'buoy' : 'post');
+
+function markerSpecs(gp: Places | null, hAt: (x: number, z: number) => number): MarkerSpec[] {
+  return (gp?.viewpoints ?? []).map((v) => ({ id: v.id, x: v.x, z: v.z, kind: markerKind(hAt, v) }));
+}
+
+/** 관측 사진기 지점(게임 좌표). 지점 값이 없으면 사진 칸 기준은 기본값을 쓴다 */
+function obsSpotList(gp: Places | null, hAt: (x: number, z: number) => number): ObsSpot[] {
+  return (gp?.viewpoints ?? []).map((v) => ({
+    id: v.id,
+    name: v.name,
+    x: v.x,
+    z: v.z,
+    lookX: v.lookX,
+    lookZ: v.lookZ,
+    lowLevel: v.lowLevel,
+    highLevel: v.highLevel,
+    type: markerKind(hAt, v),
+  }));
+}
+
+async function init(): Promise<void> {
+  wireUi();
+  const storeP = openJournalStore();
+  const name = new URLSearchParams(location.search).get('terrain') ?? 'ijak';
+  const base = `${import.meta.env.BASE_URL}terrain/${name}`;
+  const hf = await loadHeightfield(base);
+  sea.setHeightfield(hf);
+  const hAt = (x: number, z: number) => hf.heightAt(x, z);
+  heightAtFn = hAt;
+
+  // 장소 파일(실제 m) → 게임 좌표. 없으면 선착장·이름표 없이 바다만 연다.
+  const places = await loadPlaces(base, hf.meta.realSize);
+  const gp = places ? toGamePlaces(places, hf.meta.scale) : null;
+  const trees = planTrees(hAt, { size: hf.size, scale: hf.meta.scale });
+  const piers = (gp?.piers ?? []).map((p) => planPier(p, hAt));
+  sea.setProps(trees, piers);
+  labels.set(labelSpecs(gp, hAt));
+  actors.setMarkers(markerSpecs(gp, hAt), hAt);
+  obsSpots = obsSpotList(gp, hAt);
+  cardZones = (gp?.cards ?? []).filter((c) => isCardId(c.id));
+  cardUi = new IslandCardUi(islands, $('cardT'), $('cardBody'));
+  $('aboutBody').innerHTML = aboutHtml({ tideReal: !!tideFile, tour: islands });
+
+  // 물때 카드의 점선은 이름이 '풀등'인 모래톱 꼭대기를 쓴다(연습 바다는 첫 모래톱).
+  const bar = hf.meta.sandbars?.find((b) => b.name === '풀등') ?? hf.meta.sandbars?.[0];
+  const road = hf.meta.sandbars?.find((b) => b.name === '목섬 바닷길') ?? null;
+  barCrest = bar?.crest ?? null;
+  mapSheet = new MapSheet(
+    { canvas: $<HTMLCanvasElement>('mapCv'), now: $('mapNow'), legend: $('mapLegend'), spots: $('mapSpots'), note: $('mapNote') },
+    buildMapSpec(gp, hf.meta.sandbars ?? [], hf.size),
+    hAt,
+  );
+  if (bar) {
+    card.crest = bar.crest;
+    // 처음 보는 자리: 모래톱 남쪽 위에서 섬 쪽(북)을 본다. 바다가 크고 섬이 뒤에 서는 그림.
+    const k = hf.size / 2500;
+    sea.camera.position.set(bar.x - 80 * k, 85, bar.z + 330 * k);
+    sea.controls.target.set(bar.x + 30 * k, bar.crest, bar.z - 120 * k);
+  }
+
+  // 항해록: 저장된 도장·사진을 먼저 불러온 뒤에 놀이를 만든다(이미 받은 도장은 다시 주지 않는다).
+  const jr = new Journal(await storeP, stamps, (m) => {
+    if (started) toaster.show(m, 6);
+    else pendingNotice = m;
+  });
+  journal = jr;
+  journalUi = new JournalUi(
+    jr,
+    () => obsSpots.map((v) => ({ id: v.id, name: v.name })),
+    $('jBody'),
+    () => toaster.show(JT.cleared),
+  );
+  jr.onChange(syncBadge);
+  await jr.init();
+  syncBadge();
+
+  // 놀이: 배는 장소 파일의 시작 자리에서 출발한다.
+  play = new PlaySession({
+    model,
+    clock,
+    heightAt: hAt,
+    size: hf.size,
+    bar: bar ? { x: bar.x, z: bar.z, crest: bar.crest } : null,
+    road: road ? { x: road.x, z: road.z, crest: road.crest } : null,
+    stamps,
+    events: {
+      toast: (msg, sec) => toaster.show(msg, sec),
+      tone,
+      warn: (html) => {
+        hud.showWarn(html);
+        if (html) photo?.close(); // 물이 돌아온다는 경고가 뜨면 사진기를 닫는다
+      },
+      missed: (open) => {
+        hud.showMissed(open);
+        input.locked = open || !started;
+        if (open) photo?.close();
+      },
+    },
+  });
+  const pl = play;
+  photo = new PhotoFlow({
+    camera: sea.camera,
+    capture: (cam) => sea.capture(cam),
+    journal: jr,
+    stamps,
+    crest: bar?.crest ?? -2,
+    spots: () => obsSpots,
+    heightAt: hAt,
+    who: () => pl.at,
+    now: () => ({ lv: level(model, clock.t), t: clock.t, clock: clock.clockText() }),
+    canShoot: () => started && !clock.skipping && !pl.missedOpen && !pl.warnOn,
+    toast: (msg, sec) => toaster.show(msg, sec),
+    tone,
+    shutter: () => audio.shutter(),
+    onOpen: (open) => {
+      actors.setPhotoMode(open);
+      if (!open) rig.snap();
+      syncButtons();
+    },
+    openJournal,
+  });
+  play.refresh();
+  resetGuide();
+  if (gp) startPose = { x: gp.start.x, z: gp.start.z, h: headingFromBearing(gp.start.heading) };
+  else {
+    const a = findDeep(play.depthAt, 0, 0, 3, hf.size * 0.4);
+    startPose = { x: a?.x ?? 0, z: a?.z ?? 0, h: 0 };
+  }
+  resetPlay();
+  applyStart();
+
+  const onResize = () => {
+    sea.resize();
+    layoutMsgs();
+  };
+  onResize();
+  addEventListener('resize', onResize);
+  document.fonts?.ready.then(layoutMsgs).catch(() => undefined);
+  card.update(clock);
+  let last = performance.now();
+  sea.renderer.setAnimationLoop(() => {
+    const now = performance.now();
+    const raw = (now - last) / 1000;
+    const dt = Math.min(0.05, raw);
+    last = now;
+    if (!document.hidden) {
+      meter.add(raw);
+      frame(dt);
+    }
+  });
+  if (import.meta.env.DEV) {
+    // 흐름 시험용 통로(개발 서버에서만). 배포 빌드에는 들어가지 않는다.
+    window.__iiv = {
+      ready: true,
+      model,
+      clock,
+      level: (tt: number) => level(model, tt),
+      nextExtreme: (tt: number, k: 'low' | 'high') => nextExtreme(model, tt, k),
+      setT: (tt: number) => {
+        clock.t = tt;
+        card.update(clock);
+      },
+      info: () => sea.info(),
+      heightAt: (x: number, z: number) => hf.heightAt(x, z),
+      places: gp,
+      scale: hf.meta.scale,
+      treeCount: trees.length,
+      pierCount: piers.length,
+      labelCount: labels.count,
+      crest: bar?.crest ?? null,
+      bar: bar ?? null,
+      play,
+      stamps,
+      journal: jr,
+      photo,
+      obsSpots,
+      cardZones,
+      nearCard: () => nearCard,
+      guide,
+      toaster,
+      setGuideElapsed: (sec: number) => {
+        guideT = sec;
+      },
+      mapSheet,
+      audio,
+      settings,
+      calmState: () => ({ uCalm: sea.U.uCalm.value, actors: actors.calm }),
+      boatRot: () => actors.boat.rotation.toArray(),
+      road: road ?? null,
+      startShiftH: START_SHIFT_H,
+      input,
+      startPose,
+      sync: syncButtons,
+      markerCount: actors.meshCount,
+    };
+  }
+}
+
+declare global {
+  interface Window {
+    __iiv?: Record<string, unknown>;
+  }
+}
+
+init().catch((e) => {
+  console.error(e);
+  $('toast').textContent = SYS_T.loadFail;
+  $('toast').classList.add('on');
+});

@@ -1,0 +1,271 @@
+/**
+ * 화면에 꼭 있어야 하는 고지와 출처 문구를 한곳에 둔다(AGENT_RULES 11·15, 상세 설계서 6장, 제작 계획 4-4).
+ * 시작 화면(index.html), 정보 화면(src/ui/about.ts), 섬 카드(src/data/island-facts.ts)가 같은 글을 쓰는지 시험이 확인한다.
+ */
+export const TEXTS = {
+  /** 시작 화면과 정보 화면 */
+  nonProfit: '개인이 만든 비영리 게임입니다. 등장하는 기관의 공식 콘텐츠가 아닙니다.',
+  noSponsor: '어떤 기관의 후원이나 보증을 받은 것이 아닙니다.',
+  realDiff: '게임의 섬, 물때, 거리는 실제와 다릅니다. 실제 방문은 물때표와 현장 안내를 따르세요.',
+  model: '섬은 실제를 닮게 만든 모형이며 측량 자료가 아닙니다.',
+  privacy: '이 게임에는 결제, 광고, 로그인이 없고 개인정보를 모으지 않습니다. 항해록의 도장과 사진, 설정은 이 기기 안에만 저장됩니다.',
+
+  /** 자료 출처(docs/자료출처장부.md의 '화면에 적을 출처 문구') */
+  tideReal: '국립해양조사원, TideBED 예측 조위(공공누리 제1유형)를 바탕으로 게임용으로 다시 계산함',
+  tideModel: '지금의 물때는 연습용 모형입니다. 실제 예측 자료를 반영하면 이곳에 출처가 적힙니다.',
+  tour: '한국관광공사, 국문 관광정보 서비스(이용허락 범위 제한 없음). 사진은 공공누리 제1유형',
+  tourEmpty: '섬 카드의 소개와 사진은 한국관광공사 국문 관광정보 서비스에서 받아 채웁니다. 아직 받지 않아 비어 있습니다.',
+  islands: '섬의 크기와 위치 관계는 한국학중앙연구원 한국민족문화대백과(대이작도, 소이작도, 승봉도 항목)의 설명을 참고했습니다.',
+  coast: '갯벌 안전 요령은 해양경찰의 안내 요지를 다시 쓴 것입니다.',
+  fonts: '글꼴: Do Hyeon, IBM Plex Sans KR(Google Fonts, SIL Open Font License 1.1)',
+} as const;
+
+/** 시작 화면(#start). 고지(비영리·실제와 다름)는 위의 TEXTS를 그대로 쓴다. */
+export const START_T = {
+  tag: '시험판 · 만드는 중',
+  title: ['물이 빠지면,', '바다 한가운데 길이 생깁니다'],
+  lead: '배를 몰아 큰풀안 앞바다의 풀등을 찾아가 보세요. 물이 빠져 모래가 드러나면 내려서 걸어 볼 수 있고, 물이 돌아오기 전에 배로 돌아와야 해요.',
+  /** 실제 예측 물때 파일이 없을 때만 시작 화면에 보인다(받지 않은 자료를 받은 것처럼 적지 않는다) */
+  modelNote: '지금의 물때는 연습용 모형입니다.',
+  go: '출항하기',
+  about: '정보 · 자료 출처',
+} as const;
+
+/** 설정 화면(#settings) */
+export const SET_T = {
+  title: '설정',
+  compH: '시간 압축',
+  comp30: '30배',
+  comp60: '60배',
+  comp120: '120배',
+  /** 시간 압축 설명: 지금 배율의 이름과, 물때 한 바퀴(약 12.4시간)가 실제로 몇 분인지 */
+  compNote: (compName: string, minutes: string) => `게임의 ${compName}. 물때 한 바퀴(약 12.4시간)가 실제 ${minutes}분입니다.`,
+  tideH: '물때 맞추기',
+  toSpring: '사리 무렵으로',
+  toNeap: '조금 무렵으로',
+  tideNote: '사리는 물이 크게 드나드는 때, 조금은 작게 드나드는 때입니다.',
+  viewH: '소리와 보기',
+  sound: '소리',
+  soundNote: '파도 소리, 알림음, 찰칵 소리가 나요. 아이폰은 무음 스위치가 켜져 있으면 들리지 않을 수 있어요.',
+  calm: '흔들림 줄이기',
+  calmNote: '물결과 배의 흔들림을 약하게 해요. 기기의 ‘동작 줄이기’ 설정이 켜져 있으면 저절로 따라가요.',
+  calmNoteOs: '기기의 ‘동작 줄이기’ 설정이 켜져 있어서 흔들림이 약하게 보여요. 끄려면 기기 설정에서 바꿔 주세요.',
+  big: '글자 크게',
+  bigNote: '안내, 설정, 항해록의 글자를 크게 보여 줘요.',
+  perf: '성능 보기',
+  saved: '설정은 이 기기 안에만 저장됩니다.',
+  notSaved: '이 기기에서는 설정을 저장할 수 없어요. 지금 접속해 있는 동안만 기억합니다.',
+  restartH: '다시 하기',
+  restart: '처음 물때부터 다시',
+  aboutH: '정보',
+  about: '정보 · 자료 출처',
+} as const;
+
+/** 화면 가장자리의 단추·시계·안내(index.html의 고정 글). 움직이며 바뀌는 글(물 높이 숫자 등)은 각 화면 코드가 만든다. */
+export const HUD_T = {
+  canvas: '바다 3D 화면',
+  tide: '물때 시계',
+  tideLevel: '물 높이',
+  phaseInit: '사리 무렵',
+  compInit: '1분 = 바다 1시간',
+  skipLow: '썰물 때까지 시간 건너뛰기',
+  skipHigh: '밀물 때까지 시간 건너뛰기',
+  lowBtn: '썰물로',
+  highBtn: '밀물로',
+  openCard: '섬 카드 열기',
+  openMap: '해도 열기',
+  openJournal: '항해록 열기',
+  openSettings: '설정 열기',
+  view: '시점 바꾸기',
+  viewHigh: '높이 보기',
+  viewNear: '가까이 보기',
+  shot: '사진',
+  shotObs: '관측 사진',
+  actBoat: '배 타는 중',
+  actWalk: '걷는 중',
+  keys: 'W A S D·방향키 이동 · E 내리기/오르기 · F 사진 · J 항해록 · M 해도 · C 섬 카드 · V 시점 · 화면 끌기 둘러보기',
+  close: '닫기',
+} as const;
+
+/** 관측 사진기(#finder)와 사진 가득 참(#photoFull) */
+export const FINDER_T = {
+  aria: '관측 사진 찍기',
+  name: '관측 지점',
+  msg: '늘 같은 자리, 같은 방향으로 찍습니다.',
+  ghost: '지난 사진 겹치기',
+  snap: '찍기',
+  close: '닫기',
+  fullNo: '넣지 않기',
+  fullYes: '지우고 넣기',
+} as const;
+
+/** 시트(항해록·해도·섬 카드·정보)의 이름 */
+export const SHEET_T = {
+  journal: '항해록',
+  map: '해도',
+  mapCanvas: '바다 지도(게임 속 가상의 지도)',
+  mapLegend: '색 설명',
+  card: '섬 카드',
+  about: '정보와 자료 출처',
+  aboutTitle: '정보 · 자료 출처',
+} as const;
+
+/** 문서 제목과 설명(검색·공유에 보이는 글) */
+export const PAGE_T = {
+  title: '인천 섬항해록 · 시험판',
+  description: '물때를 읽으며 인천의 섬을 여행하는 3D 게임의 시험판. 개인이 만든 비영리 게임입니다.',
+} as const;
+
+/* ===== 놀이 중 안내·알림·화면 글 ===== */
+
+/** 사리·조금 이름(tide/model.ts가 날짜마다 판정해 물때 카드에 보인다) */
+export const PHASE_T = { spring: '사리 무렵', mid: '중간 물때', neap: '조금 무렵' } as const;
+
+/** 물때 카드(왼쪽 위) */
+export const TIDE_T = {
+  comp: (comp: number): string => (comp === 60 ? '1분 = 바다 1시간' : comp === 30 ? '1분 = 바다 30분' : comp === 120 ? '1분 = 바다 2시간' : `${comp}배`),
+  crest: '모래톱 꼭대기',
+  falling: '빠지는 중',
+  rising: '드는 중',
+  nextLow: (clock: string, level: string): string => `다음 썰물 ${clock} (${level})`,
+  nextHigh: (clock: string, level: string): string => `다음 밀물 ${clock} (${level})`,
+} as const;
+
+/** 배 몰기(play/boat.ts) */
+export const BOAT_T = {
+  shallow: '너무 얕아요. 물이 들 때 다시 오거나 돌아가세요.',
+  pushed: '깊은 쪽으로 밀어냈어요.',
+  pushNone: '주변이 모두 얕아요. 물이 들 때까지 기다리세요.',
+} as const;
+
+/** 걷기·경고·놓침(play/walk.ts). 놓침 화면(index.html)의 글과 같다. 놓침은 '실제라면 구조가 필요한 상황'을 밝히고 다시 시작만 있다(AGENT_RULES 14). */
+export const WALK_T = {
+  landed: '내려섰어요. 배는 그 자리에 닻을 내렸어요.',
+  landedMoved: '내려섰어요. 배는 물이 더 빠져도 뜰 수 있는 깊은 쪽에 닻을 내렸어요.',
+  boarded: '배에 올랐어요.',
+  tooDeep: '더 깊은 물로는 걸어갈 수 없어요.',
+  skipBlocked: '걷는 동안에는 물이 차오르는 쪽으로 건너뛸 수 없어요. 배에 오른 뒤 건너뛰세요.',
+  warnTitle: '물이 돌아옵니다',
+  /** 경고 띠의 뒷글. 남은 시간을 숫자로 적는다(소리 없이도, 색 없이도 알 수 있게) */
+  warnBody: (secs: number, seaTime: string): string => `이 자리에 물이 닿기까지 약 ${secs}초 (바다 시간 ${seaTime}). 배로 돌아가세요.`,
+  seaTime: (hours: number, minutes: number): string => `${hours ? hours + '시간 ' : ''}${minutes}분`,
+  missedTitle: '물때를 놓쳤어요',
+  missedBody: '실제 바다였다면 구조가 필요한 상황입니다. 걷는 동안에는 물때 시계를 보고, 물이 돌아온다는 알림이 뜨면 바로 배로 돌아오세요.',
+  missedButton: '배에서 다시 시작',
+  tideTurned: '물이 들기 시작했어요.',
+} as const;
+
+/** 행동 단추(오른쪽 아래 큰 단추) */
+export const ACT_T = { land: '내리기', board: '배에 오르기', push: '밀어내기' } as const;
+
+/** 발견 도장의 이름과 알림(도장의 id와 소리는 play/session.ts) */
+export const STAMP_T = {
+  barFound: { title: '풀등 발견', msg: '풀등이 드러났어요! 항해록에 발견 도장이 찍혔어요.' },
+  barTop: { title: '풀등 꼭대기에 섬', msg: '풀등 꼭대기에 섰어요.' },
+  roadFound: { title: '목섬 바닷길 발견', msg: '목섬 바닷길이 열렸어요! 항해록에 발견 도장이 찍혔어요.' },
+} as const;
+
+/** 관측 사진기와 물때 짝 사진(photo/flow.ts, photo/kind.ts) */
+export const PHOTO_T = {
+  freeFrame: '늘 같은 자리, 같은 방향으로 찍습니다.',
+  ghost: '흐린 그림은 지난번 사진입니다. 달라진 것을 찾아보세요.',
+  mid: (low: string, high: string): string => `지금은 중간 물때예요. 썰물(${low} 이하)이나 밀물(${high} 이상)에 찍어야 짝 사진이 됩니다.`,
+  album: '사진을 앨범에 넣었어요.',
+  albumMid: '중간 물때 사진은 앨범에 넣었어요.',
+  low: '썰물 사진을 남겼어요.',
+  high: '밀물 사진을 남겼어요.',
+  pairStamp: '물때 짝 사진 완성',
+  spot: (name: string): string => `관측 지점 · ${name}`,
+  fullAsk: '사진이 60장 찼어요. 앨범의 오래된 사진부터 지우고 이 사진을 넣을까요?',
+  notAdded: '사진을 넣지 않았어요.',
+  noRoom: '앨범에 지울 사진이 없어서 넣지 못했어요. 짝 사진은 다시 찍으면 바뀝니다.',
+} as const;
+
+/** 항해록(ui/journal-ui.ts) */
+export const JOURNAL_T = {
+  stampsH: '발견',
+  stampsEmpty: '아직 발견한 것이 없어요. 물이 빠질 때 풀등 쪽 바다를 지켜보세요.',
+  stampMeta: (clock: string, level: string): string => `${clock} · 물 높이 ${level}`,
+  pairH: (name: string): string => `물때 짝 사진 · ${name}`,
+  low: '썰물',
+  high: '밀물',
+  slotEmpty: (label: string): string => `${label} 사진을<br>아직 찍지 않았어요`,
+  photoAlt: (label: string): string => `${label} 사진`,
+  quizH: '물음 카드',
+  quizQ: '그렇다면 이 모래톱은 하루에 몇 번 드러날까요?',
+  quizOpts: [
+    ['한 번', false],
+    ['대개 두 번', true],
+    ['네 번', false],
+  ] as const,
+  quizYes: '맞아요. 썰물이 하루에 대개 두 번 오기 때문입니다. 다만 조금 무렵에는 물이 덜 빠져 드러나지 않을 수도 있어요.',
+  quizNo: '정답은 ‘대개 두 번’입니다. 썰물이 하루에 대개 두 번 오기 때문이에요. 조금 무렵에는 드러나지 않을 수도 있어요.',
+  /** 짝 사진 두 장의 차이: 물 높이 차이(m)와 바다 시간 차이 */
+  pairDiff: (dh: string, hours: string): string => `두 사진의 물 높이 차이는 ${dh} m, 시각 차이는 바다 시간으로 ${hours}입니다. 물은 약 12시간 25분마다 다시 차오릅니다.`,
+  hours: (h: number, m: number): string => `${h}시간 ${m}분`,
+  albumH: '앨범',
+  albumEmpty: '[사진]을 누르면 지금 보이는 장면이 여기에 들어갑니다.',
+  storage: '기록은 이 기기 안에만 저장됩니다.',
+  clear: '기록 지우기',
+  clearArmed: '정말 지울까요? 한 번 더 누르면 지워집니다',
+  cleared: '항해록을 지웠어요.',
+  /** 기록을 저장할 수 없는 기기(사생활 보호 모드 등)에서 놀이를 시작할 때 */
+  memoryNotice: '이 기기에서는 기록을 저장할 수 없어요. 지금 접속해 있는 동안만 기억합니다.',
+} as const;
+
+/** 섬 카드의 틀(ui/island-card.ts). 섬 이름·안전 요령·소개는 내용 자료(src/data/island-facts.ts, islands.json)에 있다. */
+export const CARD_T = {
+  introH: '소개',
+  sightsH: '가볼 만한 곳',
+  safetyH: '안전과 보호',
+  realH: '실제와 다릅니다',
+  noAsOf: '자료 기준일: 아직 받지 않음',
+  asOf: (a: string): string => `자료 기준일: ${a}`,
+  open: (name: string): string => `${name} 카드 열기`,
+  avail: (name: string): string => `${name} 가까이 왔어요. 위쪽의 카드 단추로 섬 카드를 볼 수 있어요.`,
+  sightTypes: { 12: '관광지', 14: '문화시설', 15: '축제·행사', 28: '레포츠' } as Record<number, string>,
+  photoAlt: (name: string): string => `${name} 사진`,
+} as const;
+
+/** 해도(ui/map-sheet.ts) */
+export const MAP_T = {
+  now: (level: string, rt: number): string => `지금 물 높이 ${level} m · ${rt < 0 ? '물이 빠지는 중' : rt > 0 ? '물이 차오르는 중' : '물이 멈춘 때'}`,
+  hint: '물이 빠지면 연한 청록색(얕은 곳)이 넓어지고, 풀등과 목섬 바닷길의 모래가 드러납니다. 점선 고리는 모래톱 자리예요.',
+  spotsTitle: '관측 지점',
+  note: '게임 속에 그린 가상의 지도예요. 실제 해도가 아니라서 실제 항해나 갯벌 걷기에 쓸 수 없고, 축척은 게임 m입니다.',
+  legend: { land: '늘 마른 땅', sand: '지금 드러난 모래', shoal: '배가 걸리는 얕은 곳', mid: '얕은 물', deep: '깊은 물' },
+  /** 해도 그림 위에 쓰는 글 */
+  outside: '(범위 밖)',
+  north: '북',
+  scale: (m: number): string => `게임 ${m} m`,
+} as const;
+
+/** 처음 10분 안내 말풍선(play/guide.ts): 흐름 순서대로 한 번씩 */
+export const GUIDE_T = {
+  drive: { msg: '큰풀안 앞바다예요. 물이 높고, 지금 빠지는 중이에요. 배를 몰아 보세요. (컴퓨터 W A S D, 폰은 왼쪽 조이스틱)', sec: 6 },
+  tideline: { msg: '물때 시계의 점선은 풀등 꼭대기 높이예요. 물이 점선 아래로 내려가면 풀등이 드러납니다. 남쪽 풀등 쪽으로 가 보세요.', sec: 7 },
+  glow: { msg: '얕아진 물 아래로 모래 빛이 비쳐요. 풀등이 곧 드러납니다.', sec: 5 },
+  emerged: { msg: '풀등 가까이 배를 천천히 대 보세요. 내릴 수 있는 자리에서는 [내리기]가 켜집니다.', sec: 6 },
+  canLand: { msg: '[내리기]를 눌러 풀등에 내려서 보세요. 물이 다시 차오르기 전에 배로 돌아와야 해요.', sec: 6 },
+  observe: { msg: '큰풀안 앞 관측 부표(노란 표시)에 다가가면 [관측 사진]이 켜져요. 물이 빠진 지금의 풀등을 한 장 남겨 두세요.', sec: 7 },
+  rising: { msg: '물이 차오르고 있어요. 같은 관측 부표에서 같은 방향으로 밀물 사진을 찍어 짝을 맞춰 보세요. 지난 사진을 흐리게 겹쳐 볼 수 있어요.', sec: 8 },
+  next: { msg: '다음 목표: 수평선의 승봉도 쪽으로 가 보세요. 다음 썰물에 목섬 바닷길이 열립니다. 위쪽의 해도 단추에서 자리를 볼 수 있어요.', sec: 8 },
+} as const;
+
+/** 정보 화면(ui/about.ts)의 제목들. 본문은 위의 TEXTS를 쓴다. */
+export const ABOUT_T = {
+  gameH: '이 게임은',
+  diffH: '실제와 다릅니다',
+  privacyH: '기록과 개인정보',
+  sourcesH: '자료 출처',
+  asOf: (a: string): string => `자료 기준일: ${a}`,
+  asOfNone: '표시 없음',
+} as const;
+
+/** 화면 한가운데 알림으로 뜨는 오류와 성능 표시 */
+export const SYS_T = {
+  loadFail: '바다를 불러오지 못했습니다. 새로고침해 보세요.',
+  /** 성능 보기: 지금·평균·가장 낮은 fps(0.5초 창), 잰 시간(분:초), 그리기 횟수, 삼각형 수. 실제 폰 측정표(docs/측정표.md)를 채울 때 읽는다. */
+  perf: (f: { now: number; avg: number; low: number; seconds: number }, calls: number, trianglesK: number): string =>
+    `fps ${f.now} · 평균 ${f.avg} · 최저 ${f.low} · ${Math.floor(f.seconds / 60)}:${String(f.seconds % 60).padStart(2, '0')} · 그리기 ${calls} · 삼각형 ${trianglesK}천`,
+} as const;

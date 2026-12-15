@@ -1,0 +1,171 @@
+/**
+ * 조작 입력: 키보드(W A S D·방향키), 화면 조이스틱(#stick), 화면 끌어 둘러보기.
+ * 키는 글자가 아니라 자판 위치(e.code)로 읽는다. 한글 입력 상태에서도 W A S D가 먹는다.
+ */
+import { clampPitch } from './camera';
+
+export interface Axes {
+  x: number;
+  y: number;
+}
+
+const UP = ['KeyW', 'ArrowUp'];
+const DOWN = ['KeyS', 'ArrowDown'];
+const RIGHT = ['KeyD', 'ArrowRight'];
+const LEFT = ['KeyA', 'ArrowLeft'];
+
+const clamp1 = (v: number) => Math.max(-1, Math.min(1, v));
+
+/** 손가락이 요소 밖으로 나가도 계속 받도록 붙잡는다. 못 붙잡는 환경이어도 그냥 넘어간다. */
+function capture(el: HTMLElement, id: number): void {
+  try {
+    el.setPointerCapture(id);
+  } catch {
+    /* 붙잡지 못해도 조작은 된다 */
+  }
+}
+
+/** 조이스틱 값(−1~1)과 눌린 키를 합친다(x 오른쪽 +, y 앞 +) */
+export function combineInput(stick: Axes, keys: ReadonlySet<string>): Axes {
+  let x = stick.x;
+  let y = stick.y;
+  if (UP.some((k) => keys.has(k))) y += 1;
+  if (DOWN.some((k) => keys.has(k))) y -= 1;
+  if (RIGHT.some((k) => keys.has(k))) x += 1;
+  if (LEFT.some((k) => keys.has(k))) x -= 1;
+  return { x: clamp1(x), y: clamp1(y) };
+}
+
+/** 조이스틱 손잡이를 놓은 자리(중심에서 dx, dy 픽셀)를 −1~1 값으로 바꾼다. 반지름 R을 넘으면 R로 줄인다. */
+export function stickAxes(dx: number, dy: number, R = 56): { axes: Axes; dx: number; dy: number } {
+  const m = Math.hypot(dx, dy);
+  if (m > R) {
+    dx *= R / m;
+    dy *= R / m;
+  }
+  return { axes: { x: dx / R, y: -dy / R }, dx, dy };
+}
+
+export interface InputHandlers {
+  /** E: 내리기·배에 오르기·밀어내기 */
+  act?: () => void;
+  /** V: 시점 바꾸기 */
+  view?: () => void;
+  /** F: 사진(단계 7) */
+  shot?: () => void;
+  /** J: 항해록(단계 8) */
+  journal?: () => void;
+  /** C: 섬 카드(단계 9) */
+  card?: () => void;
+  /** M: 해도(단계 10) */
+  map?: () => void;
+  /** Esc */
+  escape?: () => void;
+}
+
+export class PlayInput {
+  readonly keys = new Set<string>();
+  private stick: Axes = { x: 0, y: 0 };
+  /** 화면 끌기로 돌린 둘러보기 각도(라디안)와 위아래 각도 */
+  camYaw = 0;
+  camPitch = 0;
+  /** true면 키·조이스틱·끌기를 모두 무시한다(시작 화면, 놓침 화면, 사진기 등) */
+  locked = true;
+  handlers: InputHandlers = {};
+  private sid: number | null = null;
+  private sc0 = { x: 0, y: 0 };
+  private drag: { id: number; x: number; y: number } | null = null;
+
+  constructor(
+    private readonly canvas: HTMLElement,
+    private readonly stickEl: HTMLElement | null,
+    private readonly knobEl: HTMLElement | null,
+  ) {
+    this.wireKeys();
+    this.wireStick();
+    this.wireDrag();
+  }
+
+  /** 지금 조작 입력(잠겨 있으면 0) */
+  read(): Axes {
+    if (this.locked) return { x: 0, y: 0 };
+    return combineInput(this.stick, this.keys);
+  }
+
+  private wireKeys(): void {
+    addEventListener('keydown', (e) => {
+      if (e.target instanceof Element && e.target.closest('input,textarea,select')) return;
+      if (e.code === 'Escape') {
+        this.handlers.escape?.();
+        return;
+      }
+      if (this.locked) return;
+      if (e.code.startsWith('Arrow')) e.preventDefault();
+      if (e.repeat) {
+        if ([...UP, ...DOWN, ...LEFT, ...RIGHT].includes(e.code)) this.keys.add(e.code);
+        return;
+      }
+      if (e.code === 'KeyE') this.handlers.act?.();
+      else if (e.code === 'KeyF') this.handlers.shot?.();
+      else if (e.code === 'KeyV') this.handlers.view?.();
+      else if (e.code === 'KeyJ') this.handlers.journal?.();
+      else if (e.code === 'KeyC') this.handlers.card?.();
+      else if (e.code === 'KeyM') this.handlers.map?.();
+      else this.keys.add(e.code);
+    });
+    addEventListener('keyup', (e) => this.keys.delete(e.code));
+    addEventListener('blur', () => this.keys.clear());
+  }
+
+  private moveStick(e: PointerEvent): void {
+    const r = stickAxes(e.clientX - this.sc0.x, e.clientY - this.sc0.y);
+    this.stick = r.axes;
+    if (this.knobEl) this.knobEl.style.transform = `translate(${r.dx}px,${r.dy}px)`;
+  }
+
+  private wireStick(): void {
+    const el = this.stickEl;
+    if (!el) return;
+    el.addEventListener('pointerdown', (e) => {
+      this.sid = e.pointerId;
+      capture(el, e.pointerId);
+      const r = el.getBoundingClientRect();
+      this.sc0 = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      this.moveStick(e);
+      e.preventDefault();
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (e.pointerId === this.sid) this.moveStick(e);
+    });
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== this.sid) return;
+      this.sid = null;
+      this.stick = { x: 0, y: 0 };
+      if (this.knobEl) this.knobEl.style.transform = '';
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+
+  private wireDrag(): void {
+    const c = this.canvas;
+    c.addEventListener('pointerdown', (e) => {
+      if (this.locked) return;
+      this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      capture(c, e.pointerId);
+    });
+    c.addEventListener('pointermove', (e) => {
+      const d = this.drag;
+      if (!d || e.pointerId !== d.id || this.locked) return;
+      this.camYaw += (e.clientX - d.x) * 0.006;
+      this.camPitch = clampPitch(this.camPitch + (e.clientY - d.y) * 0.004);
+      d.x = e.clientX;
+      d.y = e.clientY;
+    });
+    const end = () => {
+      this.drag = null;
+    };
+    c.addEventListener('pointerup', end);
+    c.addEventListener('pointercancel', end);
+  }
+}
