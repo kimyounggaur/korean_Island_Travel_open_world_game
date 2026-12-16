@@ -33,8 +33,9 @@ export function obsPose(vp: ObsViewpoint, type: MarkerType, level: number, groun
   const px = vp.x + (dx / n) * AHEAD;
   const pz = vp.z + (dz / n) * AHEAD;
   const base = type === 'buoy' ? level : Math.max(groundY, level);
-  // 먼 풀등은 조감 촬영한다. 수평 방향과 촬영 고도 보정은 두 물때에 같은 값을 쓴다.
+  // 먼 풀등은 조감 촬영한다. 땅 위 표식은 물이 땅을 넘지 않는 한 카메라와 목표 높이를 함께 고정해 지난 사진 겹치기 구도를 유지한다.
   const lift = vp.id === 'buoy-keunpulan' ? 17 : vp.id === 'soijak-lookout' ? 68 : 0;
-  const target = vp.id === 'seungbong-beach' ? 5.6 : TARGET_UP;
-  return { px, py: base + EYE + lift, pz, lx: vp.lookX, ly: level + target, lz: vp.lookZ };
+  const target = vp.id === 'seungbong-beach' ? 2.5 : TARGET_UP;
+  const ly = (type === 'buoy' ? level : Math.max(0, level - groundY)) + target;
+  return { px, py: base + EYE + lift, pz, lx: vp.lookX, ly, lz: vp.lookZ };
 }

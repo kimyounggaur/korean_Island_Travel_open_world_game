@@ -77,3 +77,115 @@ describe('도장: 목섬 바닷길', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 });
+
+describe('행동(밀어내기·내리기·오르기)과 건너뛰기 가드', () => {
+  function makeSlope(opts: { t?: number; x?: number; z?: number; bar?: { x: number; z: number; crest: number } | null } = {}) {
+    const clock = new GameClock(opts.t ?? 0, 60, 6);
+    const stamps = new StampBook();
+    const toasts: string[] = [];
+    const events: PlayEvents = { toast: (m) => toasts.push(m), tone: () => undefined, warn: () => undefined, missed: () => undefined };
+    // x < 0: 깊은 바다, x = 0: 물가, x > 0: 마른 땅 (물 높이 lv 기준 높이)
+    const heightAt = (x: number, _z: number) => (x > 25 ? 2 : x * 0.08);
+    const s = new PlaySession({
+      model: PROTOTYPE_MODEL,
+      clock,
+      heightAt,
+      size: 200,
+      bar: opts.bar ?? null,
+      road: null,
+      stamps,
+      events,
+    });
+    s.reset({ x: opts.x ?? -30, z: opts.z ?? 0, h: 0 });
+    return { s, clock, stamps, toasts };
+  }
+
+  it('마른 땅 40 m 안에서 얹혔으면 내리기보다 밀어내기가 먼저다', () => {
+    const { s } = makeSlope({ t: LOW, x: -50 }); // lv = -4.0, heightAt(-50) = -4.0 -> depth 0 < 0.63
+    // 마른 땅(depth < -0.06)이 20 m 안에 있도록 지형 설정
+    const clock = new GameClock(LOW, 60, 6);
+    const s2 = new PlaySession({
+      model: PROTOTYPE_MODEL,
+      clock,
+      heightAt: (x) => (x >= 10 ? -3.5 : x < -10 ? -6 : -4.2), // lv=-4: x=-5 -> depth 0.2(grounded), x=10 -> -0.5(dry, dist 15m)
+      size: 400,
+      bar: null,
+      road: null,
+      stamps: new StampBook(),
+      events: { toast: () => undefined, tone: () => undefined, warn: () => undefined, missed: () => undefined },
+    });
+    s2.reset({ x: -5, z: 0, h: 0 });
+    s2.update(0.016, { x: 0, y: 0 }, 0);
+    expect(s2.boat.grounded).toBe(true);
+    expect(s2.evalAct()).toBe('push');
+    expect(s.evalAct()).not.toBe('board');
+  });
+
+  it('밀어내기 중에는 evalAct가 null이고, 내리기·오르기·다시 시작은 push와 grounded를 비운다', () => {
+    const clock = new GameClock(LOW, 60, 6);
+    const s = new PlaySession({
+      model: PROTOTYPE_MODEL,
+      clock,
+      heightAt: (x) => (x >= 10 ? -3.5 : x <= -15 ? -7 : -4.2),
+      size: 400,
+      bar: null,
+      road: null,
+      stamps: new StampBook(),
+      events: { toast: () => undefined, tone: () => undefined, warn: () => undefined, missed: () => undefined },
+    });
+    s.reset({ x: -5, z: 0, h: 0 });
+    s.update(0.016, { x: 0, y: 0 }, 0);
+    expect(s.doAct()).toBe('push');
+    expect(s.boat.push).not.toBeNull();
+    expect(s.evalAct()).toBeNull();
+
+    // push 완료 전이라도 다시 시작하면 push/grounded가 정리된다
+    s.restartFromBoat();
+    expect(s.boat.push).toBeNull();
+    expect(s.boat.grounded).toBe(false);
+
+    // 물이 깊은 자리로 옮겨 내리기 → 오르기 때도 push/grounded가 정리된다
+    s.boat.x = -12;
+    s.boat.push = { x0: 0, z0: 0, x1: 99, z1: 99, k: 0.2 };
+    s.boat.grounded = true;
+    // force land directly via non-push state
+    s.boat.push = null;
+    s.boat.grounded = false;
+    expect(s.doAct()).toBe('land');
+    expect(s.mode).toBe('walk');
+    // 인공적으로 push/grounded 잔여 상태 주입 후 board 시 정리 확인
+    s.boat.push = { x0: 0, z0: 0, x1: 50, z1: 50, k: 0.3 };
+    s.boat.grounded = true;
+    s.pl.x = 5; // x=10에서 5m -> nearWater true
+    expect(s.doAct()).toBe('board');
+    expect(s.mode).toBe('boat');
+    expect(s.boat.push).toBeNull();
+    expect(s.boat.grounded).toBe(false);
+  });
+
+  it('시간 건너뛰기 중에는 물이 들기 시작했다는 알림과 도장이 뜨지 않는다', () => {
+    const { s, clock, stamps, toasts } = make({ t: LOW - 0.1, at: { x: ROAD.x, z: ROAD.z } });
+    // 일단 LOW - 0.1로 이동(rt < 0)
+    expect(s.rt).toBeLessThan(0);
+    const stampsBefore = stamps.all().length;
+    const toastsBefore = toasts.length;
+    clock.skipTo(LOW + 0.5);
+    expect(clock.skipping).toBe(true);
+    // 건너뛰기를 진행시켜 rt < 0 -> rt > 0 전환과 LOW 통과
+    for (let i = 0; i < 40 && clock.skipping; i++) {
+      clock.advance(0.1);
+      s.update(0.1, { x: 0, y: 0 }, 0);
+    }
+    expect(toasts.slice(toastsBefore)).not.toContain('물이 들기 시작했어요.');
+    expect(stamps.all().length).toBe(stampsBefore);
+  });
+
+  it('놓침 화면이나 uiLock이 켜져 있으면 trySkip이 false를 돌려준다', () => {
+    const { s, clock } = make({ t: LOW, at: { x: 0, z: 0 } });
+    s.uiLock = true;
+    expect(s.trySkip(clock.t + 1)).toBe(false);
+    s.uiLock = false;
+    s.missedOpen = true;
+    expect(s.trySkip(clock.t + 1)).toBe(false);
+  });
+});

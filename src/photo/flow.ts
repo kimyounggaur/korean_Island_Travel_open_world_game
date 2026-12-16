@@ -42,6 +42,8 @@ export interface FlowDeps {
   shutter?: () => void;
   /** 사진기가 열리고 닫힐 때(배와 사람을 감추고 HUD를 정리하는 일은 바깥에서) */
   onOpen: (open: boolean) => void;
+  /** 60장 가득 참 확인 창이 열리고 닫힐 때 */
+  onFull?: (open: boolean) => void;
   openJournal: () => void;
 }
 
@@ -66,7 +68,9 @@ export class PhotoFlow {
   private kind: PhotoKind = 'mid';
   private ghostOn = true;
   private busy = false;
-  private pending: PhotoInput | null = null;
+  private pending: { inp: PhotoInput; msg: string; sp?: ObsSpot } | null = null;
+  private journalTimer: ReturnType<typeof setTimeout> | null = null;
+  private gen = 0;
   private readonly baseFov: number;
 
   constructor(private readonly d: FlowDeps) {
@@ -100,17 +104,32 @@ export class PhotoFlow {
 
   /** 사진 단추(또는 F키). 사진기가 열려 있으면 찍는다. */
   doShot(): void {
+    if (this.busy || this.fullAsking || !this.d.canShoot()) return;
     if (this.isOpen) {
       void this.snap();
       return;
     }
-    if (this.busy || this.fullAsking || !this.d.canShoot()) return;
     const sp = this.near();
     if (sp) this.open(sp);
     else void this.freePhoto();
   }
 
+  cancelPendingJournal(): void {
+    if (this.journalTimer === null) return;
+    clearTimeout(this.journalTimer);
+    this.journalTimer = null;
+  }
+
+  dismissFull(): void {
+    if (!this.pending) return;
+    this.pending = null;
+    this.el.full.classList.remove('on');
+    this.gen++;
+    this.d.onFull?.(false);
+  }
+
   private open(sp: ObsSpot): void {
+    this.cancelPendingJournal();
     this.spot = sp;
     this.ghostOn = true;
     this.kind = this.kindNow();
@@ -122,10 +141,14 @@ export class PhotoFlow {
   }
 
   close(): void {
+    this.cancelPendingJournal();
+    this.dismissFull();
+    this.gen++;
     if (!this.spot) return;
     this.spot = null;
     this.el.finder.classList.remove('on');
     this.el.ghost.classList.remove('on');
+    this.el.ghost.removeAttribute('src');
     document.body.classList.remove('finding');
     const c = this.d.camera;
     c.fov = this.baseFov;
@@ -213,37 +236,60 @@ export class PhotoFlow {
   /** 관측 지점이 아닌 곳에서 지금 보이는 장면을 앨범에 넣는다 */
   private async freePhoto(): Promise<void> {
     const n = this.d.now();
-    const url = this.d.capture(this.cameraForPhoto());
-    await this.store({ vp: '', slot: 'free', blob: dataUrlToBlob(url), clock: n.clock, level: n.lv, t: n.t }, TEXT.album);
+    let blob: Blob;
+    try {
+      const url = this.d.capture(this.cameraForPhoto());
+      blob = dataUrlToBlob(url);
+    } catch (e) {
+      console.error(e);
+      this.d.toast(PHOTO_T.captureFail);
+      return;
+    }
+    await this.store({ vp: '', slot: 'free', blob, clock: n.clock, level: n.lv, t: n.t }, TEXT.album);
   }
 
   private async snap(): Promise<void> {
     const sp = this.spot;
-    if (!sp || this.busy) return;
+    if (!sp || this.busy || this.fullAsking || !this.d.canShoot()) return;
     const n = this.d.now();
     const kind = photoKind(n.lv, thresholds(sp, this.d.crest));
-    const url = this.d.capture(this.obsCamera(sp, n.lv));
+    let blob: Blob;
+    try {
+      const url = this.d.capture(this.obsCamera(sp, n.lv));
+      blob = dataUrlToBlob(url);
+    } catch (e) {
+      console.error(e);
+      this.d.toast(PHOTO_T.captureFail);
+      return;
+    }
     const slot = kind === 'mid' ? 'free' : kind;
     const msg = kind === 'mid' ? TEXT.albumMid : kind === 'low' ? TEXT.low : TEXT.high;
-    const inp: PhotoInput = { vp: slot === 'free' ? '' : sp.id, slot, blob: dataUrlToBlob(url), clock: n.clock, level: n.lv, t: n.t };
-    const done = await this.store(inp, msg, sp);
-    if (done) this.close();
+    const inp: PhotoInput = { vp: slot === 'free' ? '' : sp.id, slot, blob, clock: n.clock, level: n.lv, t: n.t };
+    await this.store(inp, msg, sp);
   }
 
   /** 사진을 항해록에 넣는다. 가득 찼으면 묻고, 짝이 완성되면 도장을 찍는다. 넣었으면 true */
   private async store(inp: PhotoInput, msg: string, sp?: ObsSpot): Promise<boolean> {
+    const myGen = this.gen;
     this.busy = true;
     try {
       const r = await this.d.journal.addPhoto(inp);
+      if (myGen !== this.gen) return false;
       if (r.status === 'full') {
-        this.pending = inp;
+        this.pending = { inp, msg, sp };
         this.el.fullMsg.textContent = FULL_ASK;
         this.el.full.classList.add('on');
         this.el.fullYes.focus({ preventScroll: true });
+        this.d.onFull?.(true);
         return false;
       }
+      if (this.isOpen) this.close();
       this.after(r.pairCompleted, msg, inp, sp);
       return true;
+    } catch (e) {
+      console.error(e);
+      this.d.toast(PHOTO_T.captureFail);
+      return false;
     } finally {
       this.busy = false;
     }
@@ -256,29 +302,39 @@ export class PhotoFlow {
     if (pairCompleted && sp) {
       this.d.stamps.add({ id: `pair-${sp.id}`, title: `${TEXT.pairStamp} · ${sp.name}`, clock: inp.clock, level: inp.level });
       this.d.tone([523, 659, 784], 0.22);
-      setTimeout(() => this.d.openJournal(), 700);
+      this.cancelPendingJournal();
+      this.journalTimer = setTimeout(() => {
+        this.journalTimer = null;
+        if (this.d.canShoot()) this.d.openJournal();
+      }, 700);
     }
   }
 
   private async resolveFull(drop: boolean): Promise<void> {
-    const inp = this.pending;
+    if (this.busy) return;
+    const pending = this.pending;
     this.pending = null;
     this.el.full.classList.remove('on');
-    if (!inp) return;
+    this.d.onFull?.(false);
+    if (!pending) return;
     if (!drop) {
       this.d.toast(PHOTO_T.notAdded);
       return;
     }
+    const myGen = this.gen;
     this.busy = true;
     try {
-      const r = await this.d.journal.addPhoto(inp, { dropOldest: true });
+      const r = await this.d.journal.addPhoto(pending.inp, { dropOldest: true });
+      if (myGen !== this.gen) return;
       if (r.status === 'full') {
         this.d.toast(PHOTO_T.noRoom);
         return;
       }
-      const sp = this.d.spots().find((v) => v.id === inp.vp);
-      this.after(r.pairCompleted, inp.slot === 'free' ? TEXT.album : inp.slot === 'low' ? TEXT.low : TEXT.high, inp, sp);
       if (this.isOpen) this.close();
+      this.after(r.pairCompleted, pending.msg, pending.inp, pending.sp);
+    } catch (e) {
+      console.error(e);
+      this.d.toast(PHOTO_T.captureFail);
     } finally {
       this.busy = false;
     }

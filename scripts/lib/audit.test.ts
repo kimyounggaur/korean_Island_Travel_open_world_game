@@ -55,10 +55,12 @@ describe('배포 파일 점검(audit)', () => {
       expect(f.message).toContain('assets/y.js');
       expect(f.message).not.toContain(key);
     });
-    it('주소 인코딩된 모양으로 들어가도 찾는다', () => {
+    it('주소 인코딩된 모양과 디코딩된 모양으로 들어가도 찾는다', () => {
       const key = 'ab/cd+ef==';
       const f = checkSecrets([file('a.js', `x="${encodeURIComponent(key)}"`)], [{ name: 'DATA_GO_KR_KEY', value: key }]);
       expect(f.level).toBe('fail');
+      const fDec = checkSecrets([file('a.js', `x="${key}"`)], [{ name: 'DATA_GO_KR_KEY', value: encodeURIComponent(key) }]);
+      expect(fDec.level).toBe('fail');
     });
     it('값이 비어 있으면(아직 키를 안 넣음) 건너뛴다', () => {
       const f = checkSecrets(CLEAN, [{ name: 'DATA_GO_KR_KEY', value: '' }]);
@@ -81,10 +83,14 @@ describe('배포 파일 점검(audit)', () => {
     it('위도·경도 짝이 코드에 있으면 실패', () => {
       expect(checkCoordinates([file('a.js', 'const p=[37.12345,126.12345]')]).level).toBe('fail');
       expect(checkCoordinates([file('a.js', 'center:{lon:126.123456,lat:37.123456}')]).level).toBe('fail');
+      expect(checkCoordinates([file('a.js', '{"mapy":"37.12345","mapx":"126.12345"}')]).level).toBe('fail');
+      expect(checkCoordinates([file('a.js', '{"latitude":37.12345,"longitude":126.12345}')]).level).toBe('fail');
+      expect(checkCoordinates([file('a.js', '{"lat":37.4981,"lon":130.9057}')]).level).toBe('fail');
     });
-    it('자료 파일에는 하나만 있어도 실패', () => {
+    it('자료 파일과 JS 인라인 좌표 키에는 하나만 있어도 실패', () => {
       expect(checkCoordinates([file('data.json', '{"lat":37.12345}')]).level).toBe('fail');
       expect(checkCoordinates([file('data.json', '{"lon":126.98765}')]).level).toBe('fail');
+      expect(checkCoordinates([file('a.js', '{"lat":37.12345}')]).level).toBe('fail');
     });
     it('코드 안의 평범한 소수(35.5, 126, 12.5)와 게임 m 값은 오탐하지 않는다', () => {
       expect(checkCoordinates(CLEAN).level).toBe('ok');
@@ -98,8 +104,9 @@ describe('배포 파일 점검(audit)', () => {
       expect(checkDates([file('a.js', 'x="2026.12.03"')]).level).toBe('fail');
       expect(checkDates([file('a.js', 'x="2026년 12월 3일"')]).level).toBe('fail');
     });
-    it('자료 파일의 붙여 쓴 날짜(20270401)는 실패', () => {
+    it('자료 파일과 JS 인라인 날짜 키의 붙여 쓴 날짜(20270401)는 실패', () => {
       expect(checkDates([file('t.json', '{"start":20270401}')]).level).toBe('fail');
+      expect(checkDates([file('a.js', '{"reqDate":"20270401"}')]).level).toBe('fail');
     });
     it('연·월만 쓴 자료 기준일은 허용한다', () => {
       expect(checkDates([file('i.json', '{"asOf":"2026년 12월"}')]).level).toBe('ok');
@@ -116,9 +123,13 @@ describe('배포 파일 점검(audit)', () => {
       expect(fs.some((f) => f.level !== 'ok')).toBe(false);
       expect([...findHosts(CLEAN).keys()].filter((k) => !k.includes('/')).sort()).toEqual(['fonts.googleapis.com', 'fonts.gstatic.com', 'www.w3.org']);
     });
-    it('광고·추적 서버는 실패', () => {
+    it('광고·추적 서버는 대소문자 경로와 무관하게 실패하고, 정상 경로 /analytics.json은 오탐하지 않는다', () => {
       const fs = checkHosts([...CLEAN, file('index.html', '<script src="https://www.googletagmanager.com/gtag/js"></script>')]);
       expect(fs.some((f) => f.level === 'fail' && f.message.includes('googletagmanager'))).toBe(true);
+      const fb = checkHosts([...CLEAN, file('a.js', 'fetch("https://facebook.com/TR?id=1")')]);
+      expect(fb.some((f) => f.level === 'fail' && f.message.includes('facebook.com/tr'))).toBe(true);
+      const okPath = checkHosts([...CLEAN, file('a.js', 'fetch("https://example.org/analytics.json")')]);
+      expect(okPath.some((f) => f.level === 'fail')).toBe(false);
     });
     it('프로토콜을 뺀 주소도 찾는다', () => {
       const fs = checkHosts([file('a.js', 'import("//cdn.example.org/x.js")')]);
@@ -142,6 +153,7 @@ describe('배포 파일 점검(audit)', () => {
     });
     it('공공데이터 API를 부르는 코드나 serviceKey 모양은 실패', () => {
       expect(checkTrackingCode([file('a.js', 'fetch("https://apis.data.go.kr/x?serviceKey=abc")')])[1].level).toBe('fail');
+      expect(checkTrackingCode([file('a.js', 'u.searchParams.set("serviceKey", k)')])[1].level).toBe('fail');
     });
     it('깨끗하면 통과', () => expect(checkTrackingCode(CLEAN).every((f) => f.level === 'ok')).toBe(true));
   });

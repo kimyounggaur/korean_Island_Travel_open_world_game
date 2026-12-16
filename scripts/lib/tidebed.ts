@@ -22,7 +22,7 @@ export function findItems(json: unknown): Record<string, unknown>[] {
   const walk = (v: unknown): Record<string, unknown>[] | null => {
     if (!v || typeof v !== 'object' || seen.has(v)) return null;
     seen.add(v);
-    if (Array.isArray(v)) return v.length && typeof v[0] === 'object' ? (v as Record<string, unknown>[]) : null;
+    if (Array.isArray(v)) return v.length && v[0] !== null && typeof v[0] === 'object' ? (v as Record<string, unknown>[]) : null;
     const o = v as Record<string, unknown>;
     if (o.item && typeof o.item === 'object' && !Array.isArray(o.item)) return [o.item as Record<string, unknown>];
     for (const k of Object.keys(o)) {
@@ -50,13 +50,28 @@ export function normalizeTideItems(
   f: { time: string; level: string; msl: string },
   intervalMin: number,
 ): { startISO: string; values: number[] } {
+  if (!Number.isFinite(intervalMin) || intervalMin <= 0) throw new Error(`간격(intervalMin)은 0보다 큰 숫자여야 합니다: ${intervalMin}`);
+  if (items.length === 0) throw new Error('정리할 조위 항목이 비어 있습니다');
   const byTime = new Map<number, number>();
   for (const it of items) {
-    const iso = toKstISO(String(it[f.time]));
+    const iso = toKstISO(String(it[f.time] ?? ''));
     const ms = Date.parse(iso);
-    const cm = Number(it[f.level]);
-    const msl = Number(it[f.msl]);
-    if (!Number.isFinite(cm) || !Number.isFinite(msl)) throw new Error(`숫자가 아닌 값: ${JSON.stringify(it)}`);
+    if (Number.isNaN(ms)) throw new Error(`유효하지 않은 시각입니다: ${iso}`);
+    const rawLevel = it[f.level];
+    const rawMsl = it[f.msl];
+    if (
+      rawLevel === null ||
+      rawLevel === undefined ||
+      String(rawLevel).trim() === '' ||
+      rawMsl === null ||
+      rawMsl === undefined ||
+      String(rawMsl).trim() === ''
+    ) {
+      throw new Error(`숫자가 아닌 값(${iso}, ${f.level}/${f.msl})`);
+    }
+    const cm = Number(rawLevel);
+    const msl = Number(rawMsl);
+    if (!Number.isFinite(cm) || !Number.isFinite(msl)) throw new Error(`숫자가 아닌 값(${iso}, ${f.level}/${f.msl})`);
     byTime.set(ms, (cm - msl) / 100);
   }
   const times = [...byTime.keys()].sort((a, b) => a - b);

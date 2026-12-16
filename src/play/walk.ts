@@ -11,8 +11,8 @@ export const WALK = {
   speed: 2.8,
   wadeSpeed: 1.3,
   wadeDepth: 0.15,
-  /** 이보다 깊은 곳으로는 걸어갈 수 없다 */
-  maxDepth: 0.45,
+  /** 이보다 깊은 곳으로는 걸어갈 수 없다(물때 놓침 0.35 m보다 낮게 두어 스스로 걸어 들어가 놓치지 않게 한다) */
+  maxDepth: 0.32,
   /** 선 자리 물이 이보다 깊어지면 물때를 놓친 것 */
   missedDepth: 0.35,
   /** 물이 닿기까지 실제 이 초 안쪽이고 물이 드는 중이면 경고 */
@@ -76,14 +76,16 @@ export interface WalkStep {
   angle: number;
 }
 
-/** 사람을 dt초 걷게 한다. 0.45 m보다 깊은 곳으로는 못 간다. */
+/** 사람을 dt초 걷게 한다. 0.32 m보다 깊은 곳으로는 못 간다(단, 이미 더 깊은 물에 있으면 얕은 쪽으로는 나올 수 있다). */
 export function stepWalk(p: Walker, mv: [number, number] | null, dt: number, depthAt: DepthFn): WalkStep {
   if (!mv) return { moved: false, blocked: false, angle: NaN };
-  const sp = walkSpeed(depthAt(p.x, p.z));
+  const curDepth = depthAt(p.x, p.z);
+  const sp = walkSpeed(curDepth);
   const nx = p.x + mv[0] * sp * dt;
   const nz = p.z + mv[1] * sp * dt;
   const angle = Math.atan2(mv[0], mv[1]);
-  if (depthAt(nx, nz) < WALK.maxDepth) {
+  const nextDepth = depthAt(nx, nz);
+  if (nextDepth < WALK.maxDepth || nextDepth < curDepth) {
     p.x = nx;
     p.z = nz;
     return { moved: true, blocked: false, angle };
@@ -127,9 +129,14 @@ export function warnHtml(w: WarnInfo): string {
 
 /**
  * 걷는 중에 시간을 건너뛰면 물이 선 자리까지 차오르는지.
- * t부터 to까지 40번 나누어 가장 높은 물을 보고, 땅보다(0.1 m 여유) 높아지면 막는다.
+ * 24시간 이하에서는 t부터 to까지 40번 나누어 가장 높은 물을 보고, 24시간보다 길면 성분 최대 높이로 판단해
+ * 봉우리가 빗나가지 않게 한다. 땅보다(0.1 m 여유) 높아지면 막는다.
  */
 export function skipBlocked(model: TideModel, t: number, to: number, groundH: number): boolean {
+  if (to - t > 24) {
+    const maxPossible = model.z0 + model.terms.reduce((s, c) => s + Math.abs(c.amp), 0);
+    return maxPossible > groundH - 0.1;
+  }
   let mx = -99;
   for (let i = 0; i <= 40; i++) mx = Math.max(mx, level(model, t + ((to - t) * i) / 40));
   return mx > groundH - 0.1;

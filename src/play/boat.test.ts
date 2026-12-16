@@ -125,6 +125,32 @@ describe('배: 얕은 곳 튕김과 얹힘', () => {
     expect(b.z).toBeCloseTo(-150, 5);
     expect(b.grounded).toBe(false);
   });
+
+  it('0.63~0.70 m 사각지대에서도 더 깊은 쪽으로는 나갈 수 있고, 얕은 쪽으로는 튕긴다', () => {
+    const slope: DepthFn = (_x, z) => 0.66 - z * 0.02; // -z가 깊음, +z가 얕음
+    const towardShallow = newBoat(0, 0, 0); // +z(얕은 쪽)
+    towardShallow.v = 4;
+    const r1 = stepBoat(towardShallow, { x: 0, y: 1 }, 0.1, slope, 1e9);
+    expect(r1.bounced).toBe(true);
+    expect(towardShallow.v).toBeLessThan(0);
+
+    const towardDeep = newBoat(0, 0, Math.PI); // -z(깊은 쪽)
+    towardDeep.v = 4;
+    const r2 = stepBoat(towardDeep, { x: 0, y: 1 }, 0.1, slope, 1e9);
+    expect(r2.bounced).toBe(false);
+    expect(towardDeep.z).toBeLessThan(0);
+  });
+
+  it('밀어내기는 limit 안으로 제한되고 끝나는 프레임에 조종·튕김을 함께 적용하지 않는다', () => {
+    const b = newBoat(95, 0, Math.PI / 2);
+    b.v = 5;
+    b.push = { x0: 95, z0: 0, x1: 140, z1: 0, k: 0.5 };
+    const r = stepBoat(b, { x: 1, y: 1 }, 0.7, open, 100);
+    expect(b.push).toBeNull();
+    expect(b.x).toBe(100);
+    expect(b.h).toBeCloseTo(Math.PI / 2, 9);
+    expect(r.bounced).toBe(false);
+  });
 });
 
 describe('가까운 마른 땅·깊은 곳 찾기', () => {

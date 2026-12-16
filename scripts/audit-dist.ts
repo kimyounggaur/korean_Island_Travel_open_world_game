@@ -4,20 +4,22 @@
  *   npm run audit:dist -- dist  (다른 폴더를 볼 때)
  * 읽기만 한다. .env.local의 값은 '배포 파일에 들어 있는지'만 보고 화면에 찍지 않는다.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { loadEnvLocal } from './lib/env';
-import { SECRET_ENV_NAMES, formatBytes, hasFailure, runAudit, sizeReport, type AuditFile, type Finding } from './lib/audit';
+import { SECRET_ENV_NAMES, checkCoordinates, checkDates, formatBytes, hasFailure, runAudit, sizeReport, type AuditFile, type Finding } from './lib/audit';
 
 const TEXT_EXT = /\.(js|mjs|html|css|json|svg|txt|xml|webmanifest|map|csv)$/i;
 
 function walk(dir: string): string[] {
   const out: string[] = [];
-  for (const name of readdirSync(dir)) {
-    const p = join(dir, name);
-    if (statSync(p).isDirectory()) out.push(...walk(p));
-    else out.push(p);
+  for (const ent of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, ent.name);
+    if (ent.isSymbolicLink()) continue;
+    if (ent.isDirectory()) out.push(...walk(p));
+    else if (ent.isFile()) out.push(p);
   }
   return out;
 }
@@ -36,6 +38,22 @@ export function readDist(dir: string): AuditFile[] {
     });
 }
 
+function readDataFiles(dir = 'src/data'): AuditFile[] {
+  if (!existsSync(dir)) return [];
+  return walk(dir)
+    .filter((p) => /\.json$/i.test(p))
+    .sort()
+    .map((p) => {
+      const buf = readFileSync(p);
+      return {
+        path: p.split('\\').join('/'),
+        text: buf.toString('utf8'),
+        bytes: buf.length,
+        gzipBytes: gzipSync(buf).length,
+      };
+    });
+}
+
 const MARK: Record<Finding['level'], string> = { ok: '✓', warn: '⚠', fail: '✗' };
 
 function main(): void {
@@ -47,7 +65,11 @@ function main(): void {
   loadEnvLocal();
   const secrets = SECRET_ENV_NAMES.map((name) => ({ name, value: process.env[name] ?? '' }));
   const files = readDist(dir);
-  const findings = runAudit(files, secrets);
+  const dataFiles = readDataFiles();
+  const dataFails = dataFiles.length
+    ? [checkCoordinates(dataFiles), checkDates(dataFiles)].filter((f) => f.level === 'fail')
+    : [];
+  const findings = [...runAudit(files, secrets), ...dataFails];
 
   console.log(`배포 파일 점검(${dir}/)`);
   for (const f of findings) console.log(` ${MARK[f.level]} [규칙 ${f.rule}] ${f.message}`);
@@ -63,4 +85,6 @@ function main(): void {
   if (hasFailure(findings)) process.exitCode = 1;
 }
 
-main();
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main();
+}

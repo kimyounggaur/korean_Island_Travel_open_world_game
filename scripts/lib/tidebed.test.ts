@@ -41,6 +41,21 @@ describe('TideBED 받기 도우미', () => {
     ];
     expect(() => normalizeTideItems(items, { time: 'T', level: 'L', msl: 'M' }, 10)).toThrow(/빠진 시각/);
   });
+
+  it('null 배열은 무시하고, 빈 문자열·잘못된 간격은 멈추며 항목의 좌표 필드를 오류에 찍지 않는다', () => {
+    expect(findItems({ items: [null] })).toEqual([]);
+    expect(() => normalizeTideItems([], { time: 'T', level: 'L', msl: 'M' }, 10)).toThrow(/비어 있습니다/);
+    expect(() => normalizeTideItems([{ T: '2027-04-01 00:00', L: '500', M: '470' }], { time: 'T', level: 'L', msl: 'M' }, 0)).toThrow(/intervalMin/);
+    let errMsg = '';
+    try {
+      normalizeTideItems([{ T: '2027-04-01 00:00', L: '', M: '470', lat: '37.12345', lon: '126.12345' }], { time: 'T', level: 'L', msl: 'M' }, 10);
+    } catch (e) {
+      errMsg = (e as Error).message;
+    }
+    expect(errMsg).toMatch(/숫자가 아닌 값/);
+    expect(errMsg).not.toContain('37.12345');
+    expect(errMsg).not.toContain('126.12345');
+  });
 });
 
 describe('항목 이름 고르기', () => {

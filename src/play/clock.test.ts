@@ -29,4 +29,24 @@ describe('게임 시계', () => {
     c.skipTo(4);
     expect(c.skipping).toBe(false);
   });
+  it('건너뛰는 중 t를 바꾸거나 cancelSkip을 부르면 건너뛰기가 취소되어 되돌아가지 않는다', () => {
+    const c = new GameClock(1, 60);
+    c.skipTo(8);
+    c.advance(0.5);
+    expect(c.skipping).toBe(true);
+
+    c.t = 2;
+    expect(c.skipping).toBe(false);
+    c.advance(1);
+    expect(c.t).toBeCloseTo(2 + 60 / 3600, 9);
+
+    c.skipTo(9);
+    c.advance(0.5);
+    expect(c.skipping).toBe(true);
+    const mid = c.t;
+    c.cancelSkip();
+    expect(c.skipping).toBe(false);
+    c.advance(1);
+    expect(c.t).toBeCloseTo(mid + 60 / 3600, 9);
+  });
 });

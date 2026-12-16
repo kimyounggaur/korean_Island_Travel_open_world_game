@@ -34,7 +34,7 @@ export interface SecretEntry {
 }
 
 /** 비밀·실제 위치 값으로 보고 배포 파일 속에서 찾아볼 환경 변수 이름(.env.example 참고) */
-export const SECRET_ENV_NAMES = ['DATA_GO_KR_KEY', 'TIDEBED_URL', 'TIDE_LAT', 'TIDE_LON'] as const;
+export const SECRET_ENV_NAMES = ['DATA_GO_KR_KEY', 'TIDEBED_URL', 'TIDE_LAT', 'TIDE_LON', 'TIDE_START'] as const;
 
 /** 값이 너무 짧으면 우연히 겹치기 쉬워서 찾지 않는다 */
 export const MIN_SECRET_LENGTH = 5;
@@ -98,27 +98,35 @@ export function checkSecrets(files: AuditFile[], secrets: SecretEntry[]): Findin
   }
   const hits: string[] = [];
   for (const s of usable) {
-    const where = files.filter(isText).filter((f) => f.text.includes(s.value)).map((f) => f.path);
-    // 주소나 키는 인코딩되어 들어갈 수도 있어 그 모양도 찾는다
-    const enc = encodeURIComponent(s.value);
-    const where2 = enc !== s.value ? files.filter(isText).filter((f) => f.text.includes(enc)).map((f) => f.path) : [];
-    const all = [...new Set([...where, ...where2])];
-    if (all.length) hits.push(`${s.name}(${list(all, 2)})`);
+    const candidates = new Set<string>([s.value, encodeURIComponent(s.value)]);
+    try {
+      candidates.add(decodeURIComponent(s.value));
+    } catch {
+      /* 잘못된 퍼센트 인코딩은 건너뛴다 */
+    }
+    const where = files
+      .filter(isText)
+      .filter((f) => [...candidates].some((c) => c.length >= MIN_SECRET_LENGTH && f.text.includes(c)))
+      .map((f) => f.path);
+    if (where.length) hits.push(`${s.name}(${list(where, 2)})`);
   }
   return hits.length
     ? { rule: '7', level: 'fail', message: `.env.local의 값이 배포 파일에 들어 있습니다: ${hits.join(', ')}` }
     : { rule: '7', level: 'ok', message: `.env.local의 값 ${usable.length}개가 배포 파일에 없다(${usable.map((s) => s.name).join(', ')})` };
 }
 
-/** 한국 근처의 위도·경도 모양: 위도 33~38 + 경도 124~132, 소수 3자리 이상이 가까이 붙어 있는 것 */
-const COORD_PAIR = /\b3[3-8]\.\d{3,}\b[^0-9.]{1,8}\b12[4-9]\.\d{3,}\b|\b12[4-9]\.\d{3,}\b[^0-9.]{1,8}\b3[3-8]\.\d{3,}\b/;
+/** 한국 근처의 위도·경도 모양: 위도 33~39 + 경도 124~132, 소수 3자리 이상이 가까이 붙어 있는 것 */
+const COORD_PAIR =
+  /\b3[3-9]\.\d{3,}\b[^0-9.]{1,24}\b(?:12[4-9]|13[0-2])\.\d{3,}\b|\b(?:12[4-9]|13[0-2])\.\d{3,}\b[^0-9.]{1,24}\b3[3-9]\.\d{3,}\b/;
 /** 자료 파일(json 등)에서는 하나만 있어도 의심한다(소수 4자리 이상) */
-const COORD_SINGLE = /\b3[3-8]\.\d{4,}\b|\b12[4-9]\.\d{4,}\b/;
+const COORD_SINGLE = /\b3[3-9]\.\d{4,}\b|\b(?:12[4-9]|13[0-2])\.\d{4,}\b/;
+/** JS 번들에 인라인된 자료 객체 안의 좌표 키·값 쌍 */
+const COORD_KEYED = /["']?(?:lat|lon|lng|lot|mapx|mapy|latitude|longitude|위도|경도)["']?\s*:\s*["']?(?:3[3-9]|12[4-9]|13[0-2])\.\d{3,}/i;
 
 export function checkCoordinates(files: AuditFile[]): Finding {
   const bad: string[] = [];
   for (const f of files.filter(isText)) {
-    if (COORD_PAIR.test(f.text)) bad.push(f.path);
+    if (COORD_PAIR.test(f.text) || COORD_KEYED.test(f.text)) bad.push(f.path);
     else if (isData(f.path) && COORD_SINGLE.test(f.text)) bad.push(f.path);
   }
   return bad.length
@@ -134,11 +142,14 @@ const DATE_FULL = [
 ];
 /** 8자리로 붙여 쓴 날짜(20270401 등): 자료 파일에서만 본다. 지형·소스 코드의 큰 숫자와 섞이지 않게 앞뒤가 숫자가 아닌 것만 */
 const DATE_COMPACT = /(?<![\d.])20[2-9]\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?![\d.])/;
+/** JS 번들에 인라인된 자료 객체 안의 8자리 날짜 키·값 쌍 */
+const DATE_KEYED_COMPACT =
+  /["']?(?:date|reqDate|start|startDate|builtAt|created|updated|asOf|기준일)["']?\s*:\s*["']?20[2-9]\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])["']?/i;
 
 export function checkDates(files: AuditFile[]): Finding {
   const bad: string[] = [];
   for (const f of files.filter(isText)) {
-    if (DATE_FULL.some((r) => r.test(f.text))) bad.push(f.path);
+    if (DATE_FULL.some((r) => r.test(f.text)) || DATE_KEYED_COMPACT.test(f.text)) bad.push(f.path);
     else if (isData(f.path) && DATE_COMPACT.test(f.text)) bad.push(f.path);
   }
   return bad.length
@@ -154,7 +165,7 @@ export function findHosts(files: AuditFile[]): Map<string, string[]> {
     // https://… 와, 따옴표 바로 뒤에 오는 //… (프로토콜을 생략한 주소). 코드 주석의 // 는 세지 않는다.
     for (const m of f.text.matchAll(/(?:https?:\/\/|(?<=["'`(])\/\/)([A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,})(\/[^\s"'`<>)]*)?/g)) {
       const host = m[1].toLowerCase();
-      const full = host + (m[2] ?? '');
+      const full = (host + (m[2] ?? '')).toLowerCase();
       const arr = out.get(host) ?? [];
       if (!arr.includes(f.path)) arr.push(f.path);
       out.set(host, arr);
@@ -172,14 +183,18 @@ export function findHosts(files: AuditFile[]): Map<string, string[]> {
 export function checkHosts(files: AuditFile[]): Finding[] {
   const hosts = findHosts(files);
   const names = [...hosts.keys()];
-  const trackers = names.filter((h) => TRACKER_HOSTS.some((t) => h.includes(t)));
+  const hostKeys = names.filter((h) => !h.includes('/'));
+  const pathKeys = names.filter((h) => h.includes('/'));
+  const trackers = names.filter((h) =>
+    TRACKER_HOSTS.some((t) => (t.includes('/') ? pathKeys.includes(h) && h.includes(t) : hostKeys.includes(h) && h.includes(t))),
+  );
   const out: Finding[] = [];
   if (trackers.length) {
     out.push({ rule: '11', level: 'fail', message: `광고·방문 추적 서버로 보이는 주소가 있습니다: ${trackers.join(', ')}` });
   } else {
     out.push({ rule: '11', level: 'ok', message: '광고·방문 추적·오류 수집 서버 주소가 없다' });
   }
-  const unknown = names.filter((h) => !h.includes('/') && !ALLOWED_HOSTS.includes(h) && !trackers.includes(h));
+  const unknown = hostKeys.filter((h) => !ALLOWED_HOSTS.includes(h) && !trackers.some((tr) => tr === h || tr.startsWith(`${h}/`)));
   if (unknown.length) {
     out.push({
       rule: '11',
@@ -190,7 +205,7 @@ export function checkHosts(files: AuditFile[]): Finding[] {
   out.push({
     rule: '11',
     level: 'ok',
-    message: `글 파일 속 서버 주소: ${names.filter((h) => !h.includes('/')).sort().join(', ') || '없음'}`,
+    message: `글 파일 속 서버 주소: ${hostKeys.sort().join(', ') || '없음'}`,
   });
   return out;
 }
@@ -198,7 +213,7 @@ export function checkHosts(files: AuditFile[]): Finding[] {
 /** 방문 추적·저장 코드: 쿠키, 전송 신호, 흔한 분석 도구 호출 */
 const TRACK_CODE = /document\.cookie|navigator\.sendBeacon|\bgtag\s*\(|\bfbq\s*\(|\b_gaq\b|\bga\s*\(\s*['"]send|\bdataLayer\b/;
 /** 외부 API를 게임 안에서 부르는 흔적(인증키 모양) */
-const API_CALL = /serviceKey\s*=|apis\.data\.go\.kr/;
+const API_CALL = /\bserviceKey\b|apis\.data\.go\.kr/i;
 
 export function checkTrackingCode(files: AuditFile[]): Finding[] {
   const track = files.filter(isText).filter((f) => isCode(f.path) && TRACK_CODE.test(f.text)).map((f) => f.path);

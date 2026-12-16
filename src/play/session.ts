@@ -79,6 +79,11 @@ export class PlaySession {
   /** 지금 물 높이에서 (x, z) 자리의 물 깊이(m). 음수면 물 밖 */
   readonly depthAt: DepthFn = (x, z) => this.lv - this.cfg.heightAt(x, z);
 
+  private readonly limit = (): number => this.cfg.size * 0.47;
+
+  private readonly inBoundsDepth: DepthFn = (x, z) =>
+    Math.abs(x) <= this.limit() && Math.abs(z) <= this.limit() ? this.depthAt(x, z) : -99;
+
   /** 지금 놀이하는 몸(배 또는 사람)의 자리 */
   get at(): { x: number; z: number } {
     return this.mode === 'boat' ? this.boat : this.pl;
@@ -137,14 +142,15 @@ export class PlaySession {
   update(dt: number, inp: { x: number; y: number }, camYaw: number): void {
     const ev = this.cfg.events;
     this.refresh();
+    const active = !this.cfg.clock.skipping && !this.missedOpen;
     if (Number.isNaN(this.lastRt)) this.lastRt = this.rt;
-    if (this.lastRt < 0 && this.rt >= 0 && (this.mode === 'walk' || this.barDist() < this.cfg.size * 0.32)) ev.toast(WALK_MSG.tideTurned);
+    if (this.lastRt < 0 && this.rt >= 0 && active && (this.mode === 'walk' || this.barDist() < this.cfg.size * 0.32)) ev.toast(WALK_MSG.tideTurned);
     this.lastRt = this.rt;
     this.shallowT -= dt;
     this.slowT -= dt;
 
     if (this.mode === 'boat') {
-      const r = stepBoat(this.boat, inp, dt, this.depthAt, this.cfg.size * 0.47);
+      const r = stepBoat(this.boat, inp, dt, this.depthAt, this.limit());
       if (r.bounced && this.shallowT <= 0) {
         ev.toast(BOAT_MSG.shallow);
         this.shallowT = BOAT.shallowMsgEvery;
@@ -161,7 +167,7 @@ export class PlaySession {
       this.checkMissed();
       this.checkWarn(dt);
     }
-    this.checkStamps();
+    if (active) this.checkStamps();
   }
 
   private checkMissed(): void {
@@ -210,8 +216,9 @@ export class PlaySession {
   evalAct(): ActKind | null {
     if (this.cfg.clock.skipping || this.uiLock || this.missedOpen) return null;
     if (this.mode === 'boat') {
-      if (Math.abs(this.boat.v) < WALK.landSpeed && findDry(this.depthAt, this.boat.x, this.boat.z, WALK.landRange)) return 'land';
+      if (this.boat.push) return null;
       if (this.boat.grounded) return 'push';
+      if (Math.abs(this.boat.v) < WALK.landSpeed && findDry(this.depthAt, this.boat.x, this.boat.z, WALK.landRange)) return 'land';
     } else {
       const d = Math.hypot(this.pl.x - this.boat.x, this.pl.z - this.boat.z);
       if (d < WALK.boardRange && nearWater(this.depthAt, this.pl.x, this.pl.z, WALK.boardNearWater)) return 'board';
@@ -243,27 +250,37 @@ export class PlaySession {
       // 물이 더 빠져도 뜰 수 있는 깊은 쪽에 닻을 내린다
       const low = this.rt < 0 ? nextExtreme(model, clock.t, 'low') : null;
       const fall = low === null ? 0 : Math.max(0, this.lv - level(model, low));
-      const a = findDeep(this.depthAt, b.x, b.z, DRAFT + fall + WALK.anchorMargin, WALK.anchorSearch);
+      const need = DRAFT + fall + WALK.anchorMargin;
+      let a = findDeep(this.inBoundsDepth, b.x, b.z, need, WALK.anchorSearch);
+      if (a && Math.hypot(a.x - this.pl.x, a.z - this.pl.z) > WALK.boardRange - 5) {
+        a = findDeep(this.inBoundsDepth, this.pl.x, this.pl.z, need, Math.min(WALK.anchorSearch, WALK.boardRange - 5)) ?? a;
+      }
       const moved = !!a && Math.hypot(a.x - b.x, a.z - b.z) > 1;
       if (a) {
         b.x = a.x;
         b.z = a.z;
       }
+      b.push = null;
+      b.grounded = false;
       b.v = 0;
       b.anchored = true;
       events.toast(moved ? WALK_MSG.landedMoved : WALK_MSG.landed, 4);
       events.tone([392, 523], 0.14);
     } else if (k === 'board') {
-      const p = findDeep(this.depthAt, this.pl.x, this.pl.z, DRAFT + WALK.boardMargin, WALK.boardSearch) ?? { x: b.x, z: b.z };
+      const p = findDeep(this.inBoundsDepth, this.pl.x, this.pl.z, DRAFT + WALK.boardMargin, WALK.boardSearch) ?? { x: b.x, z: b.z };
       b.x = p.x;
       b.z = p.z;
+      b.push = null;
+      b.grounded = false;
+      b.v = 0;
       b.anchored = false;
       this.mode = 'boat';
       this.clearWarn();
       events.tone([523, 392], 0.14);
       events.toast(WALK_MSG.boarded);
     } else {
-      const p = findDeep(this.depthAt, b.x, b.z, DRAFT + WALK.pushMargin, WALK.pushSearch);
+      const p = findDeep(this.inBoundsDepth, b.x, b.z, DRAFT + WALK.pushMargin, WALK.pushSearch);
+      b.v = 0;
       if (p) {
         b.push = { x0: b.x, z0: b.z, x1: p.x, z1: p.z, k: 0 };
         events.toast(BOAT_MSG.pushed);
@@ -279,6 +296,8 @@ export class PlaySession {
     this.setMissed(false);
     this.clearWarn();
     this.mode = 'boat';
+    this.boat.push = null;
+    this.boat.grounded = false;
     this.boat.anchored = false;
     this.boat.v = 0;
   }
@@ -288,6 +307,7 @@ export class PlaySession {
    * 막았으면 false.
    */
   trySkip(to: number): boolean {
+    if (this.missedOpen || this.uiLock) return false;
     if (this.mode !== 'walk') return true;
     const { model, clock, heightAt, events } = this.cfg;
     if (!skipBlocked(model, clock.t, to, heightAt(this.pl.x, this.pl.z))) return true;

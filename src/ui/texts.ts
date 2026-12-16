@@ -183,6 +183,7 @@ export const PHOTO_T = {
   fullAsk: '사진이 60장 찼어요. 앨범의 오래된 사진부터 지우고 이 사진을 넣을까요?',
   notAdded: '사진을 넣지 않았어요.',
   noRoom: '앨범에 지울 사진이 없어서 넣지 못했어요. 짝 사진은 다시 찍으면 바뀝니다.',
+  captureFail: '사진을 남기지 못했어요. 잠시 뒤 다시 찍어 보세요.',
 } as const;
 
 /** 항해록(ui/journal-ui.ts) */

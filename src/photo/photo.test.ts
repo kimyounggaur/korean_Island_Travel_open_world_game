@@ -101,9 +101,26 @@ describe('관측 사진기 자리', () => {
     expect(hi.py - lo.py).toBeCloseTo(8);
   });
 
-  it('땅 위 지점은 땅 높이(또는 물 높이 중 높은 쪽) 위 2.4 m', () => {
-    expect(obsPose(vp, 'post', -3, 8).py).toBeCloseTo(8 + EYE);
-    expect(obsPose(vp, 'post', 10, 8).py).toBeCloseTo(10 + EYE);
+  it('땅 위 지점은 땅 높이(또는 물 높이 중 높은 쪽) 위 2.4 m이고, 물때가 달라져도 시선 각도가 같다', () => {
+    const lo = obsPose(vp, 'post', -3, 8);
+    const hi = obsPose(vp, 'post', 10, 8);
+    expect(lo.py).toBeCloseTo(8 + EYE);
+    expect(hi.py).toBeCloseTo(10 + EYE);
+    expect(lo.ly).toBeCloseTo(4);
+    expect(hi.ly).toBeCloseTo(6);
+    expect(hi.py - hi.ly).toBeCloseTo(lo.py - lo.ly, 9);
+
+    const beach = { id: 'seungbong-beach', x: 766.25, z: -309.25, lookX: 768.75, lookZ: -344.25 };
+    const bLo = obsPose(beach, 'post', -3.5, 4.45);
+    const bHi = obsPose(beach, 'post', 3.5, 4.45);
+    expect(bLo.py).toBeCloseTo(bHi.py, 9);
+    expect(bLo.ly).toBeCloseTo(bHi.ly, 9);
+
+    const lookout = { id: 'soijak-lookout', x: -577.5, z: -310, lookX: -320, lookZ: 227.5 };
+    const lLo = obsPose(lookout, 'post', -3.5, 8.05);
+    const lHi = obsPose(lookout, 'post', 3.5, 8.05);
+    expect(lLo.py).toBeCloseTo(lHi.py, 9);
+    expect(lLo.ly).toBeCloseTo(lHi.ly, 9);
   });
 
   it('보는 쪽이 지점과 겹치면 길이 0으로 나누지 않는다', () => {

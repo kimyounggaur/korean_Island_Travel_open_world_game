@@ -127,6 +127,7 @@ function closeSheets(): void {
   });
 }
 function openSheet(id: string): void {
+  photo?.cancelPendingJournal();
   closeSheets();
   const el = $(id);
   el.classList.add('open');
@@ -290,13 +291,20 @@ function resetPlay(): void {
   rig.snap();
 }
 
+function syncLocks(): void {
+  if (!play) return;
+  const full = !!photo?.fullAsking;
+  play.uiLock = full || !!photo?.isOpen;
+  input.locked = play.missedOpen || full || !started;
+}
+
 /** 시작 화면을 닫고 놀이를 연다(지형을 다 불러오기 전에 눌렀다면 불러온 뒤에 이어서 연다) */
 function applyStart(): void {
   if (!started || !play) return;
   $('start').classList.remove('on');
   hud.setPlaying(true);
   sea.camera.clearViewOffset();
-  input.locked = play.missedOpen;
+  syncLocks();
   rig.snap();
   if (pendingNotice) {
     toaster.show(pendingNotice, 6);
@@ -359,14 +367,17 @@ function wireUi(): void {
     syncSettings();
   });
   $('tgBig').addEventListener('click', () => settings.set({ bigText: !settings.value.bigText }));
-  $('toSpring').addEventListener('click', () => {
-    const t = nextSpringNeap(model, clock.t, 'spring');
-    if (t !== null) clock.t = t;
-  });
-  $('toNeap').addEventListener('click', () => {
-    const t = nextSpringNeap(model, clock.t, 'neap');
-    if (t !== null) clock.t = t;
-  });
+  const jumpSpringNeap = (kind: 'spring' | 'neap') => {
+    const t = nextSpringNeap(model, clock.t, kind);
+    if (t === null) return;
+    if (play && !play.trySkip(t)) return;
+    clock.t = t;
+    play?.refresh();
+    card.update(clock);
+    syncButtons();
+  };
+  $('toSpring').addEventListener('click', () => jumpSpringNeap('spring'));
+  $('toNeap').addEventListener('click', () => jumpSpringNeap('neap'));
   $('tgPerf').addEventListener('click', () => settings.set({ perf: !settings.value.perf }));
   settings.onChange((_s, changed) => applySettings(changed.includes('comp')));
   // 소리는 첫 누름(터치·클릭·키) 뒤에만 켠다. 화면이 가려지면 멈춘다.
@@ -382,6 +393,8 @@ function wireUi(): void {
     clock.t = START;
     resetPlay();
     resetGuide();
+    card.update(clock);
+    syncButtons();
     closeSheets();
   });
   hud.onAct(doAct);
@@ -401,7 +414,8 @@ function wireUi(): void {
     card: toggleCard,
     map: toggleMap,
     escape: () => {
-      if (photo?.isOpen) photo.close();
+      if (photo?.fullAsking) photo.dismissFull();
+      else if (photo?.isOpen) photo.close();
       else closeSheets();
     },
   };
@@ -414,7 +428,7 @@ function updatePlay(dt: number, lv: number): void {
   if (started) {
     // 낮은 프레임률에서도 얕은 물을 건너뛰지 않도록 판정은 최대 50 ms씩 나눈다.
     const steps = Math.max(1, Math.ceil(dt / .05));
-    const command = photo?.isOpen ? { x: 0, y: 0 } : input.read();
+    const command = photo?.isOpen || photo?.fullAsking || clock.skipping ? { x: 0, y: 0 } : input.read();
     for (let i = 0; i < steps; i++) p.update(dt / steps, command, input.camYaw);
   }
   const b = p.boat;
@@ -625,8 +639,8 @@ async function init(): Promise<void> {
       },
       missed: (open) => {
         hud.showMissed(open);
-        input.locked = open || !started;
         if (open) photo?.close();
+        syncLocks();
       },
     },
   });
@@ -655,6 +669,11 @@ async function init(): Promise<void> {
       actors.setPhotoMode(open);
       trails.group.visible = !open;
       if (!open) rig.snap();
+      syncLocks();
+      syncButtons();
+    },
+    onFull: () => {
+      syncLocks();
       syncButtons();
     },
     openJournal,

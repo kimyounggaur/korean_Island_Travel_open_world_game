@@ -15,13 +15,17 @@
  *          npm run tide:fetch -- --normalize-only (이미 받은 원문만 다시 정리. 인증키 없이 됨)
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { loadEnvLocal, need, redact } from './lib/env';
+import { loadEnvLocal, need, redact, safeFetch } from './lib/env';
 import { buildTideBedUrl, findItems, normalizeTideItems, resolveFields, type TideFields } from './lib/tidebed';
 import type { TideSeries } from '../src/tide/tide-file';
 
 loadEnvLocal();
 const normalizeOnly = process.argv.includes('--normalize-only');
 const min = Number(process.env.TIDE_MIN || 10);
+if (!Number.isInteger(min) || min <= 0) {
+  console.error(`TIDE_MIN은 1 이상의 정수여야 합니다: ${process.env.TIDE_MIN}`);
+  process.exit(1);
+}
 const rawDir = 'data/tide/raw';
 const fieldsPath = 'data/tide/fields.json';
 
@@ -32,11 +36,11 @@ if (normalizeOnly) {
   normalize();
 }
 
-function parse(text: string, where: string): unknown {
+function parse(text: string, where: string, secrets: readonly string[] = []): unknown {
   try {
     return JSON.parse(text);
   } catch {
-    console.error(`${where}: 응답이 JSON이 아닙니다(인증키·요청 주소·변수 확인). 앞부분:\n${text.slice(0, 300)}`);
+    console.error(`${where}: 응답이 JSON이 아닙니다(인증키·요청 주소·변수 확인). 앞부분:\n${redact(text.slice(0, 300), secrets)}`);
     process.exit(1);
   }
 }
@@ -47,23 +51,36 @@ async function fetchAll(): Promise<void> {
   const lat = need('TIDE_LAT', '풀등 지점 위도');
   const lon = need('TIDE_LON', '풀등 지점 경도');
   const start = need('TIDE_START', '예: 20270401');
+  const secrets = [key, lat, lon];
   const days = Number(process.env.TIDE_DAYS || 30);
-  mkdirSync(rawDir, { recursive: true });
+  if (!Number.isInteger(days) || days <= 0) {
+    console.error(`TIDE_DAYS는 1 이상의 정수여야 합니다: ${process.env.TIDE_DAYS}`);
+    process.exit(1);
+  }
+  if (!/^\d{8}$/.test(start)) {
+    console.error('TIDE_START는 yyyyMMdd 8자리여야 합니다(예: 20270401)');
+    process.exit(1);
+  }
   const day0 = new Date(`${start.slice(0, 4)}-${start.slice(4, 6)}-${start.slice(6, 8)}T00:00:00+09:00`);
+  if (Number.isNaN(day0.getTime())) {
+    console.error('TIDE_START 날짜가 올바르지 않습니다');
+    process.exit(1);
+  }
+  mkdirSync(rawDir, { recursive: true });
   const ymd = (d: Date) => new Date(d.getTime() + 9 * 3600e3).toISOString().slice(0, 10).replace(/-/g, '');
   for (let k = 0; k < days; k++) {
     const d = ymd(new Date(day0.getTime() + k * 86400e3));
     for (let page = 1; page <= 20; page++) {
       const url = buildTideBedUrl(base, { key, lat, lon, date: d, min, page, rows: 300 });
-      const res = await fetch(url);
+      const res = await safeFetch(url, { secrets });
       const text = await res.text();
       if (!res.ok) {
-        console.error(`받기 실패 ${res.status}: ${redact(url)}\n${text.slice(0, 300)}`);
+        console.error(`받기 실패 ${res.status}: ${redact(url, secrets)}\n${redact(text.slice(0, 300), secrets)}`);
         process.exit(1);
       }
-      const items = findItems(parse(text, `${d} ${page}쪽`));
+      const items = findItems(parse(text, `${d} ${page}쪽`, secrets));
       if (page === 1 && items.length === 0) {
-        console.error(`${d}: 자료가 0개입니다. 응답 앞부분(결과 코드와 메시지를 보세요):\n${text.slice(0, 300)}`);
+        console.error(`${d}: 자료가 0개입니다. 응답 앞부분(결과 코드와 메시지를 보세요):\n${redact(text.slice(0, 300), secrets)}`);
         process.exit(1);
       }
       writeFileSync(`${rawDir}/${d}-p${page}.json`, text);

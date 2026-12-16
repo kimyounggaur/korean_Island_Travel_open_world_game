@@ -23,7 +23,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { CARD_IDS, FACTS } from '../src/data/island-facts';
-import { loadEnvLocal, need, redact } from './lib/env';
+import { loadEnvLocal, need, redact, safeFetch } from './lib/env';
 import {
   DEFAULT_BASE,
   DEFAULT_PARAMS,
@@ -54,11 +54,11 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-async function call(url: string, kind: RawFile['kind'], key: string, sub?: string): Promise<unknown> {
-  const res = await fetch(url);
+async function call(url: string, kind: RawFile['kind'], key: string, sub: string | undefined, secrets: readonly string[]): Promise<unknown> {
+  const res = await safeFetch(url, { secrets });
   const text = await res.text();
   if (!res.ok) {
-    console.error(`받기 실패 ${res.status}: ${redact(url)}\n${text.slice(0, 300)}`);
+    console.error(`받기 실패 ${res.status}: ${redact(url, secrets)}\n${redact(text.slice(0, 300), secrets)}`);
     process.exit(1);
   }
   let json: unknown;
@@ -66,12 +66,12 @@ async function call(url: string, kind: RawFile['kind'], key: string, sub?: strin
     json = JSON.parse(text);
   } catch {
     // 인증키 오류 등은 JSON이 아니라 XML 글로 올 때가 있다
-    console.error(`응답이 JSON이 아닙니다(인증키·요청 주소·변수 확인): ${redact(url)}\n${text.slice(0, 300)}`);
+    console.error(`응답이 JSON이 아닙니다(인증키·요청 주소·변수 확인): ${redact(url, secrets)}\n${redact(text.slice(0, 300), secrets)}`);
     process.exit(1);
   }
   const err = headerError(json);
   if (err) {
-    console.error(`응답 오류: ${err}\n  ${redact(url)}`);
+    console.error(`응답 오류: ${redact(err, secrets)}\n  ${redact(url, secrets)}`);
     process.exit(1);
   }
   mkdirSync(rawDir, { recursive: true });
@@ -82,6 +82,7 @@ async function call(url: string, kind: RawFile['kind'], key: string, sub?: strin
 
 async function fetchAll(): Promise<void> {
   const key = need('DATA_GO_KR_KEY', '공공데이터포털 마이페이지의 일반 인증키(Decoding)');
+  const secrets = [key];
   const base = (process.env.TOUR_BASE_URL || (process.env.TOUR_LIST_URL ? process.env.TOUR_LIST_URL.replace(/\/[^/]*$/, '') : DEFAULT_BASE)).replace(/\/+$/, '');
   const listOp = process.env.TOUR_LIST_URL ? process.env.TOUR_LIST_URL.replace(/^.*\//, '') : 'searchKeyword2';
   const params = process.env.TOUR_LIST_PARAMS || DEFAULT_PARAMS;
@@ -94,7 +95,7 @@ async function fetchAll(): Promise<void> {
       const k = `${id}:${word}`;
       if (seenWords.has(k)) continue;
       seenWords.add(k);
-      const json = await call(buildTourUrl(base, listOp, key, params, { keyword: word }), 'list', id, word);
+      const json = await call(buildTourUrl(base, listOp, key, params, { keyword: word }), 'list', id, word, secrets);
       console.log(`  찾기 ${FACTS[id].name} ← "${word}": ${itemsOf(json).length}개`);
     }
   }
@@ -108,8 +109,8 @@ async function fetchAll(): Promise<void> {
     for (const it of selectForDetail(grouped[id].list, id)) {
       if (done.has(it.contentid)) continue;
       done.add(it.contentid);
-      await call(buildTourUrl(base, 'detailCommon2', key, detailParams, { contentId: it.contentid }), 'common', it.contentid);
-      const img = await call(buildTourUrl(base, 'detailImage2', key, detailParams, { contentId: it.contentid, imageYN: 'Y', numOfRows: 10, pageNo: 1 }), 'image', it.contentid);
+      await call(buildTourUrl(base, 'detailCommon2', key, detailParams, { contentId: it.contentid }), 'common', it.contentid, undefined, secrets);
+      const img = await call(buildTourUrl(base, 'detailImage2', key, detailParams, { contentId: it.contentid, imageYN: 'Y', numOfRows: 10, pageNo: 1 }), 'image', it.contentid, undefined, secrets);
       console.log(`  자세히 ${FACTS[id].name} ← ${it.title}(${it.contentid}): 사진 ${itemsOf(img).length}장`);
     }
   }

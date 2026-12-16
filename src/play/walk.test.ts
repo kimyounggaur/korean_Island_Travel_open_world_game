@@ -43,15 +43,32 @@ describe('걷기', () => {
     expect(p.x).toBeCloseTo(1.3, 6);
   });
 
-  it('다음 자리 깊이가 0.45 m 이상이면 막힌다', () => {
+  it('다음 자리 깊이가 0.32 m 이상이면 막히고, 한계는 놓침 기준(0.35 m)보다 낮다', () => {
+    expect(WALK.maxDepth).toBe(0.32);
+    expect(WALK.maxDepth).toBeLessThan(WALK.missedDepth);
     const p = { x: 0, z: 0, yaw: 0 };
-    const deepAhead = (_x: number, z: number) => (z > 0.5 ? 0.45 : -1);
+    const deepAhead = (_x: number, z: number) => (z > 0.5 ? 0.32 : -1);
     const r = stepWalk(p, [0, 1], 1, deepAhead);
     expect(r.blocked).toBe(true);
     expect(r.moved).toBe(false);
     expect(p.z).toBe(0);
     const ok = stepWalk(p, [0, 1], 0.1, deepAhead); // 0.28 m 앞: 아직 마른 땅
     expect(ok.moved).toBe(true);
+  });
+
+  it('0.32~0.35 m 물에 잠겼을 때는 더 깊은 쪽은 막고, 얕은 쪽으로는 물러날 수 있다', () => {
+    const slope = (_x: number, z: number) => 0.33 + z * 0.01;
+    const retreat = { x: 0, z: 0, yaw: 0 };
+    const rBack = stepWalk(retreat, [0, -1], 0.5, slope);
+    expect(rBack.moved).toBe(true);
+    expect(rBack.blocked).toBe(false);
+    expect(retreat.z).toBeLessThan(0);
+
+    const deeper = { x: 0, z: 0, yaw: 0 };
+    const rFwd = stepWalk(deeper, [0, 1], 0.5, slope);
+    expect(rFwd.moved).toBe(false);
+    expect(rFwd.blocked).toBe(true);
+    expect(deeper.z).toBe(0);
   });
 
   it('입력이 없으면 아무 일도 없다', () => {
@@ -153,6 +170,11 @@ describe('걷는 중 시간 건너뛰기 막기', () => {
 
   it('땅이 물보다 훨씬 높으면(+5 m) 어디로 건너뛰어도 괜찮다', () => {
     expect(skipBlocked(m, tl, th, 5)).toBe(false);
+    expect(skipBlocked(m, tl, tl + 100, 5)).toBe(false);
+  });
+
+  it('24시간보다 긴 건너뛰기(사리·조금 이동)도 낮은 땅(CREST)에서는 막는다', () => {
+    expect(skipBlocked(m, tl, tl + 100, CREST)).toBe(true);
   });
 });
 

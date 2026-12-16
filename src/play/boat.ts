@@ -80,16 +80,17 @@ export interface BoatStepResult {
  */
 export function stepBoat(b: BoatState, inp: { x: number; y: number }, dt: number, depthAt: DepthFn, limit: number): BoatStepResult {
   const res: BoatStepResult = { bounced: false };
+  const wasPushing = b.push !== null;
   if (b.push) {
     const p = b.push;
     p.k = Math.min(1, p.k + dt / BOAT.pushSeconds);
     const e = sm(p.k);
-    b.x = p.x0 + (p.x1 - p.x0) * e;
-    b.z = p.z0 + (p.z1 - p.z0) * e;
+    b.x = Math.max(-limit, Math.min(limit, p.x0 + (p.x1 - p.x0) * e));
+    b.z = Math.max(-limit, Math.min(limit, p.z0 + (p.z1 - p.z0) * e));
     if (p.k >= 1) b.push = null;
   }
   b.grounded = isGrounded(depthAt(b.x, b.z)) && !b.push;
-  if (!b.grounded && !b.push) {
+  if (!b.grounded && !wasPushing) {
     const acc = inp.y > 0 ? BOAT.accelFwd * inp.y : BOAT.accelBack * inp.y;
     b.v += acc * dt;
     b.v -= b.v * BOAT.drag * dt;
@@ -98,7 +99,9 @@ export function stepBoat(b: BoatState, inp: { x: number; y: number }, dt: number
     const [fx, fz] = fwd(b.h);
     const nx = b.x + fx * b.v * dt;
     const nz = b.z + fz * b.v * dt;
-    if (depthAt(nx, nz) < DRAFT) {
+    const curDepth = depthAt(b.x, b.z);
+    const nextDepth = depthAt(nx, nz);
+    if (nextDepth < DRAFT && nextDepth <= curDepth) {
       b.v *= BOAT.bounce;
       res.bounced = true;
     } else {
@@ -107,7 +110,7 @@ export function stepBoat(b: BoatState, inp: { x: number; y: number }, dt: number
     }
     b.x = Math.max(-limit, Math.min(limit, b.x));
     b.z = Math.max(-limit, Math.min(limit, b.z));
-  } else if (b.grounded && !b.push) {
+  } else if (b.grounded && !wasPushing) {
     b.v = 0;
   }
   return res;
