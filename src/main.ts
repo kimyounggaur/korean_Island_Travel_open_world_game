@@ -22,6 +22,7 @@ import { PhotoFlow, type ObsSpot } from './photo/flow';
 import { FACTS, isCardId, type CardId } from './data/island-facts';
 import { loadIslands } from './data/islands';
 import { loadPortal } from './data/island-portal';
+import { loadChart } from './data/incheon-chart';
 import { loadRegistry } from './data/island-registry';
 import { aboutHtml } from './ui/about';
 import { CT, IslandCardUi } from './ui/island-card';
@@ -29,6 +30,9 @@ import { Toaster } from './ui/toast';
 import { PlayHud } from './ui/play-hud';
 import { Guide, GUIDE_TEXT } from './play/guide';
 import { MapSheet, buildMapSpec } from './ui/map-sheet';
+import { IncheonChart } from './ui/incheon-chart';
+import { buildItems } from './ui/incheon-view';
+import { MapTabs } from './ui/map-tabs';
 import { GameAudio, onFirstGesture } from './audio/audio';
 import { shoreDistance, waveGain } from './audio/synth';
 import { SettingsStore, deviceStore, effectiveCalm, watchReducedMotion } from './settings/settings';
@@ -86,6 +90,8 @@ let guideT = 0;
 let barCrest: number | null = null;
 /** 해도 시트(10단계) */
 let mapSheet: MapSheet | null = null;
+let incheon: IncheonChart | null = null;
+let mapTabs: MapTabs | null = null;
 /** 시작 화면이 떠 있는 동안 생긴 안내(저장소를 못 쓸 때): 놀이를 시작하면 한 번 보여 준다 */
 let pendingNotice: string | null = null;
 let startPose: Start = { x: 0, z: 0, h: 0 };
@@ -182,6 +188,10 @@ function toggleCard(): void {
 function refreshMap(): void {
   if (!mapSheet || !play || !$('seaMap').classList.contains('open')) return;
   const at = play.at;
+  if (mapTabs?.current === 'all' && incheon) {
+    incheon.refresh({ x: at.x, z: at.z });
+    return;
+  }
   mapSheet.refresh({ x: at.x, z: at.z, h: play.boat.h, lv: play.lv, walking: play.mode === 'walk' }, play.rt);
 }
 
@@ -513,6 +523,27 @@ async function init(): Promise<void> {
     buildMapSpec(gp, hf.meta.sandbars ?? [], hf.size),
     hAt,
   );
+  // 인천 전체 해도: 명부 197곳과 해도 자리 165곳을 합쳐 점과 목록을 만든다(좌표는 게임 m, 지금 바다 가운데가 원점)
+  incheon = new IncheonChart(
+    {
+      wrap: $('incWrap'),
+      canvas: $<HTMLCanvasElement>('incCv'),
+      info: $('incInfo'),
+      summary: $('incSummary'),
+      legend: $('incLegend'),
+      note: $('incNote'),
+      listTitle: $('incListT'),
+      listNote: $('incListNote'),
+      list: $('incList'),
+      zoomIn: $('incIn'),
+      zoomOut: $('incOut'),
+      fitAll: $('incAll'),
+      fitHere: $('incHere'),
+    },
+    buildItems(registry, loadChart(registry)),
+    { areaHalf: hf.size / 2, asOf: registry.asOf },
+  );
+  mapTabs = new MapTabs({ tabSea: $('mapTabSea'), tabAll: $('mapTabAll'), paneSea: $('mapSeaPane'), paneAll: $('mapAllPane') }, () => refreshMap());
   if (bar) {
     card.crest = bar.crest;
     // 처음 보는 자리: 모래톱 남쪽 위에서 섬 쪽(북)을 본다. 바다가 크고 섬이 뒤에 서는 그림.
@@ -645,6 +676,8 @@ async function init(): Promise<void> {
         guideT = sec;
       },
       mapSheet,
+      incheon,
+      mapTabs,
       audio,
       settings,
       calmState: () => ({ uCalm: sea.U.uCalm.value, actors: actors.calm }),

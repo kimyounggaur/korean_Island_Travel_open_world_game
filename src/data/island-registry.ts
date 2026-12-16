@@ -95,6 +95,12 @@ export function validateRegistry(j: unknown): string[] {
   return e;
 }
 
+/** 공식 목록에서 이름이 아직 없는 섬의 표기 */
+export const UNNAMED_NAME = '(미부여)';
+export const isUnnamed = (s: Pick<RegistryIsland, 'name'>): boolean => s.name === UNNAMED_NAME;
+/** 유인도인가(화면 코드에는 한글 글자를 박지 않으므로 비교는 여기서 한다) */
+export const isInhabited = (s: Pick<RegistryIsland, 'people'>): boolean => s.people === '유인';
+
 export const EMPTY_REGISTRY: RegistryFile = { format: 'iiv-island-registry', version: 1, asOf: null, islands: [] };
 
 /** 번들에 들어 있는 명부. 형식이 틀리면 빈 명부로 대신한다(카드의 명부 줄만 빠진다). */

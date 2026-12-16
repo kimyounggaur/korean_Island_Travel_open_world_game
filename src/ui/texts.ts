@@ -256,6 +256,32 @@ export const MAP_T = {
   scale: (m: number): string => `게임 ${m} m`,
 } as const;
 
+/** 해도의 '인천 전체' 보기(ui/incheon-chart.ts). 섬 이름·등급 이름은 내용 자료(island-registry.json, island-facts.ts)에서 온다. */
+export const INC_T = {
+  tabs: '해도 보기',
+  tabSea: '이 바다',
+  tabAll: '인천 전체',
+  canvas: '인천 전체 지도(게임 속 가상의 지도)',
+  zoomIn: '확대',
+  zoomOut: '축소',
+  fitAll: '전체 보기',
+  fitHere: '지금 바다로',
+  hint: '점을 누르면 섬 이름과 접근 등급이 보여요. 두 손가락으로 벌리거나 모아 크기를 바꾸고, 끌어서 옮길 수 있어요.',
+  note: '게임 속에 그린 가상의 지도예요. 섬의 자리는 공식 대표점을 게임 크기로 줄여 옮긴 것이라 실제와 다르고, 실제 항해에 쓸 수 없어요. 대표점이 없는 섬은 목록에만 있어요.',
+  summary: (total: number, decided: number): string => `섬 ${total}곳 중 ${decided}곳은 등급을 정했고, 나머지는 확인 전이에요.`,
+  legendArea: '지금 바다(놀이 구역)',
+  legendDraft: '확인 전인 섬(등급은 초안)',
+  legendBig: '큰 점은 사람이 사는 섬',
+  status: { reviewed: '사람이 확인함', human: '사람이 정함', game: '게임에서 정함', draft: '확인 전(초안)' } as Record<string, string>,
+  noPoint: '지도에 점이 없어서 목록에만 있어요.',
+  near: (n: number): string => `가까이에 섬이 ${n}곳 더 있어요. 확대하면 나뉘어 보여요.`,
+  unnamed: (id: string): string => `이름 없는 섬(${id})`,
+  listH: (n: number): string => `섬 목록 ${n}곳`,
+  listNote: '이름순이에요. 누르면 지도에서 그 섬으로 가요.',
+  onlyList: '목록에만',
+  where: (sigungu: string, eupmyeon: string | null): string => (eupmyeon ? `${sigungu} ${eupmyeon}` : sigungu),
+} as const;
+
 /** 처음 10분 안내 말풍선(play/guide.ts): 흐름 순서대로 한 번씩 */
 export const GUIDE_T = {
   drive: { msg: '큰풀안 앞바다예요. 물이 높고, 지금 빠지는 중이에요. 배를 몰아 보세요. (컴퓨터 W A S D, 폰은 왼쪽 조이스틱)', sec: 6 },

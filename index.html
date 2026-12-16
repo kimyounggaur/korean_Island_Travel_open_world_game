@@ -77,11 +77,33 @@
 
 <aside class="sheet" id="seaMap" aria-label="해도" aria-hidden="true">
   <header><h2>해도</h2><button class="x" type="button" data-close aria-label="닫기">✕</button></header>
-  <div id="mapWrap"><canvas id="mapCv" aria-label="바다 지도(게임 속 가상의 지도)"></canvas></div>
-  <p id="mapNow" class="small"></p>
-  <ul id="mapLegend" class="legend" aria-label="색 설명"></ul>
-  <ol id="mapSpots" class="small"></ol>
-  <p id="mapNote" class="small"></p>
+  <div class="tabs" role="tablist" aria-label="해도 보기">
+    <button type="button" role="tab" id="mapTabSea" aria-selected="true" aria-controls="mapSeaPane">이 바다</button>
+    <button type="button" role="tab" id="mapTabAll" aria-selected="false" aria-controls="mapAllPane" tabindex="-1">인천 전체</button>
+  </div>
+  <div id="mapSeaPane" role="tabpanel" aria-labelledby="mapTabSea">
+    <div id="mapWrap"><canvas id="mapCv" aria-label="바다 지도(게임 속 가상의 지도)"></canvas></div>
+    <p id="mapNow" class="small"></p>
+    <ul id="mapLegend" class="legend" aria-label="색 설명"></ul>
+    <ol id="mapSpots" class="small"></ol>
+    <p id="mapNote" class="small"></p>
+  </div>
+  <div id="mapAllPane" role="tabpanel" aria-labelledby="mapTabAll" hidden>
+    <div id="incWrap"><canvas id="incCv" role="img" aria-label="인천 전체 지도(게임 속 가상의 지도)"></canvas></div>
+    <div class="zoombar">
+      <button class="btn" id="incIn" type="button">확대</button>
+      <button class="btn" id="incOut" type="button">축소</button>
+      <button class="btn" id="incAll" type="button">전체 보기</button>
+      <button class="btn" id="incHere" type="button">지금 바다로</button>
+    </div>
+    <div id="incInfo" aria-live="polite"></div>
+    <p id="incSummary" class="small"></p>
+    <ul id="incLegend" class="legend" aria-label="색 설명"></ul>
+    <p id="incNote" class="small"></p>
+    <h3 id="incListT"></h3>
+    <p id="incListNote" class="small"></p>
+    <ol id="incList" class="inclist"></ol>
+  </div>
 </aside>
 
 <aside class="sheet" id="islandCard" aria-label="섬 카드" aria-hidden="true">

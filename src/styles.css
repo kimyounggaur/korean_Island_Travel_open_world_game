@@ -153,6 +153,32 @@ body.finding .hud,body.finding #labels{visibility:hidden}
 .legend i{display:inline-block;width:16px;height:12px;border-radius:3px;border:1px solid rgba(255,255,255,.35)}
 #mapSpots{margin:6px 0 0;padding-left:1.4em}
 
+/* B-2: 해도의 '이 바다' / '인천 전체' 보기 */
+.tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:0 0 10px}
+.tabs button{min-height:46px;border-radius:10px;border:1px solid var(--line);background:rgba(243,221,176,.08);font-size:14px}
+.tabs button[aria-selected=true]{background:var(--sand);color:#3b2a0b;font-weight:600;border-color:transparent}
+[role=tabpanel][hidden]{display:none}
+#incWrap{width:100%;scroll-margin-top:64px}
+#incCv{display:block;margin:0 auto;max-width:100%;border-radius:12px;border:1px solid var(--line);background:#f4ead0;touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none}
+#incCv:active{cursor:grabbing}
+.zoombar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:8px 0}
+@media (max-width:440px){.zoombar{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* 가로 폰: 시트가 낮아서 지도 밑 단추가 안 보이므로, 확대·축소 단추를 지도 오른쪽에 세로로 둔다 */
+@media (max-height:480px) and (min-width:600px){
+  #mapAllPane:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) 132px;column-gap:10px;align-items:start}
+  #mapAllPane>*{grid-column:1/-1}
+  #mapAllPane>#incWrap{grid-column:1;grid-row:1}
+  #mapAllPane>.zoombar{grid-column:2;grid-row:1;grid-template-columns:minmax(0,1fr);gap:4px;margin:0}
+}
+#incInfo{margin:2px 0 6px;min-height:3.2em}
+#incInfo h3{margin:6px 0 6px}
+#incInfo p{margin:4px 0}
+.cdot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;border:1px solid rgba(59,42,11,.6);vertical-align:-1px}
+.inclist{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px}
+.inclist button{width:100%;text-align:left;min-height:44px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:rgba(243,221,176,.06);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 10px}
+.inclist button[aria-current=true]{background:rgba(243,221,176,.22);border-color:var(--sand)}
+.inclist .nm{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:15px}
+
 /* 폰 세로: 오른쪽 위 단추는 2×2로 모아 물때 카드(폭 206 px)와 겹치지 않게 한다 */
 @media (max-width:560px){#tools{display:grid;grid-template-columns:repeat(2,46px)}}
 
@@ -186,7 +212,7 @@ html[data-big="1"]{--rt:1.2;--rh:1.1}
 html[data-big="1"] body{font-size:calc(15px*var(--rt))}
 html[data-big="1"] .sheet p,html[data-big="1"] .sheet li{font-size:calc(14px*var(--rt))}
 html[data-big="1"] .sheet h3{font-size:calc(18px*var(--rt))}
-html[data-big="1"] .sheet .btn,html[data-big="1"] .seg button{font-size:calc(14px*var(--rt))}
+html[data-big="1"] .sheet .btn,html[data-big="1"] .seg button,html[data-big="1"] .tabs button,html[data-big="1"] .inclist .nm{font-size:calc(14px*var(--rt))}
 html[data-big="1"] .legend li{font-size:calc(13px*var(--rt))}
 html[data-big="1"] .src li{font-size:calc(13.5px*var(--rt))}
 html[data-big="1"] .chip,html[data-big="1"] .stamp{font-size:calc(13px*var(--rt))}
