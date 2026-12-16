@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DRAFT } from '../play/boat';
-import { CELL, LAND_H, MID_DEPTH, SHOAL_DEPTH, cellOf, classify, fitView, isDry, isShore, mapAspect, mapBounds, paintCells, scaleBar, type XZ } from './sea-map';
+import { CELL, LAND_H, MID_DEPTH, SHOAL_DEPTH, SeaMapUi, cellOf, classify, fitView, isDry, isShore, mapAspect, mapBounds, outsideLabelLayout, paintCells, scaleBar, type XZ } from './sea-map';
 
 describe('해도 범위와 축척', () => {
   it('범위: 모든 점이 들어오고 둘레에 여유가 있다', () => {
@@ -156,5 +156,52 @@ describe('해도 칸 만들기·색칠', () => {
     expect(isDry(lo[25 * cw + 50])).toBe(true);
     expect(hi.some((c) => isDry(c))).toBe(false);
     expect(lo.some((c) => isDry(c))).toBe(true);
+  });
+});
+
+describe('해도 그리기 보정', () => {
+  it('(범위 밖) 이름표는 남쪽 끝에서 위로, 좌우 끝에서 안쪽으로 맞춘다', () => {
+    expect(outsideLabelLayout(150, 14, 300, 200)).toEqual({ x: 150, y: 34, align: 'center' });
+    expect(outsideLabelLayout(150, 186, 300, 200)).toEqual({ x: 150, y: 168, align: 'center' });
+    expect(outsideLabelLayout(14, 100, 300, 200)).toEqual({ x: 6, y: 120, align: 'left' });
+    expect(outsideLabelLayout(286, 186, 300, 200)).toEqual({ x: 294, y: 168, align: 'right' });
+  });
+
+  it('관측 지점 번호를 그리기 전에 가운데 정렬(center/middle)을 먼저 맞춘다', () => {
+    const events: string[] = [];
+    const ctx = {
+      textAlign: 'start',
+      textBaseline: 'alphabetic',
+      strokeStyle: '',
+      fillStyle: '',
+      lineWidth: 1,
+      lineCap: 'butt',
+      lineJoin: 'miter',
+      font: '',
+      setLineDash: () => undefined,
+      beginPath: () => undefined,
+      moveTo: () => undefined,
+      lineTo: () => undefined,
+      closePath: () => undefined,
+      arc: () => undefined,
+      stroke: () => undefined,
+      fill: () => undefined,
+      strokeRect: () => undefined,
+      save: () => undefined,
+      restore: () => undefined,
+      translate: () => undefined,
+      rotate: () => undefined,
+      strokeText: () => undefined,
+      fillText(txt: string) {
+        if (txt === '1') events.push(`${this.textAlign}:${this.textBaseline}`);
+      },
+    };
+    const ui = new SeaMapUi(
+      {} as HTMLCanvasElement,
+      { bounds: { x0: -100, x1: 100, z0: -100, z1: 100 }, labels: [], piers: [], spots: [{ id: 's1', name: 'A', x: 0, z: 0 }], bars: [] },
+      () => -5,
+    );
+    (ui as unknown as { drawOverlay: (c: typeof ctx, w: number, h: number, n: null) => void }).drawOverlay(ctx, 200, 200, null);
+    expect(events).toEqual(['center:middle']);
   });
 });

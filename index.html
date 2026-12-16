@@ -43,14 +43,14 @@
   <div id="fBot"><button id="ghostT" type="button" aria-pressed="true">지난 사진 겹치기</button><button id="snap" type="button" aria-label="찍기">찍기</button><button id="fClose" type="button">닫기</button></div>
 </div>
 
-<div id="photoFull" class="overlay" role="alertdialog" aria-labelledby="pfMsg">
+<div id="photoFull" class="overlay" role="alertdialog" aria-modal="true" aria-labelledby="pfMsg">
   <div class="in card pad">
     <p id="pfMsg"></p>
     <div class="two"><button class="btn" id="pfNo" type="button">넣지 않기</button><button class="big" id="pfYes" type="button">지우고 넣기</button></div>
   </div>
 </div>
 
-<div id="start" class="overlay on" role="dialog" aria-labelledby="stT">
+<div id="start" class="overlay on" role="dialog" aria-modal="true" aria-labelledby="stT">
   <div class="in">
     <div class="tag"><svg viewBox="0 0 46 32" width="46" height="32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M10 16a13 13 0 0 1 26 0" fill="#ff8150" stroke="none"/><path d="M2 19q5-3 10 0t10 0 10 0 11 0M7 25q5-3 10 0t10 0 10 0"/></svg>서해의 물때 여행 · 시험판</div>
     <h1 id="stT">인천 섬항해록</h1>
@@ -64,7 +64,7 @@
   </div>
 </div>
 
-<div id="missed" class="overlay" role="alertdialog" aria-labelledby="miT">
+<div id="missed" class="overlay" role="alertdialog" aria-modal="true" aria-labelledby="miT">
   <div class="in card pad">
     <h2 id="miT">물때를 놓쳤어요</h2>
     <p>실제 바다였다면 구조가 필요한 상황입니다. 걷는 동안에는 물때 시계를 보고, 물이 돌아온다는 알림이 뜨면 바로 배로 돌아오세요.</p>
@@ -72,12 +72,12 @@
   </div>
 </div>
 
-<aside class="sheet" id="journal" aria-label="항해록" aria-hidden="true">
+<aside class="sheet" id="journal" aria-label="항해록" aria-hidden="true" inert>
   <header><h2>항해록</h2><button class="x" type="button" data-close aria-label="닫기">✕</button></header>
   <div id="jBody"></div>
 </aside>
 
-<aside class="sheet" id="seaMap" aria-label="해도" aria-hidden="true">
+<aside class="sheet" id="seaMap" aria-label="해도" aria-hidden="true" inert>
   <header><h2>해도</h2><button class="x" type="button" data-close aria-label="닫기">✕</button></header>
   <div class="tabs" role="tablist" aria-label="해도 보기">
     <button type="button" role="tab" id="mapTabSea" aria-selected="true" aria-controls="mapSeaPane">이 바다</button>
@@ -108,17 +108,17 @@
   </div>
 </aside>
 
-<aside class="sheet" id="islandCard" aria-label="섬 카드" aria-hidden="true">
+<aside class="sheet" id="islandCard" aria-label="섬 카드" aria-hidden="true" inert>
   <header><h2 id="cardT">섬 카드</h2><button class="x" type="button" data-close aria-label="닫기">✕</button></header>
   <div id="cardBody"></div>
 </aside>
 
-<aside class="sheet" id="about" aria-label="정보와 자료 출처" aria-hidden="true">
+<aside class="sheet" id="about" aria-label="정보와 자료 출처" aria-hidden="true" inert>
   <header><h2>정보 · 자료 출처</h2><button class="x" type="button" data-close aria-label="닫기">✕</button></header>
   <div id="aboutBody"></div>
 </aside>
 
-<aside class="sheet" id="settings" aria-label="설정" aria-hidden="true">
+<aside class="sheet" id="settings" aria-label="설정" aria-hidden="true" inert>
   <header><h2>설정</h2><button class="x" type="button" data-close aria-label="닫기">✕</button></header>
   <h3>시간 압축</h3>
   <div class="seg" id="segComp"><button data-v="30" type="button">30배</button><button data-v="60" type="button">60배</button><button data-v="120" type="button">120배</button></div>

@@ -103,6 +103,7 @@ export class IncheonChart {
   private dirty = true;
 
   private readonly ptrs = new Map<number, XZ>();
+  private readonly winEnds = new Map<number, () => void>();
   private tap: { x: number; y: number; t: number; moved: boolean } | null = null;
 
   constructor(
@@ -156,10 +157,10 @@ export class IncheonChart {
   }
 
   /** 섬을 고른다. focus가 참이고 점이 있으면 그 섬이 가운데 오게 옮긴다. null이면 선택을 푼다 */
-  select(id: string | null, focus = false): void {
+  select(id: string | null, focus = false, nearCount = 0): void {
     const it = id ? this.byId.get(id) : undefined;
     this.sel = it ? it.id : null;
-    this.nearCount = 0;
+    this.nearCount = it ? nearCount : 0;
     if (it?.at && focus && this.ready) {
       const k = Math.min(this.lim.max, Math.max(this.v.k, this.css.w / FOCUS_SPAN));
       this.v = centerOn(it.at[0], it.at[1], k, this.bounds, this.css.w, this.css.h, this.lim);
@@ -259,14 +260,27 @@ export class IncheonChart {
 
     cv.addEventListener('pointerdown', (ev) => {
       if (ev.pointerType === 'mouse' && ev.button !== 0) return; // 오른쪽·가운데 단추는 쓰지 않는다
+      let captured = false;
       try {
         cv.setPointerCapture(ev.pointerId);
+        captured = true;
       } catch {
-        /* 합성 이벤트 등 잡을 수 없는 포인터는 그냥 둔다 */
+        /* 합성 이벤트 등 잡을 수 없는 포인터는 창 전체에서 끝냄을 듣는다 */
       }
       const p = this.local(ev);
       this.ptrs.set(ev.pointerId, p);
       this.tap = this.ptrs.size === 1 ? { x: p[0], y: p[1], t: performance.now(), moved: false } : null;
+      if (!captured) {
+        const winEnd = (we: PointerEvent) => {
+          if (we.pointerId === ev.pointerId) end(we);
+        };
+        window.addEventListener('pointerup', winEnd);
+        window.addEventListener('pointercancel', winEnd);
+        this.winEnds.set(ev.pointerId, () => {
+          window.removeEventListener('pointerup', winEnd);
+          window.removeEventListener('pointercancel', winEnd);
+        });
+      }
     });
 
     cv.addEventListener('pointermove', (ev) => {
@@ -289,6 +303,8 @@ export class IncheonChart {
     });
 
     const end = (ev: PointerEvent): void => {
+      this.winEnds.get(ev.pointerId)?.();
+      this.winEnds.delete(ev.pointerId);
       if (!this.ptrs.has(ev.pointerId)) return;
       const wasOne = this.ptrs.size === 1;
       this.ptrs.delete(ev.pointerId);
@@ -298,6 +314,7 @@ export class IncheonChart {
     };
     cv.addEventListener('pointerup', end);
     cv.addEventListener('pointercancel', end);
+    cv.addEventListener('lostpointercapture', end);
 
     cv.addEventListener(
       'wheel',
@@ -329,9 +346,7 @@ export class IncheonChart {
       this.select(null);
       return;
     }
-    this.select(hits[0].id);
-    this.nearCount = hits.length - 1;
-    this.showInfo();
+    this.select(hits[0].id, false, hits.length - 1);
   }
 
   /* ----- 그리기 ----- */

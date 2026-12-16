@@ -182,4 +182,61 @@ describe('data URL 바꾸기', () => {
     expect(b.type).toBe('image/jpeg');
     expect([...new Uint8Array(await b.arrayBuffer())]).toEqual([0, 1, 2]);
   });
+
+  it('쉼표가 없는 잘못된 data URL은 오류를 던진다', () => {
+    expect(() => dataUrlToBlob('not-a-data-url')).toThrow();
+  });
+});
+
+describe('항해록: 비동기 쓰기 완료와 clearAll 직렬화', () => {
+  it('addPhoto는 저장소 쓰기(putPhoto)가 끝날 때까지 기다린다', async () => {
+    let finishWrite!: () => void;
+    let written = false;
+    class SlowStore extends MemoryStore {
+      override putPhoto(p: Parameters<MemoryStore['putPhoto']>[0]): Promise<void> {
+        return new Promise<void>((r) => {
+          finishWrite = async () => {
+            await super.putPhoto(p);
+            written = true;
+            r();
+          };
+        });
+      }
+    }
+    const store = new SlowStore();
+    const { j } = await make(store);
+    let resolved = false;
+    const p = j.addPhoto(photo('free')).then((r) => {
+      resolved = true;
+      return r;
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(resolved).toBe(false);
+    finishWrite();
+    const res = await p;
+    expect(res.status).toBe('added');
+    expect(written).toBe(true);
+  });
+
+  it('느린 도장·사진 쓰기 직후 clearAll을 불러도 clear가 나중에 실행되어 저장소가 깨끗이 비워진다', async () => {
+    class DelayedStore extends MemoryStore {
+      override async putStamp(s: Parameters<MemoryStore['putStamp']>[0]): Promise<void> {
+        await new Promise((r) => setTimeout(r, 15));
+        await super.putStamp(s);
+      }
+      override async putPhoto(p: Parameters<MemoryStore['putPhoto']>[0]): Promise<void> {
+        await new Promise((r) => setTimeout(r, 15));
+        await super.putPhoto(p);
+      }
+    }
+    const store = new DelayedStore();
+    const { j, stamps } = await make(store);
+    stamps.add(stamp('slow'));
+    const addP = j.addPhoto(photo('free'));
+    await j.clearAll();
+    await addP;
+    const loaded = await store.load();
+    expect(loaded.stamps).toEqual([]);
+    expect(loaded.photos).toEqual([]);
+  });
 });

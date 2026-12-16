@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CAM, CameraRig, clampPitch, followPose, widen } from './camera';
+import { CAM, CameraRig, camFloor, clampPitch, followPose, widen } from './camera';
 
 const flat = () => 0;
 
@@ -89,5 +89,17 @@ describe('카메라 따라붙기', () => {
     rig.snap();
     const r = rig.update(0.016, { ...pose, px: 99 });
     expect(r.px).toBe(99);
+  });
+
+  it('따라붙는 도중에도 땅·물속으로 들어가지 않는다(floor)', () => {
+    const rig = new CameraRig();
+    const floor = camFloor(() => -50, 4); // 물 높이 +4 m: 카메라는 4.8 m 아래로 내려가지 않는다
+    rig.update(0.016, { ...pose, py: 10 }, floor);
+    // 목표는 낮은 곳(py 5)이지만 물이 빠르게 차올라 4.8 m 아래로 끌려 내려가면 안 된다
+    const r = rig.update(10, { ...pose, py: 0 }, floor);
+    expect(r.py).toBeGreaterThanOrEqual(4.8);
+    const hill = camFloor((x) => (x > 5 ? 30 : 0), 0);
+    expect(hill(10, 0)).toBeCloseTo(31.6);
+    expect(hill(0, 0)).toBeCloseTo(1.6);
   });
 });

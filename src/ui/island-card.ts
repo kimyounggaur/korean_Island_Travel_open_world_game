@@ -4,7 +4,7 @@
  * '섬 정보'는 인천 섬 목록(src/data/island-registry.json)과 섬포털 섬정보(src/data/island-portal.json)에서 옮긴 사실이다. 없는 줄은 빠진다.
  * 자료가 비어 있으면 빈 것을 알리는 글을 쓰고, 안전·보호 문구와 '실제와 다름'은 자료와 상관없이 늘 붙는다.
  */
-import { EMPTY_TOUR, FACTS, GRADE, NOTES, PHOTO_CREDIT, REAL_DIFF, TOUR_SOURCE, type CardId } from '../data/island-facts';
+import { EMPTY_TOUR, FACTS, GRADE, NOTES, PHOTO_CREDIT, REAL_DIFF, TOUR_SOURCE, tideNote, type CardId } from '../data/island-facts';
 import type { IslandsFile } from '../data/islands';
 import { portalFor, type PortalFacts, type PortalFile } from '../data/island-portal';
 import { EMPTY_REGISTRY, registryFor, type RegistryFile, type RegistryIsland } from '../data/island-registry';
@@ -76,7 +76,7 @@ export function cardHtml(id: CardId, file: IslandsFile, info: CardInfo = NO_INFO
   h += `<h3>${CT.safetyH}</h3>`;
   for (const n of f.notes) {
     if (n === 'protect') h += `<p class="callout">${esc(NOTES.protect)}</p>`;
-    else if (n === 'tide') h += `<p class="callout">${esc(NOTES.tide)}</p>`;
+    else if (n === 'tide') h += `<p class="callout">${esc(tideNote(id))}</p>`;
     else {
       h += `<div class="callout"><strong class="dh">${esc(NOTES.coastTitle)}</strong><ul>${NOTES.coast.map((t) => `<li>${esc(t)}</li>`).join('')}</ul><p>${esc(NOTES.coastFast)}</p></div>`;
     }

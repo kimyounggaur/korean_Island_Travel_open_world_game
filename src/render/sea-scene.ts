@@ -30,6 +30,8 @@ function makeUniforms() {
     uSkyH: { value: new THREE.Vector3(0.8, 0.9, 0.91) },
     uSkyZ: { value: new THREE.Vector3(0.3, 0.6, 0.77) },
     uLight: { value: 1 },
+    /** 지형·물에 드리우는 그림자의 세기(0~1). 낮에는 1, 밤에는 0에 가깝다 */
+    uShadow: { value: 1 },
     uCalm: { value: 0 },
     uH: { value: null as THREE.Texture | null },
     uL: { value: 2000 },
@@ -61,6 +63,8 @@ export class SeaScene {
   private readonly terrainMat: THREE.ShaderMaterial;
   private readonly waterMat: THREE.ShaderMaterial;
   private rt: THREE.WebGLRenderTarget | null = null;
+  /** 그림자 영역의 가운데. null이면 카메라 자리 */
+  private shadowFocus: THREE.Vector3 | null = null;
   size = 2000;
 
   constructor(canvas: HTMLCanvasElement, pixelRatio = Math.min(devicePixelRatio || 1, 2)) {
@@ -138,6 +142,12 @@ export class SeaScene {
     if (this.water) this.water.position.y = level;
   }
 
+  /** 그림자가 그려지는 네모 영역(약 54 m)의 가운데를 정한다. null이면 카메라 밑을 따른다. */
+  setShadowFocus(p: { x: number; y: number; z: number } | null): void {
+    if (!p) this.shadowFocus = null;
+    else (this.shadowFocus ??= new THREE.Vector3()).set(p.x, p.y, p.z);
+  }
+
   /** 하루 중 시각(0~24시)과 달 밝기(0~1)로 해·달·하늘 색을 맞춘다. 0단계 시안과 같은 식. */
   setTimeOfDay(hour: number, moonI: number): void {
     const hr = ((hour % 24) + 24) % 24;
@@ -169,8 +179,11 @@ export class SeaScene {
     const am = 0.17 + 0.19 * day;
     U.uAmb.value.set(am * 0.9 + H[0] * 0.12, am * 0.95 + H[1] * 0.12, am + H[2] * 0.14);
     U.uLight.value = 0.35 + 0.65 * day;
-    this.sunL.position.copy(L0).multiplyScalar(500).add(this.camera.position);
-    this.sunL.target.position.copy(this.camera.position);
+    // 밤에는 해를 쓰지 않으므로 지형·물에 낙주하는 해 그림자도 없앤다(낮과 같은 세기로 어두워지지 않게)
+    U.uShadow.value = day;
+    const focus = this.shadowFocus ?? this.camera.position;
+    this.sunL.position.copy(L0).multiplyScalar(500).add(focus);
+    this.sunL.target.position.copy(focus);
     this.sunL.intensity = useSun ? 2.2 * day + 0.2 : 0.25 * moonI + 0.05;
     this.sunL.color.setRGB(sc[0], sc[1], sc[2], THREE.SRGBColorSpace);
     this.hemi.intensity = 0.45 + 1.33 * day;

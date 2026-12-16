@@ -38,6 +38,7 @@ export class Journal {
   unseen = 0;
   private seq = 0;
   private warned = false;
+  private writeChain: Promise<void> = Promise.resolve();
   private readonly listeners: Array<() => void> = [];
 
   constructor(
@@ -47,7 +48,7 @@ export class Journal {
   ) {
     stamps.onAdd((s) => {
       this.unseen++;
-      this.persist(() => this.store.putStamp(s));
+      void this.enqueue(() => this.store.putStamp(s));
       this.emit();
     });
   }
@@ -70,8 +71,10 @@ export class Journal {
     this.notice(MEMORY_NOTICE);
   }
 
-  private persist(fn: () => Promise<void>): void {
-    fn().catch(() => this.warnOnce());
+  private enqueue(fn: () => Promise<void>): Promise<void> {
+    const next = this.writeChain.then(fn).catch(() => this.warnOnce());
+    this.writeChain = next;
+    return next;
   }
 
   /** 저장된 기록을 불러온다. 저장소가 메모리뿐이면 한 번 안내한다. */
@@ -86,7 +89,7 @@ export class Journal {
     }
     const earned = this.stamps.all().filter((s) => !saved.stamps.some((x) => x.id === s.id));
     this.stamps.load([...saved.stamps, ...earned]);
-    for (const s of earned) this.persist(() => this.store.putStamp(s));
+    for (const s of earned) void this.enqueue(() => this.store.putStamp(s));
     const photos = [...saved.photos].sort((a, b) => a.seq - b.seq);
     for (const p of photos) {
       this.seq = Math.max(this.seq, p.seq);
@@ -145,8 +148,8 @@ export class Journal {
     } else {
       this.album.unshift(view);
     }
-    this.persist(() => this.store.putPhoto(rec));
     this.unseen++;
+    await this.enqueue(() => this.store.putPhoto(rec));
     this.emit();
     return { status: 'added', replaced: !!old, pairCompleted: !!(pair && pair.low && pair.high) && !had, photo: view };
   }
@@ -154,15 +157,14 @@ export class Journal {
   /** 지워진 사진: 저장소에서 빼고 화면용 주소를 돌려준다 */
   private discard(v: PhotoView): void {
     URL.revokeObjectURL(v.url);
-    this.persist(() => this.store.deletePhoto(v.id));
+    void this.enqueue(() => this.store.deletePhoto(v.id));
   }
 
   async answerQuiz(q: QuizAnswer): Promise<void> {
     if (this.quiz) return;
     this.quiz = { ...q };
     // 답을 보여 준 직후 새로고침해도 기록이 남도록 쓰기 완료 후 알린다.
-    try { await this.store.setQuiz(q); }
-    catch { this.warnOnce(); }
+    await this.enqueue(() => this.store.setQuiz(q));
     this.emit();
   }
 
@@ -184,11 +186,7 @@ export class Journal {
     this.quiz = null;
     this.unseen = 0;
     this.stamps.clear();
-    try {
-      await this.store.clear();
-    } catch {
-      this.warnOnce();
-    }
+    await this.enqueue(() => this.store.clear());
     this.emit();
   }
 }

@@ -14,6 +14,7 @@ export function shoreMaterial(sea:SeaUniforms, vertex:string, fragment:string, w
   const shadow = `
     #include <packing>
     #include <shadowmap_pars_fragment>
+    uniform float uShadow;
     float shade() {
     #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
       vec4 sc = vDirectionalShadowCoord[0];
@@ -22,7 +23,7 @@ export function shoreMaterial(sea:SeaUniforms, vertex:string, fragment:string, w
         DirectionalLightShadow ls = directionalLightShadows[0];
         float light = getShadow(directionalShadowMap[0], ls.shadowMapSize,
           1., ls.shadowBias, ls.shadowRadius, sc);
-        return mix(1., light, blend * ${water?'.28':'.36'});
+        return mix(1., light, blend * uShadow * ${water?'.28':'.36'});
       }
     #endif
       return 1.;

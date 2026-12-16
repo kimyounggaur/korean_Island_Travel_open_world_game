@@ -16,6 +16,10 @@ const LEFT = ['KeyA', 'ArrowLeft'];
 
 const clamp1 = (v: number) => Math.max(-1, Math.min(1, v));
 
+/** 조이스틱 손잡이가 움직일 수 있는 반지름(px)의 기준. 조이스틱 상자가 150 px일 때 56 px */
+const STICK_BASE_R = 56;
+const STICK_BASE_SIZE = 150;
+
 /** 손가락이 요소 밖으로 나가도 계속 받도록 붙잡는다. 못 붙잡는 환경이어도 그냥 넘어간다. */
 function capture(el: HTMLElement, id: number): void {
   try {
@@ -37,13 +41,19 @@ export function combineInput(stick: Axes, keys: ReadonlySet<string>): Axes {
 }
 
 /** 조이스틱 손잡이를 놓은 자리(중심에서 dx, dy 픽셀)를 −1~1 값으로 바꾼다. 반지름 R을 넘으면 R로 줄인다. */
-export function stickAxes(dx: number, dy: number, R = 56): { axes: Axes; dx: number; dy: number } {
+export function stickAxes(dx: number, dy: number, R = STICK_BASE_R): { axes: Axes; dx: number; dy: number } {
   const m = Math.hypot(dx, dy);
   if (m > R) {
     dx *= R / m;
     dy *= R / m;
   }
   return { axes: { x: dx / R, y: -dy / R }, dx, dy };
+}
+
+/** 조이스틱 상자의 너비(px)에 맞는 손잡이 반지름. 폰 가로처럼 상자가 작아지면 같은 비율로 줄인다. */
+export function stickRadius(boxWidth: number): number {
+  if (!(boxWidth > 0)) return STICK_BASE_R;
+  return Math.max(28, (STICK_BASE_R * boxWidth) / STICK_BASE_SIZE);
 }
 
 export interface InputHandlers {
@@ -69,12 +79,14 @@ export class PlayInput {
   /** 화면 끌기로 돌린 둘러보기 각도(라디안)와 위아래 각도 */
   camYaw = 0;
   camPitch = 0;
-  /** true면 키·조이스틱·끌기를 모두 무시한다(시작 화면, 놓침 화면, 사진기 등) */
-  locked = true;
   handlers: InputHandlers = {};
+  private lockedNow = true;
+  private sheetNow = false;
   private sid: number | null = null;
   private sc0 = { x: 0, y: 0 };
+  private stickR = STICK_BASE_R;
   private drag: { id: number; x: number; y: number } | null = null;
+  private readonly ac = new AbortController();
 
   constructor(
     private readonly canvas: HTMLElement,
@@ -86,39 +98,96 @@ export class PlayInput {
     this.wireDrag();
   }
 
+  /** true면 키·조이스틱·끌기를 모두 무시한다(시작 화면, 놓침 화면, 사진기 등). 잠기는 순간 눌려 있던 것을 모두 놓는다. */
+  get locked(): boolean {
+    return this.lockedNow;
+  }
+
+  set locked(v: boolean) {
+    if (v && !this.lockedNow) this.releaseAll();
+    this.lockedNow = v;
+  }
+
+  /**
+   * true면 항해록·해도·섬 카드 같은 시트가 열려 있는 것이다. 이동·시점·행동 키와 끌기는 받지 않고
+   * (방향키는 시트의 목록을 넘기는 데 쓰인다), 시트를 여닫는 J·C·M과 Esc만 받는다.
+   */
+  get sheetOpen(): boolean {
+    return this.sheetNow;
+  }
+
+  set sheetOpen(v: boolean) {
+    if (v && !this.sheetNow) this.releaseAll();
+    this.sheetNow = v;
+  }
+
+  private get blocked(): boolean {
+    return this.lockedNow || this.sheetNow;
+  }
+
+  /** 눌려 있던 키, 조이스틱, 끌기를 모두 놓는다(창이 가려지거나 입력이 잠길 때) */
+  releaseAll(): void {
+    this.keys.clear();
+    this.stick = { x: 0, y: 0 };
+    this.sid = null;
+    this.drag = null;
+    if (this.knobEl) this.knobEl.style.transform = '';
+  }
+
+  /** 걸어 둔 이벤트를 모두 거둔다 */
+  dispose(): void {
+    this.ac.abort();
+    this.releaseAll();
+  }
+
   /** 지금 조작 입력(잠겨 있으면 0) */
   read(): Axes {
-    if (this.locked) return { x: 0, y: 0 };
+    if (this.blocked) return { x: 0, y: 0 };
     return combineInput(this.stick, this.keys);
   }
 
   private wireKeys(): void {
-    addEventListener('keydown', (e) => {
-      if (e.target instanceof Element && e.target.closest('input,textarea,select')) return;
-      if (e.code === 'Escape') {
-        this.handlers.escape?.();
-        return;
-      }
-      if (this.locked) return;
-      if (e.code.startsWith('Arrow')) e.preventDefault();
-      if (e.repeat) {
-        if ([...UP, ...DOWN, ...LEFT, ...RIGHT].includes(e.code)) this.keys.add(e.code);
-        return;
-      }
-      if (e.code === 'KeyE') this.handlers.act?.();
-      else if (e.code === 'KeyF') this.handlers.shot?.();
-      else if (e.code === 'KeyV') this.handlers.view?.();
-      else if (e.code === 'KeyJ') this.handlers.journal?.();
-      else if (e.code === 'KeyC') this.handlers.card?.();
-      else if (e.code === 'KeyM') this.handlers.map?.();
-      else this.keys.add(e.code);
-    });
-    addEventListener('keyup', (e) => this.keys.delete(e.code));
-    addEventListener('blur', () => this.keys.clear());
+    const signal = this.ac.signal;
+    addEventListener(
+      'keydown',
+      (e) => {
+        if (e.target instanceof Element && e.target.closest('input,textarea,select')) return;
+        if (e.code === 'Escape') {
+          this.handlers.escape?.();
+          return;
+        }
+        // Ctrl/Cmd/Alt가 함께 눌린 키는 브라우저 단축키(복사·찾기 등)다
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (this.lockedNow) return;
+        if (this.sheetNow) {
+          // 시트가 열려 있는 동안에는 시트를 여닫는 키만. 방향키와 글쇠는 건드리지 않는다.
+          if (e.repeat) return;
+          if (e.code === 'KeyJ') this.handlers.journal?.();
+          else if (e.code === 'KeyC') this.handlers.card?.();
+          else if (e.code === 'KeyM') this.handlers.map?.();
+          return;
+        }
+        if (e.code.startsWith('Arrow')) e.preventDefault();
+        if (e.repeat) {
+          if ([...UP, ...DOWN, ...LEFT, ...RIGHT].includes(e.code)) this.keys.add(e.code);
+          return;
+        }
+        if (e.code === 'KeyE') this.handlers.act?.();
+        else if (e.code === 'KeyF') this.handlers.shot?.();
+        else if (e.code === 'KeyV') this.handlers.view?.();
+        else if (e.code === 'KeyJ') this.handlers.journal?.();
+        else if (e.code === 'KeyC') this.handlers.card?.();
+        else if (e.code === 'KeyM') this.handlers.map?.();
+        else this.keys.add(e.code);
+      },
+      { signal },
+    );
+    addEventListener('keyup', (e) => this.keys.delete(e.code), { signal });
+    addEventListener('blur', () => this.releaseAll(), { signal });
   }
 
   private moveStick(e: PointerEvent): void {
-    const r = stickAxes(e.clientX - this.sc0.x, e.clientY - this.sc0.y);
+    const r = stickAxes(e.clientX - this.sc0.x, e.clientY - this.sc0.y, this.stickR);
     this.stick = r.axes;
     if (this.knobEl) this.knobEl.style.transform = `translate(${r.dx}px,${r.dy}px)`;
   }
@@ -126,46 +195,70 @@ export class PlayInput {
   private wireStick(): void {
     const el = this.stickEl;
     if (!el) return;
-    el.addEventListener('pointerdown', (e) => {
-      this.sid = e.pointerId;
-      capture(el, e.pointerId);
-      const r = el.getBoundingClientRect();
-      this.sc0 = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-      this.moveStick(e);
-      e.preventDefault();
-    });
-    el.addEventListener('pointermove', (e) => {
-      if (e.pointerId === this.sid) this.moveStick(e);
-    });
+    const signal = this.ac.signal;
+    el.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (this.blocked || this.sid !== null) return;
+        this.sid = e.pointerId;
+        capture(el, e.pointerId);
+        const r = el.getBoundingClientRect();
+        this.sc0 = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        this.stickR = stickRadius(r.width);
+        this.moveStick(e);
+        e.preventDefault();
+      },
+      { signal },
+    );
+    el.addEventListener(
+      'pointermove',
+      (e) => {
+        if (e.pointerId === this.sid && !this.blocked) this.moveStick(e);
+      },
+      { signal },
+    );
     const end = (e: PointerEvent) => {
       if (e.pointerId !== this.sid) return;
       this.sid = null;
       this.stick = { x: 0, y: 0 };
       if (this.knobEl) this.knobEl.style.transform = '';
     };
-    el.addEventListener('pointerup', end);
-    el.addEventListener('pointercancel', end);
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(type, end as EventListener, { signal });
   }
 
   private wireDrag(): void {
     const c = this.canvas;
-    c.addEventListener('pointerdown', (e) => {
-      if (this.locked) return;
-      this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
-      capture(c, e.pointerId);
-    });
-    c.addEventListener('pointermove', (e) => {
-      const d = this.drag;
-      if (!d || e.pointerId !== d.id || this.locked) return;
-      this.camYaw += (e.clientX - d.x) * 0.006;
-      this.camPitch = clampPitch(this.camPitch + (e.clientY - d.y) * 0.004);
-      d.x = e.clientX;
-      d.y = e.clientY;
-    });
-    const end = () => {
-      this.drag = null;
+    const signal = this.ac.signal;
+    c.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (this.blocked || this.drag) return;
+        this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        capture(c, e.pointerId);
+      },
+      { signal },
+    );
+    c.addEventListener(
+      'pointermove',
+      (e) => {
+        const d = this.drag;
+        if (!d || e.pointerId !== d.id) return;
+        // 단추를 떼었는데 pointerup을 놓친 마우스 끌기는 여기서 끝낸다
+        if (this.blocked || (e.pointerType === 'mouse' && e.buttons === 0)) {
+          this.drag = null;
+          return;
+        }
+        this.camYaw += (e.clientX - d.x) * 0.006;
+        this.camPitch = clampPitch(this.camPitch + (e.clientY - d.y) * 0.004);
+        d.x = e.clientX;
+        d.y = e.clientY;
+      },
+      { signal },
+    );
+    // 다른 손가락을 떼는 것은 끌기를 끝내지 않는다: 끌기를 시작한 포인터만
+    const end = (e: PointerEvent) => {
+      if (this.drag && e.pointerId === this.drag.id) this.drag = null;
     };
-    c.addEventListener('pointerup', end);
-    c.addEventListener('pointercancel', end);
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) c.addEventListener(type, end as EventListener, { signal });
   }
 }

@@ -12,6 +12,7 @@ export interface AudioParamLike {
   linearRampToValueAtTime(v: number, t: number): unknown;
   exponentialRampToValueAtTime(v: number, t: number): unknown;
   setTargetAtTime(v: number, t: number, tc: number): unknown;
+  cancelScheduledValues?(t: number): unknown;
 }
 export interface NodeLike {
   connect(n: unknown): unknown;
@@ -45,6 +46,7 @@ export interface CtxLike {
   createBiquadFilter(): NodeLike & { type: string; frequency: { value: number } };
   resume(): Promise<void>;
   suspend(): Promise<void>;
+  close?(): Promise<void> | void;
 }
 
 export type CtxFactory = () => CtxLike | null;
@@ -63,6 +65,8 @@ export class GameAudio {
   private ctx: CtxLike | null = null;
   private master: GainLike | null = null;
   private waveG: GainLike | null = null;
+  private shutterBuf: BufLike | null = null;
+  private masterTarget = 0;
   private on: boolean;
   private tried = false;
 
@@ -83,13 +87,20 @@ export class GameAudio {
     return this.ctx !== null;
   }
 
+  /** 첫 손길 듣기를 그만두어도 되는가(소리를 못 내는 기기이거나, 꺼져 있거나, 실제로 소리가 돌기 시작함) */
+  get settled(): boolean {
+    if (this.tried && !this.ctx) return true;
+    if (!this.ctx) return false;
+    return !this.on || this.ctx.state === 'running';
+  }
+
   get state(): string {
     return this.ctx?.state ?? 'none';
   }
 
   /** 지금 전체 크기(시험·표시용) */
   get masterGain(): number {
-    return this.master?.gain.value ?? 0;
+    return this.master ? this.masterTarget : 0;
   }
 
   /** 첫 누름에서 부른다. 이미 켰거나 켜지 못하면 아무 일도 없다. */
@@ -109,7 +120,8 @@ export class GameAudio {
     if (!c) return;
     try {
       const master = c.createGain();
-      master.gain.value = this.on ? MASTER_GAIN : 0;
+      this.masterTarget = this.on ? MASTER_GAIN : 0;
+      master.gain.value = this.masterTarget;
       master.connect(c.destination);
       // 파도 소리: 2초짜리 잡음을 되풀이하고 낮은 소리만 통과
       const len = Math.floor(c.sampleRate * 2);
@@ -127,23 +139,36 @@ export class GameAudio {
       f.connect(waveG);
       waveG.connect(master);
       src.start();
+      const shLen = Math.floor(c.sampleRate * 0.06);
+      const shBuf = c.createBuffer(1, shLen, c.sampleRate);
+      shBuf.getChannelData(0).set(shutterNoise(shLen));
+      this.shutterBuf = shBuf;
       this.ctx = c;
       this.master = master;
       this.waveG = waveG;
-      if (c.state === 'suspended') void c.resume().catch(() => undefined);
+      if (this.on && c.state === 'suspended') void c.resume().catch(() => undefined);
     } catch {
+      try {
+        void c.close?.();
+      } catch {
+        /* 닫기 실패는 무시 */
+      }
       this.ctx = null;
       this.master = null;
       this.waveG = null;
+      this.shutterBuf = null;
+      this.masterTarget = 0;
     }
   }
 
-  /** 소리를 켜고 끈다(설정). 끄면 전체 크기가 0이 된다. */
+  /** 소리를 켜고 끈다(설정). 끄면 전체 크기가 부드럽게 0이 된다. */
   setEnabled(v: boolean): void {
     this.on = v;
+    this.masterTarget = v ? MASTER_GAIN : 0;
     if (this.master && this.ctx) {
-      this.master.gain.setTargetAtTime(v ? MASTER_GAIN : 0, this.ctx.currentTime, 0.03);
-      this.master.gain.value = v ? MASTER_GAIN : 0;
+      const now = this.ctx.currentTime;
+      this.master.gain.cancelScheduledValues?.(now);
+      this.master.gain.setTargetAtTime(this.masterTarget, now, 0.03);
       if (v && this.ctx.state === 'suspended') void this.ctx.resume().catch(() => undefined);
     }
   }
@@ -156,6 +181,8 @@ export class GameAudio {
     try {
       const now = c.currentTime;
       for (const n of toneNotes(freqs, dur, vol)) {
+        if (!(n.vol > 0) || !(n.dur > 0)) continue;
+        const d = Math.max(0.02, n.dur);
         const o = c.createOscillator();
         const g = c.createGain();
         o.type = type;
@@ -163,11 +190,11 @@ export class GameAudio {
         const st = now + n.start;
         g.gain.setValueAtTime(0, st);
         g.gain.linearRampToValueAtTime(n.vol, st + 0.015);
-        g.gain.exponentialRampToValueAtTime(0.0001, st + n.dur);
+        g.gain.exponentialRampToValueAtTime(0.0001, st + d);
         o.connect(g);
         g.connect(m);
         o.start(st);
-        o.stop(st + n.dur + 0.05);
+        o.stop(st + d + 0.05);
       }
     } catch {
       /* 소리가 안 나도 놀이는 계속 */
@@ -180,9 +207,13 @@ export class GameAudio {
     const m = this.master;
     if (!c || !m || !this.on) return;
     try {
-      const len = Math.floor(c.sampleRate * 0.06);
-      const b = c.createBuffer(1, len, c.sampleRate);
-      b.getChannelData(0).set(shutterNoise(len));
+      let b = this.shutterBuf;
+      if (!b) {
+        const len = Math.floor(c.sampleRate * 0.06);
+        b = c.createBuffer(1, len, c.sampleRate);
+        b.getChannelData(0).set(shutterNoise(len));
+        this.shutterBuf = b;
+      }
       const n = c.createBufferSource();
       n.buffer = b;
       n.loop = false;
@@ -211,15 +242,22 @@ export class GameAudio {
   }
 }
 
-/** 첫 누름(터치·클릭·키)에서 한 번만 f를 부르고 듣기를 그만둔다. 돌려주는 함수로 미리 그만둘 수도 있다. */
-export function onFirstGesture(target: Pick<Window, 'addEventListener' | 'removeEventListener'>, f: () => void): () => void {
+/**
+ * 첫 누름(터치·클릭·키)에서 f를 부르고, done()이 참이 되면 듣기를 그만둔다.
+ * 아이폰 사파리는 pointerdown으로 소리가 풀리지 않을 수 있어 done을 주면 running이 될 때까지 이어 듣는다.
+ */
+export function onFirstGesture(
+  target: Pick<Window, 'addEventListener' | 'removeEventListener'>,
+  f: () => void,
+  done: () => boolean = () => true,
+): () => void {
   const evs = ['pointerdown', 'touchend', 'keydown', 'click'] as const;
   const stop = () => {
     for (const e of evs) target.removeEventListener(e, handler, true);
   };
   const handler = () => {
-    stop();
     f();
+    if (done()) stop();
   };
   for (const e of evs) target.addEventListener(e, handler, true);
   return stop;

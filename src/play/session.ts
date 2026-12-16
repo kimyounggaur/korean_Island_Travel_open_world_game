@@ -306,8 +306,8 @@ export class PlaySession {
    * 시간을 to(시간)까지 건너뛰어도 되는지. 걷는 중에 밀물 쪽으로 건너뛰면 물이 선 자리까지 차오르므로 막고 알린다.
    * 막았으면 false.
    */
-  trySkip(to: number): boolean {
-    if (this.missedOpen || this.uiLock) return false;
+  trySkip(to: number, ignoreUiLock = false): boolean {
+    if (this.missedOpen || (!ignoreUiLock && this.uiLock)) return false;
     if (this.mode !== 'walk') return true;
     const { model, clock, heightAt, events } = this.cfg;
     if (!skipBlocked(model, clock.t, to, heightAt(this.pl.x, this.pl.z))) return true;

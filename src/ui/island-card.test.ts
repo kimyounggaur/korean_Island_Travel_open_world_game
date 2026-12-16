@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CARD_IDS, EMPTY_TOUR, NOTES, PHOTO_CREDIT, REAL_DIFF, type CardId } from '../data/island-facts';
+import { CARD_IDS, EMPTY_TOUR, NOTES, PHOTO_CREDIT, REAL_DIFF, tideNote, type CardId } from '../data/island-facts';
 import { loadIslands, type IslandsFile } from '../data/islands';
 import { loadPortal } from '../data/island-portal';
 import { EMPTY_REGISTRY, type RegistryFile } from '../data/island-registry';
@@ -55,7 +55,8 @@ describe('섬 카드 본문', () => {
     expect(dae).not.toContain(NOTES.coastTitle);
     const mok = cardHtml('mokseom-road', empty());
     expect(mok).not.toContain(NOTES.protect);
-    expect(mok).toContain(NOTES.tide);
+    expect(mok).toContain(tideNote('mokseom-road'));
+    expect(mok).not.toContain('풀등은');
     expect(mok).toContain(NOTES.coastTitle);
     expect(cardHtml('soijak', empty())).not.toContain('callout');
   });

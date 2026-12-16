@@ -189,6 +189,14 @@ const FONT = '"Do Hyeon","IBM Plex Sans KR",sans-serif';
 /** 칸 한 개의 화면 크기(CSS px). 칸을 크게 잡아 부드럽게 늘리면 손으로 그린 듯한 둥근 해안선이 된다 */
 const CELL_PX = 2;
 
+/** '(범위 밖)' 글자가 캔버스 가장자리에서 잘리지 않도록 위치와 가로 정렬을 정한다. */
+export function outsideLabelLayout(x: number, y: number, w: number, h: number): { x: number; y: number; align: CanvasTextAlign } {
+  const ly = y > h - 32 ? y - 18 : y + 20;
+  if (x < 34) return { x: Math.max(6, x - 8), y: ly, align: 'left' };
+  if (x > w - 34) return { x: Math.min(w - 6, x + 8), y: ly, align: 'right' };
+  return { x, y: ly, align: 'center' };
+}
+
 /** 캔버스에 해도를 그린다. 물높이가 0.05 m 이상 바뀔 때만 바탕(지형 색칠)을 다시 만든다. */
 export class SeaMapUi {
   private base: HTMLCanvasElement | null = null;
@@ -240,10 +248,11 @@ export class SeaMapUi {
     const lv = now?.lv ?? 0;
     const key = `${w}x${h}@${Math.round(lv / 0.05)}`;
     if (key !== this.baseKey || !this.base || !this.cls) this.buildBase(w, h, lv, key);
+    if (!this.base) return;
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(this.base as HTMLCanvasElement, 0, 0, w, h);
+    ctx.drawImage(this.base, 0, 0, w, h);
     this.drawOverlay(ctx, w, h, now);
   }
 
@@ -324,7 +333,10 @@ export class SeaMapUi {
     }
     ctx.lineCap = 'butt';
 
-    // 관측 지점: 번호가 든 마름모
+    // 관측 지점: 번호가 든 마름모(첫 그리기와 리사이즈 뒤에도 가운데 정렬이 맞도록 먼저 정한다)
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
     this.spec.spots.forEach((s, i) => {
       const [x, y] = P(s.x, s.z);
       ctx.beginPath();
@@ -344,9 +356,6 @@ export class SeaMapUi {
     });
 
     // 이름: 종이색 테두리를 둘러 읽기 쉽게
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineJoin = 'round';
     for (const l of this.spec.labels) {
       const [x, y] = P(l.x, l.z);
       ctx.font = `${l.kind === 'bar' ? 13 : 16}px ${FONT}`;
@@ -391,12 +400,15 @@ export class SeaMapUi {
       }
       ctx.restore();
       if (outside) {
+        const ol = outsideLabelLayout(x, y, w, h);
         ctx.font = `12px ${FONT}`;
+        ctx.textAlign = ol.align;
         ctx.lineWidth = 3;
         ctx.strokeStyle = C.halo;
-        ctx.strokeText(MAP_T.outside, x, y + 20);
+        ctx.strokeText(MAP_T.outside, ol.x, ol.y);
         ctx.fillStyle = C.ink;
-        ctx.fillText(MAP_T.outside, x, y + 20);
+        ctx.fillText(MAP_T.outside, ol.x, ol.y);
+        ctx.textAlign = 'center';
       }
     }
 

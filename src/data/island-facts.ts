@@ -51,6 +51,7 @@ export const FACTS: Record<CardId, CardFacts> = {
 export const NOTES = {
   protect: '풀등 일대는 해양보호구역입니다. 생물과 모래를 가져가지 마세요.',
   tide: '풀등은 썰물 때만 드러납니다. 물때를 확인하고, 안개가 끼면 일행과 떨어지지 마세요.',
+  tideRoad: '목섬 바닷길은 썰물 때만 드러납니다. 물때를 확인하고, 안개가 끼면 일행과 떨어지지 마세요.',
   coast: [
     '들어가기 전에 물때를 확인하고 알람을 맞춥니다.',
     '혼자 가지 않습니다.',
@@ -59,6 +60,8 @@ export const NOTES = {
   coastTitle: '해양경찰의 갯벌 사고 예방 요령(요지)',
   coastFast: '밀물은 어른의 걸음보다 훨씬 빠르게 들어옵니다.',
 } as const;
+
+export const tideNote = (id: CardId): string => (id === 'mokseom-road' ? NOTES.tideRoad : NOTES.tide);
 
 /** 모든 카드에 붙는 문구 */
 export const REAL_DIFF = '게임의 섬 모양, 물때, 거리는 실제와 다릅니다. 실제 방문은 여객선 시간표, 물때표, 현장 안내를 따르세요.';

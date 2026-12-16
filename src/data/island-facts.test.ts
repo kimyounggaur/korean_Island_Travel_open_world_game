@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { Places } from '../world/places';
-import { CARD_IDS, EMPTY_TOUR, FACTS, GRADE, NOTES, PHOTO_CREDIT, REAL_DIFF, TOUR_SOURCE, isCardId } from './island-facts';
+import { CARD_IDS, EMPTY_TOUR, FACTS, GRADE, NOTES, PHOTO_CREDIT, REAL_DIFF, TOUR_SOURCE, isCardId, tideNote } from './island-facts';
 
 describe('섬 카드의 고정 내용', () => {
   it('카드 다섯 곳 모두 이름, 등급, 낱말이 있다', () => {
@@ -23,6 +23,9 @@ describe('섬 카드의 고정 내용', () => {
   it('안전·보호 문구는 설계서의 문장 그대로다', () => {
     expect(NOTES.protect).toBe('풀등 일대는 해양보호구역입니다. 생물과 모래를 가져가지 마세요.');
     expect(NOTES.tide).toBe('풀등은 썰물 때만 드러납니다. 물때를 확인하고, 안개가 끼면 일행과 떨어지지 마세요.');
+    expect(tideNote('pul-deung')).toBe(NOTES.tide);
+    expect(tideNote('mokseom-road')).toContain('목섬 바닷길은');
+    expect(tideNote('mokseom-road')).not.toContain('풀등은');
     expect(NOTES.coast).toHaveLength(3);
   });
 

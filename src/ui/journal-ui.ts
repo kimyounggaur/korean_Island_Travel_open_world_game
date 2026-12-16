@@ -17,9 +17,10 @@ export const JT = JOURNAL_T;
 export { esc };
 
 function slot(rec: PhotoView | null, label: string): string {
+  const safe = esc(label);
   return rec
-    ? `<div class="slot"><img src="${esc(rec.url)}" alt="${JT.photoAlt(label)}"><span>${label} · ${esc(rec.clock)} · ${fmtLevel(rec.level)}</span></div>`
-    : `<div class="slot">${JT.slotEmpty(label)}</div>`;
+    ? `<div class="slot"><img src="${esc(rec.url)}" alt="${esc(JT.photoAlt(label))}"><span>${safe} · ${esc(rec.clock)} · ${fmtLevel(rec.level)}</span></div>`
+    : `<div class="slot">${JT.slotEmpty(safe)}</div>`;
 }
 
 /** 두 사진의 시각 차이(바다 시간)를 '1시간 5분'처럼 */
@@ -35,7 +36,9 @@ export function hoursText(dt: number): string {
 }
 
 export class JournalUi {
-  private armed = 0;
+  private armed = false;
+  private clearTimer: ReturnType<typeof setTimeout> | null = null;
+  private clearing = false;
 
   constructor(
     private readonly journal: Journal,
@@ -63,29 +66,49 @@ export class JournalUi {
     void this.journal.answerQuiz({ ok: b.dataset.ok === '1', pick: b.textContent ?? '' });
   }
 
+  private cancelClearTimer(): void {
+    if (this.clearTimer !== null) {
+      clearTimeout(this.clearTimer);
+      this.clearTimer = null;
+    }
+  }
+
   private clickClear(b: HTMLButtonElement): void {
-    const now = performance.now();
-    if (now - this.armed > 4000 || this.armed === 0) {
-      this.armed = now;
+    if (this.clearing) return;
+    if (!this.armed) {
+      this.armed = true;
       b.textContent = JT.clearArmed;
       b.classList.add('warn');
-      setTimeout(() => {
-        if (performance.now() - this.armed >= 3990 && this.body.contains(b)) {
+      this.cancelClearTimer();
+      this.clearTimer = setTimeout(() => {
+        this.clearTimer = null;
+        this.armed = false;
+        if (this.body.contains(b)) {
           b.textContent = JT.clear;
           b.classList.remove('warn');
-          this.armed = 0;
         }
       }, 4000);
       return;
     }
-    this.armed = 0;
-    void this.journal.clearAll().then(() => {
-      this.render();
-      this.onCleared();
-    });
+    this.cancelClearTimer();
+    this.armed = false;
+    this.clearing = true;
+    b.disabled = true;
+    void this.journal
+      .clearAll()
+      .then(() => {
+        if (!this.isOpen()) this.render();
+        this.onCleared();
+      })
+      .finally(() => {
+        this.clearing = false;
+        b.disabled = false;
+      });
   }
 
   render(): void {
+    this.cancelClearTimer();
+    this.armed = false;
     const j = this.journal;
     let h = `<h3>${JT.stampsH}</h3>`;
     const stamps = j.stamps.all();
@@ -106,7 +129,6 @@ export class JournalUi {
     h += `<p class="small" style="margin-top:16px">${JT.storage}</p>`;
     h += `<button class="btn" id="jClear" type="button" style="width:100%;margin-top:8px">${JT.clear}</button>`;
     this.body.innerHTML = h;
-    this.armed = 0;
   }
 
   private quizHtml(low: PhotoView, high: PhotoView): string {
@@ -115,14 +137,14 @@ export class JournalUi {
     const opts = JT.quizOpts
       .map(([label, ok]) => {
         const cls = q ? (ok ? 'ok' : q.pick === label ? 'no' : '') : '';
-        return `<button type="button" data-quiz data-ok="${ok ? 1 : 0}" class="${cls}"${q ? ' disabled' : ''}>${label}</button>`;
+        return `<button type="button" data-quiz data-ok="${ok ? 1 : 0}" class="${cls}"${q ? ' disabled' : ''}>${esc(label)}</button>`;
       })
       .join('');
     const fb = q ? (q.ok ? JT.quizYes : JT.quizNo) : '';
     return (
       `<div class="quiz" id="quiz"><strong class="dh" style="font-size:18px">${JT.quizH}</strong>` +
       `<p style="margin:6px 0 0">${JT.pairDiff(dh, hoursText(high.t - low.t))}</p>` +
-      `<p style="margin:6px 0 0;color:var(--ink)">${JT.quizQ}</p><div class="opts">${opts}</div><p id="qFb" class="small">${fb}</p></div>`
+      `<p style="margin:6px 0 0;color:var(--ink)">${JT.quizQ}</p><div class="opts">${opts}</div><p id="qFb" class="small" aria-live="polite">${fb}</p></div>`
     );
   }
 }

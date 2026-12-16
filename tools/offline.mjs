@@ -17,6 +17,7 @@ const payload = {};
 for (const folder of ['models', 'terrain']) {
   for (const name of readdirSync(resolve(dist, folder)).sort()) {
     if (!/^[\w.-]+\.(glb|json|u16)$/.test(name)) continue;
+    if (folder === 'terrain' && name.startsWith('practice-sea.')) continue;
     const key = folder + '/' + name;
     const data = readFileSync(resolve(dist, key));
     payload[key] = [mime[extname(name)], data.toString('base64')];

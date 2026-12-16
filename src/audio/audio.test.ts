@@ -4,8 +4,15 @@ import { MASTER_GAIN, seaNoise, shoreDistance, shutterNoise, toneNotes, waveGain
 
 function param(v = 0) {
   const calls: string[] = [];
+  let val = v;
   return {
-    value: v,
+    get value() {
+      return val;
+    },
+    set value(x: number) {
+      val = x;
+      calls.push(`setval ${x}`);
+    },
     calls,
     setValueAtTime: (x: number) => calls.push(`set ${x}`),
     linearRampToValueAtTime: (x: number) => calls.push(`lin ${x}`),
@@ -13,11 +20,14 @@ function param(v = 0) {
     setTargetAtTime: (x: number) => {
       calls.push(`target ${x}`);
     },
+    cancelScheduledValues: (t: number) => {
+      calls.push(`cancel ${t}`);
+    },
   };
 }
 
 function fakeCtx(state = 'running') {
-  const log = { oscs: [] as { freq: number; type: string; start?: number }[], gains: [] as GainLike[], sources: 0, resumed: 0, suspended: 0 };
+  const log = { oscs: [] as { freq: number; type: string; start?: number }[], gains: [] as (GainLike & { gain: ReturnType<typeof param> })[], sources: 0, resumed: 0, suspended: 0, closed: 0 };
   const ctx: CtxLike & { _state: string } = {
     _state: state,
     currentTime: 1,
@@ -27,7 +37,7 @@ function fakeCtx(state = 'running') {
     },
     destination: {},
     createGain: () => {
-      const g: GainLike = { gain: param(1), connect: () => undefined };
+      const g = { gain: param(1), connect: () => undefined };
       log.gains.push(g);
       return g;
     },
@@ -71,6 +81,10 @@ function fakeCtx(state = 'running') {
     suspend: () => {
       log.suspended++;
       ctx._state = 'suspended';
+      return Promise.resolve();
+    },
+    close: () => {
+      log.closed++;
       return Promise.resolve();
     },
   };
@@ -223,6 +237,40 @@ describe('게임 소리', () => {
     a.unlock();
     expect(made).toBe(1);
   });
+
+  it('setEnabled는 gain.value를 바로 덮어쓰지 않고 cancelScheduledValues + setTargetAtTime으로 부드럽게 바꾼다', () => {
+    const { ctx, log } = fakeCtx();
+    const a = new GameAudio(true, () => ctx);
+    a.unlock();
+    const masterParam = log.gains[0].gain;
+    masterParam.calls.length = 0;
+    a.setEnabled(false);
+    expect(a.masterGain).toBe(0);
+    expect(masterParam.calls.some((c) => c.startsWith('setval'))).toBe(false);
+    expect(masterParam.calls).toEqual(['cancel 1', 'target 0']);
+  });
+
+  it('소리가 꺼진 상태의 unlock은 suspended 컨텍스트를 resume하지 않고, 초기화 실패 시 close한다', () => {
+    const { ctx, log } = fakeCtx('suspended');
+    const a = new GameAudio(false, () => ctx);
+    a.unlock();
+    expect(log.resumed).toBe(0);
+
+    let closed = false;
+    const broken = {
+      ...fakeCtx().ctx,
+      createBufferSource() {
+        throw new Error('fail');
+      },
+      close() {
+        closed = true;
+      },
+    };
+    const b = new GameAudio(true, () => broken);
+    b.unlock();
+    expect(closed).toBe(true);
+    expect(b.ready).toBe(false);
+  });
 });
 
 describe('첫 누름 듣기', () => {
@@ -259,6 +307,26 @@ describe('첫 누름 듣기', () => {
     stop();
     t.fire('click');
     expect(n).toBe(0);
+    expect(t.count()).toBe(0);
+  });
+
+  it('done이 참이 될 때까지(예: iOS Safari에서 running이 될 때까지) 듣기를 유지한다', () => {
+    const t = fakeTarget();
+    let running = false;
+    let calls = 0;
+    onFirstGesture(
+      t as unknown as Window,
+      () => {
+        calls++;
+      },
+      () => running,
+    );
+    t.fire('pointerdown');
+    expect(calls).toBe(1);
+    expect(t.count()).toBe(4);
+    running = true;
+    t.fire('touchend');
+    expect(calls).toBe(2);
     expect(t.count()).toBe(0);
   });
 });

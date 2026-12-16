@@ -5,7 +5,7 @@ import { PROTOTYPE_MODEL, level, maxOver, nextExtreme, nextSpringNeap, type Tide
 import { GameClock } from './play/clock';
 import { TideCard, compText } from './ui/tide-card';
 import type { TideFile } from './tide/tide-file';
-import { layoutMsgs } from './ui/layout';
+import { layoutMsgs, watchMsgsLayout } from './ui/layout';
 import { IslandLabels, type LabelSpec } from './ui/labels';
 import { headingFromBearing, loadPlaces, nearestCard, toGamePlaces, type CardZone, type Places } from './world/places';
 import { planPier, planTrees } from './world/props-plan';
@@ -17,7 +17,7 @@ import { surfaceHeight } from './render/coastal-grid';
 import { Trails } from './render/trails';
 import { PlaySession, type Start } from './play/session';
 import { PlayInput } from './play/input';
-import { CameraRig, followPose } from './play/camera';
+import { CameraRig, camFloor, followPose } from './play/camera';
 import { findDeep } from './play/boat';
 import { StampBook } from './journal/stamps';
 import { Journal } from './journal/journal';
@@ -120,19 +120,38 @@ function moonBrightness(t: number): number {
   return (1 + Math.cos((2 * Math.PI * t) / (2 * beatH))) / 2;
 }
 
-function closeSheets(): void {
-  document.querySelectorAll('.sheet.open').forEach((el) => {
+/** 시트를 연 단추(닫을 때 초점을 돌려 줄 자리) */
+let sheetOpener: HTMLElement | null = null;
+
+/** 열린 시트를 모두 닫는다. 닫힌 시트는 inert로 두어 Tab 키가 들어가지 못하게 한다. */
+function shutSheets(): void {
+  document.querySelectorAll<HTMLElement>('.sheet.open').forEach((el) => {
     el.classList.remove('open');
     el.setAttribute('aria-hidden', 'true');
+    el.inert = true;
   });
+}
+function closeSheets(): void {
+  const wasOpen = !!document.querySelector('.sheet.open');
+  shutSheets();
+  syncLocks();
+  if (wasOpen) sheetOpener?.focus({ preventScroll: true });
+  sheetOpener = null;
 }
 function openSheet(id: string): void {
   photo?.cancelPendingJournal();
-  closeSheets();
+  const active = document.activeElement as HTMLElement | null;
+  const opener = document.querySelector('.sheet.open') ? sheetOpener : active && active !== document.body ? active : null;
+  shutSheets();
   const el = $(id);
+  el.inert = false;
   el.classList.add('open');
   el.setAttribute('aria-hidden', 'false');
+  sheetOpener = opener;
   syncSettings();
+  syncLocks();
+  // 열린 시트 안으로 초점을 옮긴다(키보드·화면 읽기 프로그램 사용자가 시트 밖을 헤매지 않게)
+  el.querySelector<HTMLElement>('[data-close]')?.focus({ preventScroll: true });
 }
 function syncSettings(): void {
   const v = settings.value;
@@ -162,15 +181,17 @@ function applySettings(syncComp = false): void {
   if (v.perf && !showPerf) meter.reset();
   showPerf = v.perf;
   syncSettings();
+  layoutMsgs();
 }
 
 /** 항해록을 연다. 열면 새 기록 표시가 사라진다 */
 function openJournal(): void {
   if (!journal || !journalUi) return;
   photo?.close();
+  // 열기 전에 먼저 '본 것'으로 하면(시트가 아직 닫혀 있어 다시 그리지 않는다) 화면을 한 번만 그린다
+  journal.markSeen();
   journalUi.render();
   openSheet('journal');
-  journal.markSeen();
 }
 
 /** 단추와 J키: 열려 있으면 닫고, 닫혀 있으면 연다 */
@@ -257,7 +278,9 @@ function syncCard(): void {
   const n = at ? nearestCard(cardZones, at.x, at.z) : null;
   nearCard = n && isCardId(n.id) ? n.id : null;
   const b = $('bCard');
+  const wasHidden = b.hidden;
   b.hidden = nearCard === null;
+  if (b.hidden !== wasHidden) layoutMsgs();
   if (!nearCard) return;
   const name = FACTS[nearCard].name;
   b.setAttribute('aria-label', CT.open(name));
@@ -292,9 +315,11 @@ function resetPlay(): void {
 }
 
 function syncLocks(): void {
+  // 시트가 열려 있으면 이동·시점·행동 키와 끌기는 받지 않는다(J·C·M·Esc만)
+  input.sheetOpen = !!document.querySelector('.sheet.open');
   if (!play) return;
   const full = !!photo?.fullAsking;
-  play.uiLock = full || !!photo?.isOpen;
+  play.uiLock = full || !!photo?.isOpen || input.sheetOpen;
   input.locked = play.missedOpen || full || !started;
 }
 
@@ -356,6 +381,9 @@ function wireUi(): void {
   $('bAbout').addEventListener('click', () => openSheet('about'));
   $('stAbout').addEventListener('click', () => openSheet('about'));
   $('stModel').hidden = !!tideFile; // 실제 예측 물때를 아직 반영하지 않았으면 시작 화면에도 밝힌다
+  document.querySelectorAll<HTMLElement>('.sheet').forEach((el) => {
+    el.inert = !el.classList.contains('open');
+  });
   document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeSheets));
   document.querySelectorAll<HTMLButtonElement>('#segComp button').forEach((b) =>
     b.addEventListener('click', () => settings.set({ comp: Number(b.dataset.v) })),
@@ -368,9 +396,10 @@ function wireUi(): void {
   });
   $('tgBig').addEventListener('click', () => settings.set({ bigText: !settings.value.bigText }));
   const jumpSpringNeap = (kind: 'spring' | 'neap') => {
+    if (photo?.isOpen || photo?.fullAsking) return;
     const t = nextSpringNeap(model, clock.t, kind);
     if (t === null) return;
-    if (play && !play.trySkip(t)) return;
+    if (play && !play.trySkip(t, true)) return;
     clock.t = t;
     play?.refresh();
     card.update(clock);
@@ -381,7 +410,8 @@ function wireUi(): void {
   $('tgPerf').addEventListener('click', () => settings.set({ perf: !settings.value.perf }));
   settings.onChange((_s, changed) => applySettings(changed.includes('comp')));
   // 소리는 첫 누름(터치·클릭·키) 뒤에만 켠다. 화면이 가려지면 멈춘다.
-  onFirstGesture(window, () => audio.unlock());
+  // 아이폰 사파리는 첫 pointerdown으로는 소리가 풀리지 않을 수 있어, 실제로 소리가 나올 때까지 계속 듣는다
+  onFirstGesture(window, () => audio.unlock(), () => audio.settled);
   document.addEventListener('visibilitychange', () => audio.setHidden(document.hidden));
   const rm = watchReducedMotion(window, (r) => {
     osReduceMotion = r;
@@ -445,13 +475,23 @@ function updatePlay(dt: number, lv: number): void {
       (stacked ? .243 : -.06)*innerHeight,innerWidth,innerHeight);
     sea.camera.position.set(b.x - 3.5*k, lv + 3.38*k, b.z + 7.65*k);
     sea.camera.lookAt(b.x,lv + 1.28,b.z);
+    sea.setShadowFocus(null);
     return;
   }
   trails.update(dt, simT, lv, actors.calm, b, p.pl, p.mode === 'walk', heightAtFn);
-  if (photo?.applyCamera(sea.camera, lv)) return;
+  if (photo?.applyCamera(sea.camera, lv)) {
+    sea.setShadowFocus(null);
+    return;
+  }
   const walking = p.mode === 'walk';
   const target = walking ? { x: p.pl.x, z: p.pl.z, y: py, yaw: p.pl.yaw + input.camYaw } : { x: b.x, z: b.z, y: by, yaw: b.h + input.camYaw };
-  const pose = rig.update(dt, followPose(target, walking, high, input.camPitch, heightAtFn, lv, innerWidth / innerHeight));
+  const pose = rig.update(
+    dt,
+    followPose(target, walking, high, input.camPitch, heightAtFn, lv, innerWidth / innerHeight),
+    camFloor(heightAtFn, lv),
+  );
+  // 그림자는 카메라가 아니라 지금 놀고 있는 몸 둘레에 드리운다(높이 보기에서도 배와 사람 그림자가 보이게)
+  sea.setShadowFocus({ x: target.x, y: target.y, z: target.z });
   sea.camera.position.set(pose.px, pose.py, pose.pz);
   sea.camera.lookAt(pose.lx, pose.ly, pose.lz);
 }
@@ -688,14 +728,16 @@ async function init(): Promise<void> {
   resetPlay();
   applyStart();
 
+  // 물때 카드의 글이 채워진 뒤에 알림 자리를 잡는다(카드·단추의 크기가 바뀌면 자리를 다시 잡는다)
+  card.update(clock);
   const onResize = () => {
     sea.resize();
     layoutMsgs();
   };
   onResize();
   addEventListener('resize', onResize);
+  watchMsgsLayout();
   document.fonts?.ready.then(layoutMsgs).catch(() => undefined);
-  card.update(clock);
   let last = performance.now();
   sea.renderer.setAnimationLoop(() => {
     const now = performance.now();

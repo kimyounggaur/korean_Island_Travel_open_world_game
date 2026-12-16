@@ -64,6 +64,12 @@ export function followPose(
 /** 위아래 둘러보기 각도를 한도 안에 둔다 */
 export const clampPitch = (p: number): number => Math.max(CAM.pitchMin, Math.min(CAM.pitchMax, p));
 
+/** (x, z) 자리에서 카메라가 내려갈 수 있는 가장 낮은 높이: 땅 위 1.6 m, 물 위 0.8 m 중 높은 쪽 */
+export const camFloor =
+  (heightAt: (x: number, z: number) => number, level: number) =>
+  (x: number, z: number): number =>
+    Math.max(heightAt(x, z) + CAM.aboveGround, level + CAM.aboveWater);
+
 /** 카메라 자리를 부드럽게 따라붙게 하는 상태. 처음(또는 snap 뒤)에는 한 번에 간다. */
 export class CameraRig {
   x = 0;
@@ -75,13 +81,17 @@ export class CameraRig {
     this.snapNext = true;
   }
 
-  /** dt초 뒤의 카메라 자리를 돌려준다(look은 그대로) */
-  update(dt: number, pose: CamPose): CamPose {
+  /**
+   * dt초 뒤의 카메라 자리를 돌려준다(look은 그대로).
+   * floor를 주면 따라붙는 도중의 자리도 땅·물속으로 들어가지 않게 높이를 끌어올린다(빠른 밀물 건너뛰기, 언덕 둘레 돌기).
+   */
+  update(dt: number, pose: CamPose, floor?: (x: number, z: number) => number): CamPose {
     const k = this.snapNext ? 1 : 1 - Math.exp(-dt * CAM.follow);
     this.snapNext = false;
     this.x += (pose.px - this.x) * k;
     this.y += (pose.py - this.y) * k;
     this.z += (pose.pz - this.z) * k;
+    if (floor) this.y = Math.max(this.y, floor(this.x, this.z));
     return { ...pose, px: this.x, py: this.y, pz: this.z };
   }
 }

@@ -103,15 +103,33 @@ function openDb(factory: IDBFactory): Promise<IDBDatabase> {
       reject(e);
       return;
     }
+    let settled = false;
     req.onupgradeneeded = () => {
       const db = req.result;
-      db.createObjectStore(S_STAMPS, { keyPath: 'id' });
-      db.createObjectStore(S_PHOTOS, { keyPath: 'id' });
-      db.createObjectStore(S_META, { keyPath: 'key' });
+      if (!db.objectStoreNames.contains(S_STAMPS)) db.createObjectStore(S_STAMPS, { keyPath: 'id' });
+      if (!db.objectStoreNames.contains(S_PHOTOS)) db.createObjectStore(S_PHOTOS, { keyPath: 'id' });
+      if (!db.objectStoreNames.contains(S_META)) db.createObjectStore(S_META, { keyPath: 'key' });
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('IndexedDB를 열지 못했습니다'));
-    req.onblocked = () => reject(new Error('IndexedDB가 막혀 있습니다'));
+    req.onsuccess = () => {
+      const db = req.result;
+      if (settled) {
+        db.close();
+        return;
+      }
+      settled = true;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
+    req.onerror = () => {
+      if (settled) return;
+      settled = true;
+      reject(req.error ?? new Error('IndexedDB를 열지 못했습니다'));
+    };
+    req.onblocked = () => {
+      if (settled) return;
+      settled = true;
+      reject(new Error('IndexedDB가 막혀 있습니다'));
+    };
   });
 }
 
@@ -168,6 +186,7 @@ export async function openJournalStore(factory: IDBFactory | undefined = typeof 
 /** data URL(JPEG)을 Blob으로 */
 export function dataUrlToBlob(url: string): Blob {
   const i = url.indexOf(',');
+  if (i < 0) throw new Error('잘못된 data URL입니다');
   const head = url.slice(0, i);
   const mime = /^data:([^;,]+)/.exec(head)?.[1] ?? 'image/jpeg';
   const bin = atob(url.slice(i + 1));

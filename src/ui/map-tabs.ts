@@ -26,7 +26,9 @@ export class MapTabs {
         e.preventDefault();
         // 게임의 조종 키(방향키)로 새어 나가면 탭을 옮기는 동안 배가 돌아 버린다
         e.stopPropagation();
-        this.show(e.key === 'ArrowLeft' || e.key === 'Home' ? 'sea' : 'all', true);
+        const next: MapView =
+          e.key === 'Home' ? 'sea' : e.key === 'End' ? 'all' : this.cur === 'sea' ? 'all' : 'sea';
+        this.show(next, true);
       });
     }
   }

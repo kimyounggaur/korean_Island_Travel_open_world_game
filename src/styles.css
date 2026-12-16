@@ -116,8 +116,8 @@ body:not(.playing) .hud,body:not(.playing) #labels{visibility:hidden}
 #snap{width:76px;height:76px;border-radius:50%;background:var(--ink);border:5px solid var(--coral);color:#2a0d02;font:17px/1 "Do Hyeon",sans-serif}
 #fClose{height:52px;align-self:center;padding:0 18px;border-radius:14px;background:var(--card);border:1px solid var(--line)}
 #ghostT{height:52px;align-self:center;padding:0 14px;border-radius:14px;background:var(--card);border:1px solid var(--line);font-size:13px}
-.sheet{position:fixed;left:0;right:0;bottom:0;max-height:82vh;overflow:auto;z-index:15;background:#0a3743;border-top:1px solid var(--line);border-radius:18px 18px 0 0;padding:16px max(16px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));transform:translateY(105%);transition:transform .25s ease;overscroll-behavior:contain;-webkit-user-select:text;user-select:text}
-.sheet.open{transform:none}
+.sheet{position:fixed;left:0;right:0;bottom:0;max-height:82vh;overflow:auto;z-index:15;background:#0a3743;border-top:1px solid var(--line);border-radius:18px 18px 0 0;padding:16px max(16px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));transform:translateY(105%);visibility:hidden;transition:transform .25s ease,visibility 0s linear .25s;overscroll-behavior:contain;-webkit-user-select:text;user-select:text}
+.sheet.open{transform:none;visibility:visible;transition:transform .25s ease,visibility 0s}
 @media (min-width:900px){.sheet{left:auto;top:0;width:430px;max-height:none;border-radius:0;border-top:0;border-left:1px solid var(--line);transform:translateX(105%)}}
 .sheet header{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;position:sticky;top:-16px;background:#0a3743;padding:4px 0 8px;z-index:1}
 .sheet h2{font-size:26px;color:var(--sand)}

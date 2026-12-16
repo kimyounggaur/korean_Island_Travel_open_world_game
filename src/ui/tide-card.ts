@@ -8,9 +8,10 @@ const ARR = {
   up: '<svg viewBox="0 0 24 24"><path d="M12 20V5M6 11l6-6 6 6"/></svg>',
 };
 
-/** 물 높이 표시: +1.2 m / −3.4 m (빼기는 '−' 글자) */
+/** 물 높이 표시: +1.2 m / −3.4 m (빼기는 '−' 글자, 반올림 뒤 부호 결정) */
 export function fmtLevel(v: number): string {
-  return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(1) + ' m';
+  const r = Math.round(v * 10) / 10;
+  return (r < 0 ? '−' : '+') + Math.abs(r).toFixed(1) + ' m';
 }
 
 export const compText = (comp: number): string => TIDE_T.comp(comp);
@@ -66,9 +67,11 @@ export class TideCard {
     const h = tc.clientHeight;
     if (!w || !h) return;
     const d = Math.min(2, devicePixelRatio || 1);
-    if (tc.width !== Math.round(w * d)) {
-      tc.width = Math.round(w * d);
-      tc.height = Math.round(h * d);
+    const rw = Math.round(w * d);
+    const rh = Math.round(h * d);
+    if (tc.width !== rw || tc.height !== rh) {
+      tc.width = rw;
+      tc.height = rh;
     }
     const g = tc.getContext('2d');
     if (!g) return;
@@ -126,6 +129,8 @@ export class TideCard {
     g.fill();
     g.fillStyle = 'rgba(255,248,234,.85)';
     g.font = '10px "IBM Plex Sans KR",sans-serif';
-    g.fillText(this.crestLabel, w - 62, Y(C) - 3);
+    g.textAlign = 'right';
+    g.fillText(this.crestLabel, w - 2, Math.max(11, Y(C) - 3));
+    g.textAlign = 'start';
   }
 }
