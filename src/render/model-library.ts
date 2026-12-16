@@ -1,0 +1,180 @@
+import * as THREE from 'three';
+import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import type { SeaUniforms } from './sea-scene';
+
+export const MODEL_NAMES = [
+  'coastal_boat', 'traveler', 'observation_buoy', 'observation_post',
+  'pine_windswept', 'pine_round', 'shore_rock', 'pebble_patch',
+  'pier_deck', 'pier_pile', 'mooring_bollard', 'rope_rail',
+] as const;
+export type ModelId = typeof MODEL_NAMES[number];
+export type ModelSet = Partial<Record<ModelId, GLTF>>;
+export type Levels = [THREE.Object3D, THREE.Object3D, THREE.Object3D];
+
+export function levels(root: THREE.Object3D): Levels {
+  const nodes = [0, 1, 2].map(i => root.getObjectByName('LOD' + i));
+  if (nodes.some(n => !n)) throw new Error('Missing LOD nodes');
+  return nodes as Levels;
+}
+
+/** 물에서 방금 나온 암반과 목재의 표면도 모래와 같은 수위를 읽는다. */
+function tideMaterial(m: THREE.Material, sea: SeaUniforms) {
+  m.onBeforeCompile = s => {
+    s.uniforms.iivWater = sea.uWater;
+    s.uniforms.iivWetTop = sea.uWet;
+    s.vertexShader = 'varying vec3 iivPos;\n' + s.vertexShader.replace('#include <project_vertex>', `
+      vec4 world = vec4(transformed, 1.);
+      #ifdef USE_INSTANCING
+        world = instanceMatrix * world;
+      #endif
+      iivPos = (modelMatrix * world).xyz;
+      #include <project_vertex>
+    `);
+    s.fragmentShader = 'varying vec3 iivPos; uniform float iivWater, iivWetTop;\n' +
+      s.fragmentShader.replace('#include <color_fragment>', `
+      #include <color_fragment>
+      float waterline = iivPos.y - iivWater + 0.028*sin(7.*iivPos.x + 3.*iivPos.z);
+      float wetBand = 1. - smoothstep(0., max(iivWetTop-iivWater,.06), waterline);
+      float submerged = 1.-smoothstep(-1.4, .03, waterline);
+      diffuseColor.rgb *= mix(vec3(1.),vec3(.53,.51,.48),wetBand);
+      diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.016,.125,.14),.58*submerged);
+    `).replace('#include <roughnessmap_fragment>', `
+      #include <roughnessmap_fragment>
+      roughnessFactor = mix(roughnessFactor,0.29,wetBand*.85);
+    `);
+  };
+  m.customProgramCacheKey = () => 'iiv-tidal-pbr-v1';
+}
+
+function isMesh(node: THREE.Object3D): node is THREE.Mesh {
+  return (node as THREE.Mesh).isMesh === true;
+}
+
+function prepare(gltf: GLTF, id: ModelId, sea: SeaUniforms) {
+  const nodes = levels(gltf.scene);
+  const isActor = id === 'coastal_boat' || id === 'traveler';
+  const wet = ['pier_pile','shore_rock','pebble_patch','observation_post'].includes(id);
+  const mats = new Set<THREE.Material>();
+  nodes.forEach((node, i) => {
+    if (!isActor && !isMesh(node)) throw new Error('Expected one mesh per prop LOD');
+    node.visible = i === 0;
+    node.traverse(o => {
+      if (!isMesh(o)) return;
+      if (!o.geometry.attributes.position?.count) throw new Error('Empty mesh');
+      o.castShadow = i === 0;
+      o.receiveShadow = i === 0;
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+        if (mats.has(m)) continue;
+        mats.add(m);
+        if (wet) tideMaterial(m, sea);
+        const map = (m as THREE.MeshStandardMaterial).map;
+        if (map) map.anisotropy = 2;
+      }
+    });
+  });
+  if (id === 'traveler' && !['Idle','Walk','Wade','Camera'].every(n => gltf.animations.some(c => c.name === n))) {
+    throw new Error('Missing traveler clips');
+  }
+}
+
+/** 한 종류가 느리거나 손상되어도 나머지 모델과 게임 시작을 막지 않는다. */
+export async function loadModels(sea: SeaUniforms, use: (id: ModelId, model: GLTF) => void): Promise<ModelSet> {
+  const loader = new GLTFLoader();
+  const set: ModelSet = {};
+  const queue = [...MODEL_NAMES];
+  async function next() {
+    while (queue.length) {
+      const id = queue.shift()!;
+      const ctrl = new AbortController();
+      const timer = window.setTimeout(() => ctrl.abort(), 18000);
+      try {
+        const r = await fetch(import.meta.env.BASE_URL + 'models/' + id + '.glb', { signal: ctrl.signal });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const bytes = await r.arrayBuffer();
+        if (new DataView(bytes).getUint32(0, true) !== 0x46546c67) throw new Error('Invalid GLB header');
+        const gltf = await loader.parseAsync(bytes, '');
+        prepare(gltf, id, sea);
+        use(id, gltf);
+        set[id] = gltf;
+      } catch (e) {
+        console.warn('[IIV] Using fallback geometry', id, e);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  }
+  await Promise.all(Array.from({length:4}, next));
+  return set;
+}
+
+/** 경계에서 파도나 손 떨림으로 세부 단계가 번갈아 바뀌지 않게 한다. */
+export function detail(distance: number, near: number, far: number, previous = -1) {
+  const enter = 0.93, leave = 1.07;
+  if (distance < near * (previous === 0 ? leave : previous < 0 ? 1 : enter)) return 0;
+  if (distance < far * (previous === 2 ? enter : previous < 0 ? 1 : leave)) return 1;
+  return 2;
+}
+
+export class MovingModel {
+  private current = -1;
+  private readonly nodes: Levels;
+  private readonly flags: THREE.Object3D[] = [];
+
+  constructor(readonly root: THREE.Group, readonly near: number, readonly far: number) {
+    this.nodes = levels(root);
+    root.traverse(o => { if (o.name.startsWith('Pennant')) this.flags.push(o); });
+  }
+
+  update(camera: THREE.Vector3, time: number, calm: boolean) {
+    const i = detail(camera.distanceTo(this.root.position), this.near, this.far, this.current);
+    if (this.current !== i) {
+      this.nodes.forEach((n, j) => n.visible = j === i);
+      this.current = i;
+    }
+    for (const flag of this.flags) flag.rotation.y = calm ? 0 : .16 * Math.sin(time*3) + .07 * Math.sin(time*5.9);
+  }
+}
+
+export class WalkerAnimation {
+  private readonly mixer: THREE.AnimationMixer;
+  private readonly actions: Record<string, THREE.AnimationAction> = {};
+  private playing = '';
+  private cameraTime = 0;
+  private x = NaN;
+  private z = NaN;
+
+  constructor(model: GLTF) {
+    this.mixer = new THREE.AnimationMixer(model.scene);
+    for (const clip of model.animations) this.actions[clip.name] = this.mixer.clipAction(clip);
+    this.actions.Camera.setLoop(THREE.LoopOnce,1).clampWhenFinished = true;
+  }
+
+  raiseCamera() {
+    this.cameraTime = this.actions.Camera.getClip().duration + .18;
+    if (this.playing === 'Camera') this.actions.Camera.reset().play();
+  }
+
+  update(dt: number, p: THREE.Vector3, visible: boolean, depth: number, calm: boolean) {
+    const step = Math.hypot(p.x-this.x,p.z-this.z);
+    this.x = p.x;
+    this.z = p.z;
+    if (!visible) {
+      this.cameraTime = 0;
+      return;
+    }
+    this.cameraTime -= dt;
+    const moving = step > .0001 && step < .65;
+    const name = moving ? (depth > .15 ? 'Wade' : 'Walk') : this.cameraTime > 0 ? 'Camera' : 'Idle';
+    if (moving) this.cameraTime = 0;
+    if (this.playing !== name) {
+      this.actions[this.playing]?.fadeOut(.14);
+      this.actions[name].reset().fadeIn(.14).play();
+      this.playing = name;
+    }
+    const stride = name === 'Wade' ? 1.56 : 2.24;
+    this.actions[name].timeScale = moving ? THREE.MathUtils.clamp(step * this.actions[name].getClip().duration / Math.max(.001,dt*stride), .48, 1.5) : calm && name === 'Idle' ? 0 : 1;
+    this.mixer.update(dt);
+  }
+
+  dispose() { this.mixer.stopAllAction(); this.mixer.uncacheRoot(this.mixer.getRoot()); }
+}

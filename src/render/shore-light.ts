@@ -1,0 +1,36 @@
+import * as THREE from 'three';
+import type { SeaUniforms } from './sea-scene';
+
+// 지형과 물도 같은 방향광의 그림자를 받는다. 사진의 감마 변환 전에 그림자를 적용한다.
+export function shoreMaterial(sea:SeaUniforms, vertex:string, fragment:string, water=false) {
+  const vertexShader = `
+    #include <shadowmap_pars_vertex>
+    ${vertex.replace('vW=w.xyz;', `
+    vW=w.xyz;
+    #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+      vDirectionalShadowCoord[0]=directionalShadowMatrix[0]*vec4(vW,1.);
+    #endif`)}
+  `;
+  const shadow = `
+    #include <packing>
+    #include <shadowmap_pars_fragment>
+    float shade() {
+    #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
+      vec4 sc = vDirectionalShadowCoord[0];
+      float blend = 1. - smoothstep(.38,.5,max(abs(sc.x-.5), abs(sc.y-.5)));
+      if(blend > 0. && sc.z > 0. && sc.z < 1.){
+        DirectionalLightShadow ls = directionalLightShadows[0];
+        float light = getShadow(directionalShadowMap[0], ls.shadowMapSize,
+          1., ls.shadowBias, ls.shadowRadius, sc);
+        return mix(1., light, blend * ${water?'.28':'.36'});
+      }
+    #endif
+      return 1.;
+    }
+  `;
+  const fragmentShader = shadow + fragment.replace('vec3 outc(vec3 c){','vec3 outc(vec3 c){ c *= shade();');
+  return new THREE.ShaderMaterial({
+    vertexShader, fragmentShader, transparent:water, depthWrite:!water,
+    lights:true, uniforms:{ ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...sea },
+  });
+}

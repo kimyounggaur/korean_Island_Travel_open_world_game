@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { coastalGrid } from './coastal-grid';
+import { shoreMaterial } from './shore-light';
 import { SKY_FRAG, SKY_VERT, TERRAIN_FRAG, TERRAIN_VERT, WATER_FRAG, WATER_VERT } from './shaders';
 import type { Heightfield } from '../world/heightfield';
 import type { PierPlan, TreeSpec } from '../world/props-plan';
@@ -48,7 +49,6 @@ export class SeaScene {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(55, 1, 0.3, 3000);
-  readonly controls: OrbitControls;
   readonly U = makeUniforms();
   private terrain: THREE.Mesh | null = null;
   private water: THREE.Mesh | null = null;
@@ -56,7 +56,7 @@ export class SeaScene {
   private props: IslandProps | null = null;
   private readonly sky: THREE.Mesh;
   private readonly sunL = new THREE.DirectionalLight(0xffffff, 2);
-  private readonly hemi = new THREE.HemisphereLight(0xcfe7ea, 0x6b5a3e, 1);
+  private readonly hemi = new THREE.HemisphereLight(0xdff1fa, 0x9c9986, 1);
   private readonly sunDir = new THREE.Vector3();
   private readonly terrainMat: THREE.ShaderMaterial;
   private readonly waterMat: THREE.ShaderMaterial;
@@ -68,51 +68,30 @@ export class SeaScene {
     this.renderer.setPixelRatio(pixelRatio);
     this.scene.fog = new THREE.Fog(0xcfe7ea, 300, 1100);
     this.scene.add(this.hemi, this.sunL, this.sunL.target);
-    this.terrainMat = new THREE.ShaderMaterial({ uniforms: this.U, vertexShader: TERRAIN_VERT, fragmentShader: TERRAIN_FRAG });
-    this.waterMat = new THREE.ShaderMaterial({ uniforms: this.U, transparent: true, depthWrite: false, vertexShader: WATER_VERT, fragmentShader: WATER_FRAG });
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.sunL.castShadow = true;
+    this.sunL.shadow.mapSize.set(1024,1024);
+    Object.assign(this.sunL.shadow.camera, {left:-27, right:27, bottom:-27, top:27, near:408, far:592});
+    this.sunL.shadow.camera.updateProjectionMatrix();
+    this.sunL.shadow.bias = -.00022;
+    this.sunL.shadow.normalBias = .033;
+    this.sunL.shadow.intensity = .65;
+    this.terrainMat = shoreMaterial(this.U, TERRAIN_VERT, TERRAIN_FRAG);
+    this.waterMat = shoreMaterial(this.U, WATER_VERT, WATER_FRAG, true);
     const skyMat = new THREE.ShaderMaterial({ uniforms: this.U, side: THREE.BackSide, depthWrite: false, fog: false, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG });
     this.sky = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), skyMat);
     this.sky.renderOrder = -1;
     this.scene.add(this.sky);
-    this.controls = new OrbitControls(this.camera, canvas);
-    this.controls.enableDamping = true;
-    this.controls.maxPolarAngle = Math.PI * 0.47;
-    this.controls.minDistance = 25;
     this.camera.position.set(140, 110, -460);
-    this.controls.target.set(0, -2, 0);
   }
 
-  /** 높이 지형을 받아 지형 격자(meshN×meshN)와 물 깊이용 텍스처를 만든다. */
-  setHeightfield(hf: Heightfield, meshN = 256): void {
+  /** 물 깊이 텍스처와 같은 원본 해안선을 그린다. */
+  setHeightfield(hf: Heightfield): void {
     this.disposeWorld();
     const L = hf.size;
     this.size = L;
-    const N = meshN;
-    const pos = new Float32Array(N * N * 3);
-    for (let iz = 0; iz < N; iz++)
-      for (let ix = 0; ix < N; ix++) {
-        const x = -L / 2 + (ix * L) / (N - 1);
-        const z = -L / 2 + (iz * L) / (N - 1);
-        const k = iz * N + ix;
-        pos[k * 3] = x;
-        pos[k * 3 + 1] = hf.heightAt(x, z);
-        pos[k * 3 + 2] = z;
-      }
-    const idx = new Uint32Array((N - 1) * (N - 1) * 6);
-    let q = 0;
-    for (let iz = 0; iz < N - 1; iz++)
-      for (let ix = 0; ix < N - 1; ix++) {
-        const a = iz * N + ix;
-        const b = a + 1;
-        const c = a + N;
-        const d = c + 1;
-        idx[q++] = a; idx[q++] = c; idx[q++] = b;
-        idx[q++] = b; idx[q++] = c; idx[q++] = d;
-      }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setIndex(new THREE.BufferAttribute(idx, 1));
-    g.computeVertexNormals();
+    const g = coastalGrid(hf);
     this.terrain = new THREE.Mesh(g, this.terrainMat);
     this.scene.add(this.terrain);
 
@@ -133,7 +112,6 @@ export class SeaScene {
 
     this.camera.far = L * 0.95;
     this.camera.updateProjectionMatrix();
-    this.controls.maxDistance = L * 0.6;
     this.sky.scale.setScalar(L * 0.75);
     const fog = this.scene.fog as THREE.Fog;
     this.U.uFogN.value = fog.near = L * 0.15;
@@ -195,7 +173,7 @@ export class SeaScene {
     this.sunL.target.position.copy(this.camera.position);
     this.sunL.intensity = useSun ? 2.2 * day + 0.2 : 0.25 * moonI + 0.05;
     this.sunL.color.setRGB(sc[0], sc[1], sc[2], THREE.SRGBColorSpace);
-    this.hemi.intensity = 0.35 + 0.75 * day;
+    this.hemi.intensity = 0.45 + 1.33 * day;
   }
 
   resize(): void {
@@ -208,8 +186,6 @@ export class SeaScene {
 
   render(dt: number): void {
     this.U.uTime.value += dt;
-    // 놀이 중에는 카메라를 코드가 직접 움직이므로 둘러보기 컨트롤을 끈다(켜져 있으면 가까이 오는 거리를 제한해 버린다)
-    if (this.controls.enabled) this.controls.update();
     this.sky.position.copy(this.camera.position);
     this.renderer.render(this.scene, this.camera);
   }

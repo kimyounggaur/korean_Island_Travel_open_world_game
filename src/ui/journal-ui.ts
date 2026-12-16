@@ -60,8 +60,7 @@ export class JournalUi {
 
   private answer(b: HTMLButtonElement): void {
     if (this.journal.quiz) return;
-    this.journal.answerQuiz({ ok: b.dataset.ok === '1', pick: b.textContent ?? '' });
-    this.render();
+    void this.journal.answerQuiz({ ok: b.dataset.ok === '1', pick: b.textContent ?? '' });
   }
 
   private clickClear(b: HTMLButtonElement): void {

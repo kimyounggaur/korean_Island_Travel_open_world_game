@@ -1,10 +1,11 @@
 /**
  * 관측 지점의 사진기 자리와 방향. 늘 같은 자리·같은 방향이라야 썰물 사진과 밀물 사진을 겹쳐 비교할 수 있다.
- * 높이만 그때 물 높이를 따라간다(물 위 2.4 m).
+ * 기본 높이는 2.4 m이고, 멀리 있는 풀등은 조감 시점으로 잡는다.
  */
 export type MarkerType = 'buoy' | 'post';
 
 export interface ObsViewpoint {
+  id?: string;
   x: number;
   z: number;
   lookX: number;
@@ -32,5 +33,8 @@ export function obsPose(vp: ObsViewpoint, type: MarkerType, level: number, groun
   const px = vp.x + (dx / n) * AHEAD;
   const pz = vp.z + (dz / n) * AHEAD;
   const base = type === 'buoy' ? level : Math.max(groundY, level);
-  return { px, py: base + EYE, pz, lx: vp.lookX, ly: level + TARGET_UP, lz: vp.lookZ };
+  // 먼 풀등은 조감 촬영한다. 수평 방향과 촬영 고도 보정은 두 물때에 같은 값을 쓴다.
+  const lift = vp.id === 'buoy-keunpulan' ? 17 : vp.id === 'soijak-lookout' ? 68 : 0;
+  const target = vp.id === 'seungbong-beach' ? 5.6 : TARGET_UP;
+  return { px, py: base + EYE + lift, pz, lx: vp.lookX, ly: level + target, lz: vp.lookZ };
 }

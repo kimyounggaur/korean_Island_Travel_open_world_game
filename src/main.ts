@@ -10,6 +10,11 @@ import { IslandLabels, type LabelSpec } from './ui/labels';
 import { headingFromBearing, loadPlaces, nearestCard, toGamePlaces, type CardZone, type Places } from './world/places';
 import { planPier, planTrees } from './world/props-plan';
 import { Actors, type MarkerSpec } from './render/actors';
+import { loadModels, type ModelId } from './render/model-library';
+import { coastalPlan } from './world/coastal-plan';
+import { CoastalBatches } from './render/coastal-batches';
+import { surfaceHeight } from './render/coastal-grid';
+import { Trails } from './render/trails';
 import { PlaySession, type Start } from './play/session';
 import { PlayInput } from './play/input';
 import { CameraRig, followPose } from './play/camera';
@@ -65,7 +70,10 @@ const labels = new IslandLabels($('labels'));
 const toaster = new Toaster($('toast'));
 const stamps = new StampBook();
 const actors = new Actors();
-sea.scene.add(actors.group);
+const trails = new Trails(sea.U.uLight);
+const loadedModels: ModelId[] = [];
+let coast: CoastalBatches | undefined;
+sea.scene.add(actors.group, trails.group);
 const input = new PlayInput(canvas, $('stick'), $('knob'));
 const hud = new PlayHud();
 const rig = new CameraRig();
@@ -95,6 +103,7 @@ let mapTabs: MapTabs | null = null;
 /** 시작 화면이 떠 있는 동안 생긴 안내(저장소를 못 쓸 때): 놀이를 시작하면 한 번 보여 준다 */
 let pendingNotice: string | null = null;
 let startPose: Start = { x: 0, z: 0, h: 0 };
+let surfaceAt: (x: number, z: number) => number = () => 0;
 let heightAtFn: (x: number, z: number) => number = () => 0;
 let high = false;
 let simT = 0;
@@ -272,6 +281,7 @@ function resetPlay(): void {
   if (!play) return;
   photo?.close();
   play.reset(startPose);
+  trails.clear();
   input.camYaw = 0;
   input.camPitch = 0;
   high = false;
@@ -285,7 +295,7 @@ function applyStart(): void {
   if (!started || !play) return;
   $('start').classList.remove('on');
   hud.setPlaying(true);
-  sea.controls.enabled = false;
+  sea.camera.clearViewOffset();
   input.locked = play.missedOpen;
   rig.snap();
   if (pendingNotice) {
@@ -401,13 +411,29 @@ function wireUi(): void {
 function updatePlay(dt: number, lv: number): void {
   const p = play;
   if (!p) return;
-  if (started) p.update(dt, photo?.isOpen ? { x: 0, y: 0 } : input.read(), input.camYaw);
+  if (started) {
+    // 낮은 프레임률에서도 얕은 물을 건너뛰지 않도록 판정은 최대 50 ms씩 나눈다.
+    const steps = Math.max(1, Math.ceil(dt / .05));
+    const command = photo?.isOpen ? { x: 0, y: 0 } : input.read();
+    for (let i = 0; i < steps; i++) p.update(dt / steps, command, input.camYaw);
+  }
   const b = p.boat;
   const by = actors.placeBoat(b.x, b.z, b.h, lv, heightAtFn(b.x, b.z), simT);
   actors.setPersonVisible(p.mode === 'walk');
-  const py = actors.placePerson(p.pl.x, p.pl.z, p.plAngle, lv, heightAtFn(p.pl.x, p.pl.z));
+  const py = actors.placePerson(p.pl.x, p.pl.z, p.plAngle, lv, surfaceAt(p.pl.x, p.pl.z));
   actors.floatMarkers(lv, simT);
-  if (!started) return;
+  if (!started) {
+    // 첫 장면은 실제 출항 위치에서 조타실과 큰풀안 해변이 함께 보이는 구도다.
+    const aspect = innerWidth / innerHeight;
+    const stacked = aspect < 1.18;
+    const k = stacked ? Math.max(1.24, .86 / aspect) : Math.max(.92, 1.57 / aspect);
+    sea.camera.setViewOffset(innerWidth,innerHeight,stacked ? 0 : -.213*innerWidth,
+      (stacked ? .243 : -.06)*innerHeight,innerWidth,innerHeight);
+    sea.camera.position.set(b.x - 3.5*k, lv + 3.38*k, b.z + 7.65*k);
+    sea.camera.lookAt(b.x,lv + 1.28,b.z);
+    return;
+  }
+  trails.update(dt, simT, lv, actors.calm, b, p.pl, p.mode === 'walk', heightAtFn);
   if (photo?.applyCamera(sea.camera, lv)) return;
   const walking = p.mode === 'walk';
   const target = walking ? { x: p.pl.x, z: p.pl.z, y: py, yaw: p.pl.yaw + input.camYaw } : { x: b.x, z: b.z, y: by, yaw: b.h + input.camYaw };
@@ -435,6 +461,8 @@ function frame(dt: number): void {
   toaster.tick(dt);
   sea.setTide(lv, maxOver(model, t));
   sea.setTimeOfDay(clock.hourOfDay(), moonBrightness(t));
+  actors.animate(sea.camera.position, dt, simT, play?.mode === 'walk' ? play.depthAt(play.pl.x, play.pl.z) : 0);
+  coast?.update(sea.camera.position);
   sea.render(dt);
   labels.update(sea.camera, innerWidth, innerHeight);
   uiT -= dt;
@@ -498,18 +526,30 @@ async function init(): Promise<void> {
   const base = `${import.meta.env.BASE_URL}terrain/${name}`;
   const hf = await loadHeightfield(base);
   sea.setHeightfield(hf);
+  trails.setGroundGrid(hf.size, hf.n);
   const hAt = (x: number, z: number) => hf.heightAt(x, z);
   heightAtFn = hAt;
+  surfaceAt = (x,z) => surfaceHeight(hAt,hf.size,hf.size/(hf.n-1),x,z);
 
   // 장소 파일(실제 m) → 게임 좌표. 없으면 선착장·이름표 없이 바다만 연다.
   const places = await loadPlaces(base, hf.meta.realSize);
   const gp = places ? toGamePlaces(places, hf.meta.scale) : null;
   const trees = planTrees(hAt, { size: hf.size, scale: hf.meta.scale });
   const piers = (gp?.piers ?? []).map((p) => planPier(p, hAt));
-  sea.setProps(trees, piers);
+  const fallback = sea.setProps(trees, piers);
   labels.set(labelSpecs(gp, hAt));
   actors.setMarkers(markerSpecs(gp, hAt), hAt);
   obsSpots = obsSpotList(gp, hAt);
+  const scenery = coastalPlan(trees, piers, gp, surfaceAt);
+  const assetsReady = loadModels(sea.U, (id, model) => {
+    actors.attach(id, model);
+    loadedModels.push(id);
+  }).then(models => {
+    coast = new CoastalBatches(scenery, models, fallback.group);
+    coast.update(sea.camera.position);
+    sea.scene.add(coast.group);
+    return loadedModels;
+  });
   cardZones = (gp?.cards ?? []).filter((c) => isCardId(c.id));
   cardUi = new IslandCardUi(islands, $('cardT'), $('cardBody'), { registry, portal });
   $('aboutBody').innerHTML = aboutHtml({ tideReal: !!tideFile, tour: islands, portal: !!portal, registry: registry.islands.length > 0 });
@@ -549,7 +589,6 @@ async function init(): Promise<void> {
     // 처음 보는 자리: 모래톱 남쪽 위에서 섬 쪽(북)을 본다. 바다가 크고 섬이 뒤에 서는 그림.
     const k = hf.size / 2500;
     sea.camera.position.set(bar.x - 80 * k, 85, bar.z + 330 * k);
-    sea.controls.target.set(bar.x + 30 * k, bar.crest, bar.z - 120 * k);
   }
 
   // 항해록: 저장된 도장·사진을 먼저 불러온 뒤에 놀이를 만든다(이미 받은 도장은 다시 주지 않는다).
@@ -594,7 +633,10 @@ async function init(): Promise<void> {
   const pl = play;
   photo = new PhotoFlow({
     camera: sea.camera,
-    capture: (cam) => sea.capture(cam),
+    capture: (cam) => {
+      coast?.update(cam.position, true);
+      return sea.capture(cam);
+    },
     journal: jr,
     stamps,
     crest: bar?.crest ?? -2,
@@ -605,9 +647,13 @@ async function init(): Promise<void> {
     canShoot: () => started && !clock.skipping && !pl.missedOpen && !pl.warnOn,
     toast: (msg, sec) => toaster.show(msg, sec),
     tone,
-    shutter: () => audio.shutter(),
+    shutter: () => {
+      actors.poseForPhoto();
+      audio.shutter();
+    },
     onOpen: (open) => {
       actors.setPhotoMode(open);
+      trails.group.visible = !open;
       if (!open) rig.snap();
       syncButtons();
     },
@@ -635,7 +681,7 @@ async function init(): Promise<void> {
   sea.renderer.setAnimationLoop(() => {
     const now = performance.now();
     const raw = (now - last) / 1000;
-    const dt = Math.min(0.05, raw);
+    const dt = Math.min(0.2, raw);
     last = now;
     if (!document.hidden) {
       meter.add(raw);
@@ -646,6 +692,7 @@ async function init(): Promise<void> {
     // 흐름 시험용 통로(개발 서버에서만). 배포 빌드에는 들어가지 않는다.
     window.__iiv = {
       ready: true,
+      assetsReady, actors, trails, sea, rig, scenery,
       model,
       clock,
       level: (tt: number) => level(model, tt),

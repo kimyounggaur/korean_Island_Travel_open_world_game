@@ -157,10 +157,12 @@ export class Journal {
     this.persist(() => this.store.deletePhoto(v.id));
   }
 
-  answerQuiz(q: QuizAnswer): void {
+  async answerQuiz(q: QuizAnswer): Promise<void> {
     if (this.quiz) return;
     this.quiz = { ...q };
-    this.persist(() => this.store.setQuiz(q));
+    // 답을 보여 준 직후 새로고침해도 기록이 남도록 쓰기 완료 후 알린다.
+    try { await this.store.setQuiz(q); }
+    catch { this.warnOnce(); }
     this.emit();
   }
 

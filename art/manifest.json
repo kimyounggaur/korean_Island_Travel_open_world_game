@@ -1,0 +1,300 @@
+[
+  {
+    "id": "coastal_boat",
+    "label": "연안 탐사선",
+    "master": {
+      "path": "art/masters/coastal_boat.glb",
+      "bytes": 1715200,
+      "sha256": "0a59572f1e417597dd5812e0c4f62258e4738bd2f60e350ac5ec2127f215f319",
+      "images": 4,
+      "animations": [],
+      "triangles": 38142
+    },
+    "web": {
+      "path": "public/models/coastal_boat.glb",
+      "bytes": 632720,
+      "sha256": "14969a59e97efbafccb8b27776d6313120aeea1a9d4dec5b60b9ce1359707b91",
+      "images": 4,
+      "animations": [],
+      "triangles": [
+        15602,
+        1690,
+        150
+      ]
+    }
+  },
+  {
+    "id": "traveler",
+    "label": "섬 여행자",
+    "master": {
+      "path": "art/masters/traveler.glb",
+      "bytes": 1358192,
+      "sha256": "b74247b2dd6a1f9a89b48285c28899518894bdb80bf6fa5953522f7cc758f9f1",
+      "images": 2,
+      "animations": [
+        "Idle",
+        "Walk",
+        "Wade",
+        "Camera"
+      ],
+      "triangles": 27844
+    },
+    "web": {
+      "path": "public/models/traveler.glb",
+      "bytes": 859180,
+      "sha256": "40ad26d3aba69d88cf12bb3067aea45baaf74eb987ec63d925cb1dc5089aefc5",
+      "images": 2,
+      "animations": [
+        "Idle",
+        "Walk",
+        "Wade",
+        "Camera"
+      ],
+      "triangles": [
+        15050,
+        6712,
+        3008
+      ]
+    }
+  },
+  {
+    "id": "observation_buoy",
+    "label": "관측 부표",
+    "master": {
+      "path": "art/masters/observation_buoy.glb",
+      "bytes": 1123276,
+      "sha256": "2e58ad4e8e48770ad14045207629cfa9502d5a328b05115e7f96c5604f55ad10",
+      "images": 3,
+      "animations": [],
+      "triangles": 11064
+    },
+    "web": {
+      "path": "public/models/observation_buoy.glb",
+      "bytes": 169588,
+      "sha256": "5b3aaba42df2651381a11735b57b190cd8568a749c4681db362ebd05283fd011",
+      "images": 3,
+      "animations": [],
+      "triangles": [
+        2052,
+        330,
+        98
+      ]
+    }
+  },
+  {
+    "id": "observation_post",
+    "label": "관측 표식",
+    "master": {
+      "path": "art/masters/observation_post.glb",
+      "bytes": 824860,
+      "sha256": "923cd0c7d4850a0cac9d9c94fd7261ec1445be7edb749eeb8d7982408e99d0cc",
+      "images": 3,
+      "animations": [],
+      "triangles": 1720
+    },
+    "web": {
+      "path": "public/models/observation_post.glb",
+      "bytes": 198664,
+      "sha256": "60f3ca46d793259d674dc486b41fe0fe2a7bff1861dfbf3d7ab2ab14deed4eb4",
+      "images": 3,
+      "animations": [],
+      "triangles": [
+        1480,
+        244,
+        36
+      ]
+    }
+  },
+  {
+    "id": "pier_deck",
+    "label": "선착장 상판",
+    "master": {
+      "path": "art/masters/pier_deck.glb",
+      "bytes": 855000,
+      "sha256": "529489b746732a06fcee341b68f5f750cbc44efda12bb915e2b66b86f606f187",
+      "images": 3,
+      "animations": [],
+      "triangles": 2556
+    },
+    "web": {
+      "path": "public/models/pier_deck.glb",
+      "bytes": 131820,
+      "sha256": "90ea20f7e4b58832d047966380b8300d1d1a172f3fa7fc4820ede032655c7ba1",
+      "images": 3,
+      "animations": [],
+      "triangles": [
+        517,
+        108,
+        12
+      ]
+    }
+  },
+  {
+    "id": "pier_pile",
+    "label": "선착장 기둥",
+    "master": {
+      "path": "art/masters/pier_pile.glb",
+      "bytes": 741512,
+      "sha256": "2dff346053abbe38fe2a0d6e76286f76c94b21e1aef3f0800e96f9d695aa887f",
+      "images": 3,
+      "animations": [],
+      "triangles": 636
+    },
+    "web": {
+      "path": "public/models/pier_pile.glb",
+      "bytes": 91520,
+      "sha256": "6b128daf1dc52340ad3b78c1afaf6dd16791766bf3cbaeb94319d7a95f16c984",
+      "images": 3,
+      "animations": [],
+      "triangles": [
+        96,
+        38,
+        12
+      ]
+    }
+  },
+  {
+    "id": "mooring_bollard",
+    "label": "계선주",
+    "master": {
+      "path": "art/masters/mooring_bollard.glb",
+      "bytes": 770956,
+      "sha256": "03ad050a3025c7ddbcf32fc8cb2471a8104efb766ed557eff90ef7957ebd36c6",
+      "images": 3,
+      "animations": [],
+      "triangles": 1488
+    },
+    "web": {
+      "path": "public/models/mooring_bollard.glb",
+      "bytes": 110044,
+      "sha256": "489fe3d728dc3cd433571c4221270ea5e6e4c7f8ae974078ed37d302d95cbbc2",
+      "images": 3,
+      "animations": [],
+      "triangles": [
+        592,
+        78,
+        26
+      ]
+    }
+  },
+  {
+    "id": "rope_rail",
+    "label": "밧줄 난간",
+    "master": {
+      "path": "art/masters/rope_rail.glb",
+      "bytes": 996352,
+      "sha256": "a416c9ffc319bbe526f95c4dd916ba223cbf1f7de9ae00f789cfb8a5fa17d2b4",
+      "images": 3,
+      "animations": [],
+      "triangles": 9944
+    },
+    "web": {
+      "path": "public/models/rope_rail.glb",
+      "bytes": 112284,
+      "sha256": "abe553de5b07000c529cac480ee5d7ee01a8a0e584cb302650e42a401aaa03ef",
+      "images": 3,
+      "animations": [],
+      "triangles": [
+        548,
+        64,
+        32
+      ]
+    }
+  },
+  {
+    "id": "pine_windswept",
+    "label": "바람 맞은 해송",
+    "master": {
+      "path": "art/masters/pine_windswept.glb",
+      "bytes": 5537804,
+      "sha256": "b75528cc94a14881dc01f39fbfb6041ebdbc54760847ab2cba43b1beac40f836",
+      "images": 3,
+      "animations": [],
+      "triangles": 49218
+    },
+    "web": {
+      "path": "public/models/pine_windswept.glb",
+      "bytes": 263208,
+      "sha256": "80c58a2b7b60316247fb51af338927e49e4fe98ca1de6a7637e25a6d26113362",
+      "images": 3,
+      "animations": [],
+      "triangles": [
+        1942,
+        256,
+        50
+      ]
+    }
+  },
+  {
+    "id": "pine_round",
+    "label": "둥근 해송",
+    "master": {
+      "path": "art/masters/pine_round.glb",
+      "bytes": 5537788,
+      "sha256": "db8660a6fe8707a6f407134aa051bfa7d12ec6de8d4895d341c124e753a560b8",
+      "images": 3,
+      "animations": [],
+      "triangles": 49218
+    },
+    "web": {
+      "path": "public/models/pine_round.glb",
+      "bytes": 263204,
+      "sha256": "2758873ab9cc1e9c5daf4abc7b5d2e5e8a6ef63da5beba33a7db5870d10d0b71",
+      "images": 3,
+      "animations": [],
+      "triangles": [
+        1942,
+        256,
+        50
+      ]
+    }
+  },
+  {
+    "id": "shore_rock",
+    "label": "해안 암반",
+    "master": {
+      "path": "art/masters/shore_rock.glb",
+      "bytes": 859796,
+      "sha256": "b7154a4a800d743e260816cfb3f6783a9c4a2af77f0406565da8abb2300b5f6f",
+      "images": 3,
+      "animations": [],
+      "triangles": 5670
+    },
+    "web": {
+      "path": "public/models/shore_rock.glb",
+      "bytes": 95952,
+      "sha256": "d99e07b2f10de75433347e0464a7c221a0eda8c7e6d511ce65edad1fdadceebc",
+      "images": 3,
+      "animations": [],
+      "triangles": [
+        534,
+        120,
+        32
+      ]
+    }
+  },
+  {
+    "id": "pebble_patch",
+    "label": "물가 잔돌",
+    "master": {
+      "path": "art/masters/pebble_patch.glb",
+      "bytes": 1711928,
+      "sha256": "21daa4671befd24009adabef2b4f8f5dd55caf30c13d7806b91e28efbd8063a5",
+      "images": 3,
+      "animations": [],
+      "triangles": 13560
+    },
+    "web": {
+      "path": "public/models/pebble_patch.glb",
+      "bytes": 87544,
+      "sha256": "dbca108168a44f24e8528ea482420aef7f4ac1281616bebce4dd284152d7e21d",
+      "images": 3,
+      "animations": [],
+      "triangles": [
+        468,
+        104,
+        36
+      ]
+    }
+  }
+]

@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { MovingModel, WalkerAnimation, type ModelId } from './model-library';
 import { DRAFT } from '../play/boat';
 
 /**
@@ -44,6 +46,8 @@ export class Actors {
   readonly group = new THREE.Group();
   readonly boat = new THREE.Group();
   readonly person = new THREE.Group();
+  private readonly models: MovingModel[] = [];
+  private walker?: WalkerAnimation;
   private photoMode = false;
   private wantPerson = false;
   /** 흔들림 줄이기: 켜면 배와 부표가 출렁이지 않는다(높이만 물을 따라간다) */
@@ -112,6 +116,32 @@ export class Actors {
     }
   }
 
+  /** 동작과 위치는 기존 그룹에 남겨 둔다. 로드가 끝난 모델의 자식만 교체한다. */
+  attach(id: ModelId, model: GLTF): void {
+    const install = (root: THREE.Group, asset: THREE.Group, near: number, far: number) => {
+      root.clear();
+      root.add(asset);
+      this.models.push(new MovingModel(root, near, far));
+    };
+    if (id === 'coastal_boat') install(this.boat, model.scene, 34, 127);
+    if (id === 'traveler') {
+      install(this.person, model.scene, 19, 52);
+      this.walker = new WalkerAnimation(model);
+    }
+    for (const marker of this.markers.values()) {
+      if ('observation_' + marker.kind === id) install(marker.g, model.scene.clone(), 25, 108);
+    }
+  }
+
+  animate(cam: THREE.Vector3, dt: number, time: number, depth: number): void {
+    for (const m of this.models) m.update(cam, time, this.calm);
+    this.walker?.update(dt, this.person.position, this.person.visible, depth, this.calm);
+  }
+
+  poseForPhoto(): void {
+    if (this.person.visible) this.walker?.raiseCamera();
+  }
+
   private own<T extends THREE.BufferGeometry>(g: T): T {
     this.disposables.push(g);
     return g;
@@ -170,6 +200,7 @@ export class Actors {
   }
 
   dispose(): void {
+    this.walker?.dispose();
     for (const d of this.disposables) d.dispose();
     this.disposables.length = 0;
   }
