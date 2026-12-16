@@ -1,0 +1,11 @@
+{
+ "format": "iiv-island-portal",
+ "version": 1,
+ "checked": "2026년 12월",
+ "notes": "인천 섬포털 섬 정보 페이지의 '섬정보'에서 면적, 인구(기준 시점), 연륙 여부만 옮김. 승봉도 면적(섬포털 6.39㎢)은 다른 자료와 맞지 않아 지형 자료로 잰 뒤 정하므로 비워 둠(설계 05의 2-3).",
+ "islands": {
+  "287201019": { "areaKm2": 2.59, "population": { "count": 278, "asOf": "2023년 4월" }, "bridge": "비연륙" },
+  "287201020": { "areaKm2": 1.41, "population": { "count": 107, "asOf": "2022년 4월" }, "bridge": "비연륙" },
+  "287201021": { "areaKm2": null, "population": { "count": 233, "asOf": "2022년 4월" }, "bridge": "비연륙" }
+ }
+}

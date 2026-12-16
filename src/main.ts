@@ -21,6 +21,8 @@ import { JournalUi, JT } from './ui/journal-ui';
 import { PhotoFlow, type ObsSpot } from './photo/flow';
 import { FACTS, isCardId, type CardId } from './data/island-facts';
 import { loadIslands } from './data/islands';
+import { loadPortal } from './data/island-portal';
+import { loadRegistry } from './data/island-registry';
 import { aboutHtml } from './ui/about';
 import { CT, IslandCardUi } from './ui/island-card';
 import { Toaster } from './ui/toast';
@@ -71,6 +73,8 @@ let photo: PhotoFlow | null = null;
 let obsSpots: ObsSpot[] = [];
 /** 섬 카드(9단계): 관광공사 자료와 카드 화면, 카드가 열리는 구역, 지금 열 수 있는 카드 */
 const islands = loadIslands();
+const registry = loadRegistry();
+const portal = loadPortal();
 let cardUi: IslandCardUi | null = null;
 let cardZones: CardZone[] = [];
 let nearCard: CardId | null = null;
@@ -497,8 +501,8 @@ async function init(): Promise<void> {
   actors.setMarkers(markerSpecs(gp, hAt), hAt);
   obsSpots = obsSpotList(gp, hAt);
   cardZones = (gp?.cards ?? []).filter((c) => isCardId(c.id));
-  cardUi = new IslandCardUi(islands, $('cardT'), $('cardBody'));
-  $('aboutBody').innerHTML = aboutHtml({ tideReal: !!tideFile, tour: islands });
+  cardUi = new IslandCardUi(islands, $('cardT'), $('cardBody'), { registry, portal });
+  $('aboutBody').innerHTML = aboutHtml({ tideReal: !!tideFile, tour: islands, portal: !!portal, registry: registry.islands.length > 0 });
 
   // 물때 카드의 점선은 이름이 '풀등'인 모래톱 꼭대기를 쓴다(연습 바다는 첫 모래톱).
   const bar = hf.meta.sandbars?.find((b) => b.name === '풀등') ?? hf.meta.sandbars?.[0];

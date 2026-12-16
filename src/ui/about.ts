@@ -11,13 +11,25 @@ export interface AboutInfo {
   tideReal: boolean;
   /** 관광공사 자료(src/data/islands.json) */
   tour: IslandsFile;
+  /** 섬포털 섬정보(src/data/island-portal.json)를 카드에 싣는가 */
+  portal?: boolean;
+  /** 섬 명부(src/data/island-registry.json)를 만들었는가 */
+  registry?: boolean;
 }
 
 export const hasTourData = (f: IslandsFile): boolean => Object.values(f.islands).some((d) => d.intro.length > 0 || d.sights.length > 0 || d.photo !== null);
 
 export function aboutHtml(a: AboutInfo): string {
   const tour = hasTourData(a.tour) ? `${TEXTS.tour}. ${ABOUT_T.asOf(a.tour.asOf ?? ABOUT_T.asOfNone)}` : TEXTS.tourEmpty;
-  const src = [a.tideReal ? TEXTS.tideReal : TEXTS.tideModel, tour, TEXTS.islands, TEXTS.coast, TEXTS.fonts];
+  const src = [
+    a.tideReal ? TEXTS.tideReal : TEXTS.tideModel,
+    tour,
+    TEXTS.islands,
+    ...(a.registry ? [TEXTS.registry] : []),
+    ...(a.portal ? [TEXTS.portal] : []),
+    TEXTS.coast,
+    TEXTS.fonts,
+  ];
   return (
     `<h3>${ABOUT_T.gameH}</h3><p>${esc(TEXTS.nonProfit)} ${esc(TEXTS.noSponsor)}</p>` +
     `<h3>${ABOUT_T.diffH}</h3><p>${esc(TEXTS.realDiff)} ${esc(TEXTS.model)}</p>` +

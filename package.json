@@ -19,7 +19,8 @@
     "tide:fetch": "tsx scripts/fetch-tide.ts",
     "tide:fit": "tsx scripts/fit-tide.ts",
     "tide:start": "tsx scripts/tide-start.ts",
-    "tour:fetch": "tsx scripts/fetch-tour.ts"
+    "tour:fetch": "tsx scripts/fetch-tour.ts",
+    "geo:registry": "tsx scripts/geo-registry.ts"
   },
   "dependencies": {
     "three": "0.180.0"

@@ -140,6 +140,9 @@ body.finding .hud,body.finding #labels{visibility:hidden}
 .callout li,.callout p{color:var(--ink)}
 .sights,.src{margin:0;padding-left:18px}
 .sights li,.src li{margin:3px 0}
+/* 섬 카드의 '섬 정보'(명부와 섬포털 사실): 점 없이 한 줄씩 */
+.info{margin:0;padding:0;list-style:none}
+.info li{margin:3px 0}
 .src li{font-size:13.5px}
 
 /* 10단계: 해도 */

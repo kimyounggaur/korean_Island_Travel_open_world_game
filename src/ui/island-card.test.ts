@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { CARD_IDS, EMPTY_TOUR, NOTES, PHOTO_CREDIT, REAL_DIFF, type CardId } from '../data/island-facts';
 import { loadIslands, type IslandsFile } from '../data/islands';
+import { loadPortal } from '../data/island-portal';
+import { EMPTY_REGISTRY, type RegistryFile } from '../data/island-registry';
 import { aboutHtml, hasTourData } from './about';
-import { cardHtml, cardTitle, CT } from './island-card';
+import { NO_INFO, cardHtml, cardTitle, CT, infoLines, type CardInfo } from './island-card';
 import { TEXTS } from './texts';
 
 const empty = (): IslandsFile => loadIslands();
@@ -121,5 +123,69 @@ describe('정보 화면', () => {
     const h = aboutHtml({ tideReal: true, tour: sample() });
     expect(h).not.toMatch(/후원사|공식 파트너|제공:|주최|주관/);
     expect(h).not.toContain('<img');
+  });
+});
+
+/** 시험용 명부 두 줄(명부 CSV의 대이작도·목섬 행과 같은 모양) */
+const reg = (): RegistryFile => ({
+  format: 'iiv-island-registry',
+  version: 1,
+  asOf: '2026년 12월',
+  islands: [
+    { id: '287201019', name: '대이작도', people: '유인', sigungu: '옹진군', eupmyeon: null, mgmt: null, linked: '미연결', ferry: '운항', region: null, grade: 1, why: 'game', reviewed: false, hasPoint: true },
+    { id: '인천-옹진-26-05', name: '목섬', people: '무인', sigungu: '옹진군', eupmyeon: '자월면', mgmt: '미지정', linked: null, ferry: null, region: null, grade: 3, why: 'game', reviewed: false, hasPoint: true },
+  ],
+});
+
+describe('섬 카드의 섬 정보 칸', () => {
+  const portal = loadPortal()!;
+
+  it('명부 한 줄과 섬포털 사실 한 줄. 명부에 육지 연결이 있으면 연륙 여부는 겹쳐서 뺀다', () => {
+    expect(infoLines('daeijak', reg().islands[0], portal.islands['287201019'])).toEqual(['유인도 · 육지 연결 미연결 · 여객선 운항', '면적 2.59㎢ · 인구 278명(2023년 4월 기준)']);
+  });
+
+  it('명부가 없으면 섬포털의 연륙 여부를 쓴다', () => {
+    expect(infoLines('daeijak', null, portal.islands['287201019'])).toEqual(['면적 2.59㎢ · 인구 278명(2023년 4월 기준) · 비연륙']);
+  });
+
+  it('목섬 바닷길 카드는 목섬의 행을 이름과 함께 쓴다', () => {
+    expect(infoLines('mokseom-road', reg().islands[1], null)).toEqual(['목섬: 무인도서 · 관리유형 미지정']);
+  });
+
+  it('승봉도는 면적 없이 인구와 연륙 여부만', () => {
+    expect(infoLines('seungbong', null, portal.islands['287201021'])).toEqual(['인구 233명(2022년 4월 기준) · 비연륙']);
+  });
+
+  it('카드 본문: 섬 정보 칸과 출처 줄. 풀등과 정보가 없는 카드는 칸이 없다', () => {
+    const info: CardInfo = { registry: reg(), portal };
+    const h = cardHtml('daeijak', empty(), info);
+    expect(h).toContain(`<h3>${CT.infoH}</h3>`);
+    expect(h).toContain('면적 2.59㎢');
+    expect(h).toContain(CT.registrySrc('2026년 12월'));
+    expect(h).toContain(CT.portalSrc(portal.checked));
+    expect(cardHtml('pul-deung', empty(), info)).not.toContain(CT.infoH);
+    expect(cardHtml('daeijak', empty())).not.toContain(CT.infoH);
+    expect(cardHtml('daeijak', empty(), NO_INFO)).not.toContain(CT.infoH);
+    // 명부 없이 섬포털 사실만 있으면 명부 출처 줄은 없다
+    const h2 = cardHtml('soijak', empty(), { registry: EMPTY_REGISTRY, portal });
+    expect(h2).toContain('면적 1.41㎢');
+    expect(h2).not.toContain('섬 목록:');
+    expect(h2).toContain(CT.portalSrc(portal.checked));
+  });
+
+  it('명부의 글도 걸러서 쓴다', () => {
+    const r = reg();
+    r.islands[0].ferry = '<b>운항</b>';
+    const h = cardHtml('daeijak', empty(), { registry: r, portal: null });
+    expect(h).toContain('&lt;b&gt;운항&lt;/b&gt;');
+    expect(h).not.toContain('<b>운항');
+  });
+
+  it('정보 화면: 섬포털 섬정보는 싣는 동안만, 섬 목록은 명부를 만든 뒤에만 적는다', () => {
+    expect(aboutHtml({ tideReal: false, tour: empty() })).not.toContain(TEXTS.portal);
+    const h = aboutHtml({ tideReal: false, tour: empty(), portal: true });
+    expect(h).toContain(TEXTS.portal);
+    expect(h).not.toContain(TEXTS.registry);
+    expect(aboutHtml({ tideReal: false, tour: empty(), portal: true, registry: true })).toContain(TEXTS.registry);
   });
 });

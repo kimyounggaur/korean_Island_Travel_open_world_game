@@ -28,6 +28,11 @@ export interface CardFacts {
   keywords: string[];
   /** 이 카드에 붙는 안전·보호 문구의 키 */
   notes: Array<'protect' | 'tide' | 'coast'>;
+  /**
+   * 인천 섬 목록의 공식 ID(src/data/island-registry.json, src/data/island-portal.json의 키).
+   * 목섬 바닷길 카드는 목섬(무인도서)의 행을 쓴다. 풀등은 섬 목록에 없는 모래톱이라 null.
+   */
+  registryId: string | null;
 }
 
 export const CARD_IDS: readonly CardId[] = ['daeijak', 'soijak', 'seungbong', 'pul-deung', 'mokseom-road'];
@@ -35,11 +40,11 @@ export const CARD_IDS: readonly CardId[] = ['daeijak', 'soijak', 'seungbong', 'p
 export const isCardId = (v: unknown): v is CardId => typeof v === 'string' && (CARD_IDS as readonly string[]).includes(v);
 
 export const FACTS: Record<CardId, CardFacts> = {
-  daeijak: { id: 'daeijak', name: '대이작도', kind: 'island', grade: 1, keywords: ['대이작도', '풀등'], notes: ['protect'] },
-  soijak: { id: 'soijak', name: '소이작도', kind: 'island', grade: 1, keywords: ['소이작도'], notes: [] },
-  seungbong: { id: 'seungbong', name: '승봉도', kind: 'island', grade: 1, keywords: ['승봉도'], notes: [] },
-  'pul-deung': { id: 'pul-deung', name: '풀등', kind: 'tideway', grade: 3, keywords: ['풀등'], notes: ['protect', 'tide', 'coast'] },
-  'mokseom-road': { id: 'mokseom-road', name: '목섬 바닷길', kind: 'tideway', grade: 3, keywords: ['목섬'], notes: ['tide', 'coast'] },
+  daeijak: { id: 'daeijak', name: '대이작도', kind: 'island', grade: 1, keywords: ['대이작도', '풀등'], notes: ['protect'], registryId: '287201019' },
+  soijak: { id: 'soijak', name: '소이작도', kind: 'island', grade: 1, keywords: ['소이작도'], notes: [], registryId: '287201020' },
+  seungbong: { id: 'seungbong', name: '승봉도', kind: 'island', grade: 1, keywords: ['승봉도'], notes: [], registryId: '287201021' },
+  'pul-deung': { id: 'pul-deung', name: '풀등', kind: 'tideway', grade: 3, keywords: ['풀등'], notes: ['protect', 'tide', 'coast'], registryId: null },
+  'mokseom-road': { id: 'mokseom-road', name: '목섬 바닷길', kind: 'tideway', grade: 3, keywords: ['목섬'], notes: ['tide', 'coast'], registryId: '인천-옹진-26-05' },
 };
 
 /** 안전·보호 문구(프롬프트 설계서 단계 9의 4번과 구상 발전안 5장 규칙 4의 요지) */

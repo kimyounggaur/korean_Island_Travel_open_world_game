@@ -16,6 +16,10 @@ export const TEXTS = {
   tour: '한국관광공사, 국문 관광정보 서비스(이용허락 범위 제한 없음). 사진은 공공누리 제1유형',
   tourEmpty: '섬 카드의 소개와 사진은 한국관광공사 국문 관광정보 서비스에서 받아 채웁니다. 아직 받지 않아 비어 있습니다.',
   islands: '섬의 크기와 위치 관계는 한국학중앙연구원 한국민족문화대백과(대이작도, 소이작도, 승봉도 항목)의 설명을 참고했습니다.',
+  /** 섬 카드의 '섬 정보'(src/data/island-portal.json): 사실만 옮김 */
+  portal: '인천 섬포털 섬정보(인천관광공사, 공공누리 제1유형): 섬 카드의 면적, 인구, 연륙 여부',
+  /** 섬 명부(src/data/island-registry.json). 명부를 만든 뒤에만 정보 화면에 적는다 */
+  registry: '인천 섬포털 「인천 섬 목록」(공공누리 제1유형): 섬 카드의 유인·무인, 관리유형, 육지 연결, 여객선',
   coast: '갯벌 안전 요령은 해양경찰의 안내 요지를 다시 쓴 것입니다.',
   fonts: '글꼴: Do Hyeon, IBM Plex Sans KR(Google Fonts, SIL Open Font License 1.1)',
 } as const;
@@ -225,6 +229,18 @@ export const CARD_T = {
   avail: (name: string): string => `${name} 가까이 왔어요. 위쪽의 카드 단추로 섬 카드를 볼 수 있어요.`,
   sightTypes: { 12: '관광지', 14: '문화시설', 15: '축제·행사', 28: '레포츠' } as Record<number, string>,
   photoAlt: (name: string): string => `${name} 사진`,
+  /** '섬 정보' 칸(인천 섬 목록과 섬포털 섬정보에서 옮긴 사실) */
+  infoH: '섬 정보',
+  people: { 유인: '유인도', 무인: '무인도서' } as Record<string, string>,
+  mgmt: (m: string): string => `관리유형 ${m}`,
+  linked: (v: string): string => `육지 연결 ${v}`,
+  ferry: (v: string): string => `여객선 ${v}`,
+  area: (km2: number): string => `면적 ${km2}㎢`,
+  population: (n: number, asOf: string): string => `인구 ${n.toLocaleString('ko-KR')}명(${asOf} 기준)`,
+  /** 카드 이름과 명부의 섬 이름이 다를 때(목섬 바닷길 카드 → 목섬) 앞에 붙인다 */
+  of: (name: string): string => `${name}:`,
+  registrySrc: (asOf: string): string => `섬 목록: 인천 섬포털 · 공공누리 제1유형 · ${asOf} 기준`,
+  portalSrc: (checked: string): string => `섬정보: 인천 섬포털(인천관광공사) · 공공누리 제1유형 · ${checked} 확인`,
 } as const;
 
 /** 해도(ui/map-sheet.ts) */
