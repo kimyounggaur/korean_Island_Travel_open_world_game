@@ -74,3 +74,38 @@ describe('카드와 명부의 짝', () => {
     expect(countByGrade(file([isl(), isl({ id: 'b', grade: 4 }), isl({ id: 'c', grade: 4 })]))).toEqual({ 1: 1, 2: 0, 3: 0, 4: 2, 5: 0, 6: 0 });
   });
 });
+
+// 저장소의 실제 명부(npm run geo:registry로 만든 것). 사람이 검수해 등급을 바꿔도 깨지지 않도록 '짜임새'만 본다.
+describe('저장소의 실제 명부(만든 경우)', () => {
+  const real = loadRegistry(JSON.parse(readFileSync('src/data/island-registry.json', 'utf8')));
+  const made = real.islands.length > 0;
+
+  it.skipIf(!made)('197곳(유인 40, 무인 157), 공식 ID가 겹치지 않고, 대표점이 있는 섬은 165곳', () => {
+    expect(real.islands).toHaveLength(197);
+    expect(new Set(real.islands.map((i) => i.id)).size).toBe(197);
+    expect(real.islands.filter((i) => i.people === '유인')).toHaveLength(40);
+    expect(real.islands.filter((i) => i.people === '무인')).toHaveLength(157);
+    expect(real.islands.filter((i) => i.hasPoint)).toHaveLength(165);
+  });
+
+  it.skipIf(!made)('카드의 섬이 모두 들어 있고, 등급은 게임에서 정했거나 사람이 고친 것이다', () => {
+    for (const id of CARD_IDS) {
+      if (FACTS[id].registryId === null) continue;
+      const r = registryFor(real, id);
+      expect(r, id).not.toBeNull();
+      expect(['game', 'human'], id).toContain(r?.why);
+    }
+    // 아직 검수 전이면 게임에서 정한 등급 그대로
+    for (const id of CARD_IDS) {
+      const r = registryFor(real, id);
+      if (r && r.why === 'game') expect(r.grade, id).toBe(FACTS[id].grade);
+    }
+  });
+
+  it.skipIf(!made)('모든 섬에 등급과 근거가 있고, 6등급(그리지 않는 곳)은 사람이 정한 곳에만 있다', () => {
+    for (const i of real.islands) {
+      expect([1, 2, 3, 4, 5, 6], i.name).toContain(i.grade);
+      if (i.grade === 6) expect(i.why, i.name).toBe('human');
+    }
+  });
+});

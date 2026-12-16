@@ -239,7 +239,7 @@ export const CARD_T = {
   population: (n: number, asOf: string): string => `인구 ${n.toLocaleString('ko-KR')}명(${asOf} 기준)`,
   /** 카드 이름과 명부의 섬 이름이 다를 때(목섬 바닷길 카드 → 목섬) 앞에 붙인다 */
   of: (name: string): string => `${name}:`,
-  registrySrc: (asOf: string): string => `섬 목록: 인천 섬포털 · 공공누리 제1유형 · ${asOf} 기준`,
+  registrySrc: (asOf: string): string => `섬 목록: 인천 섬포털 · 공공누리 제1유형 · ${asOf} 확인`,
   portalSrc: (checked: string): string => `섬정보: 인천 섬포털(인천관광공사) · 공공누리 제1유형 · ${checked} 확인`,
 } as const;
 

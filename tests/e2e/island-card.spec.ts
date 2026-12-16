@@ -67,9 +67,12 @@ test('시작 자리에서 섬 카드 단추가 보이고, 열면 등급·안내�
   await expect(body).toContainText('게임의 섬 모양, 물때, 거리는 실제와 다릅니다');
   await expect(body).toContainText('풀등 일대는 해양보호구역입니다. 생물과 모래를 가져가지 마세요.');
   await expect(body.locator('img')).toHaveCount(0); // 자료가 없으면 사진도 없다
-  // 섬 정보(섬포털 섬정보의 사실): 대이작도는 면적·인구, 풀등은 섬 목록에 없는 모래톱이라 칸이 없다
+  // 섬 정보(인천 섬 목록과 섬포털 섬정보의 사실): 대이작도는 유인도·여객선·면적·인구, 풀등은 섬 목록에 없는 모래톱이라 칸이 없다
   if (id === 'daeijak') {
+    await expect(body.locator('.info')).toContainText('유인도');
+    await expect(body.locator('.info')).toContainText('여객선 운항');
     await expect(body.locator('.info')).toContainText('면적 2.59㎢');
+    await expect(body).toContainText('섬 목록: 인천 섬포털 · 공공누리 제1유형 · 2026년 12월 확인');
     await expect(body).toContainText('섬정보: 인천 섬포털(인천관광공사) · 공공누리 제1유형');
   } else await expect(body.locator('.info')).toHaveCount(0);
   await expect(b).not.toHaveClass(/new/); // 열어 보면 새 표시가 사라진다
@@ -95,6 +98,7 @@ test('가까운 섬마다 카드가 바뀌고, 멀리 가면 단추가 사라진
   await expect(page.locator('#cardBody .chip')).toHaveText('① 걷는 섬');
   await expect(page.locator('#cardBody .callout')).toHaveCount(0);
   // 승봉도의 섬포털 면적은 다른 자료와 맞지 않아 아직 싣지 않는다(설계 05의 2-3). 인구는 기준 연·월과 함께
+  await expect(page.locator('#cardBody .info')).toContainText('유인도');
   await expect(page.locator('#cardBody .info')).toContainText('인구 233명(2022년 4월 기준)');
   await expect(page.locator('#cardBody .info')).not.toContainText('면적');
   await page.waitForTimeout(300);
@@ -154,9 +158,9 @@ test('정보 화면: 비영리 고지, 실제와 다름, 자료 출처, 글꼴 �
   await expect(t).toContainText('개인이 만든 비영리 게임입니다. 등장하는 기관의 공식 콘텐츠가 아닙니다.');
   await expect(t).toContainText('게임의 섬, 물때, 거리는 실제와 다릅니다. 실제 방문은 물때표와 현장 안내를 따르세요.');
   await expect(t).toContainText('결제, 광고, 로그인이 없고 개인정보를 모으지 않습니다');
-  await expect(t.locator('.src li')).toHaveCount(6);
+  await expect(t.locator('.src li')).toHaveCount(7);
   await expect(t).toContainText('인천 섬포털 섬정보(인천관광공사, 공공누리 제1유형)');
-  await expect(t).not.toContainText('인천 섬 목록'); // 명부는 아직 만들지 않았다
+  await expect(t).toContainText('인천 섬포털 「인천 섬 목록」(공공누리 제1유형)'); // 명부를 만든 뒤라 출처 줄이 하나 늘었다
   await expect(t).toContainText('한국학중앙연구원 한국민족문화대백과');
   await expect(t).toContainText('Do Hyeon, IBM Plex Sans KR');
   await expect(t).toContainText('SIL Open Font License');
