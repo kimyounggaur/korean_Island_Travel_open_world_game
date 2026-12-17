@@ -355,16 +355,16 @@ test.describe('작은 해도', () => {
     const errors = watchErrors(page);
     await openGame(page);
     await waitDrawn(page);
-    const q0 = await page.evaluate(() => {
+    const bar = await page.evaluate(() => {
       const q = window.__iiv as unknown as Iiv;
       q.clock.comp = 0;
-      return { bar: q.bar!, spot: q.obsSpots[0], t: q.clock.t };
+      return q.bar!;
     });
-    const bar = q0.bar;
-    // 관측 부표 자리(바다 쪽, 물이 빠져도 배가 뜨는 곳)에서 풀등을 본다. 풀등이 그림 안에 들어와야 시험이 된다
-    const sp = q0.spot;
+    // 배는 풀등 가운데에서 남쪽으로 150 m 떨어진 곳에 둔다. 풀등 가운데가 작은 해도 안(반지름 250 m)에 들고,
+    // 가운데 쐐기가 풀등 둘레의 표본 자리를 가리지 않는다. 자리는 장소 파일이 바뀌어도 시험이 흔들리지 않도록 풀등에서 잡는다
+    const sp = { x: bar.x, z: bar.z + 150 };
     const dist = Math.hypot(sp.x - bar.x, sp.z - bar.z);
-    expect(dist, '관측 부표에서 풀등까지(작은 해도의 보이는 반지름 250 m 안)').toBeLessThan(230);
+    expect(dist, '배에서 풀등 가운데까지(작은 해도의 보이는 반지름 250 m 안)').toBeLessThan(230);
     const R = Math.max(10, Math.min(24, Math.round((OUTER[info.project.name] - 2) / 7)));
 
     // 밀물(풀등이 잠긴 때): 풀등 둘레에 드러난 모래가 거의 없다
