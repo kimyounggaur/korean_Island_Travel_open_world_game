@@ -255,3 +255,33 @@ html[data-big="1"] #shot,html[data-big="1"] #viewb{font-size:calc(14px*var(--rh)
 
 /* 흔들림 줄이기: 화면 속 움직임(미끄러지듯 열리는 시트, 말풍선 사라짐 등)도 없앤다 */
 html[data-calm="1"] *,html[data-calm="1"] *::before,html[data-calm="1"] *::after{animation:none!important;transition:none!important}
+
+
+/* 해도는 게임 화면 전체에서 펼치고 지도와 목록만 안쪽에서 스크롤한다.
+   다른 항해록·설정 시트에는 영향을 주지 않는다. */
+#seaMap.sheet{
+  inset:0;width:100%;height:100dvh;max-height:none;
+  display:grid;grid-template-rows:auto auto minmax(0,1fr);
+  padding:0;border:0;border-radius:0;overflow:hidden;
+  transform:translateY(105%);transition:none;
+}
+#seaMap.sheet.open{transform:none}
+#seaMap.sheet>header{
+  position:relative;top:auto;margin:0;
+  padding:max(10px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left));
+}
+#seaMap>.tabs{
+  margin:0;padding:0 max(16px,env(safe-area-inset-right)) 10px max(16px,env(safe-area-inset-left));
+}
+#seaMap>[role=tabpanel]:not([hidden]){
+  min-height:0;overflow-y:auto;overscroll-behavior:contain;
+  padding:0 max(16px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
+}
+#seaMap #mapWrap,#seaMap #incWrap{width:100%}
+#seaMap #incWrap{scroll-margin-top:0}
+@media(max-height:480px){
+  #seaMap.sheet>header{padding-top:max(4px,env(safe-area-inset-top));padding-bottom:4px}
+  #seaMap.sheet>header h2{font-size:22px}
+  #seaMap>.tabs{padding-bottom:6px}
+  #seaMap>.tabs button{min-height:44px}
+}
