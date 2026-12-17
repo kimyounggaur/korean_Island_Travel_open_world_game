@@ -22,6 +22,7 @@ import { CameraRig, camFloor, followPose } from './play/camera';
 import { findDeep } from './play/boat';
 import { StampBook } from './journal/stamps';
 import { Journal } from './journal/journal';
+import { ChartVisits, chartRecordState } from './journal/chart-records';
 import { openJournalStore } from './journal/store';
 import { JournalUi, JT } from './ui/journal-ui';
 import { PhotoFlow, type ObsSpot } from './photo/flow';
@@ -36,7 +37,7 @@ import { Toaster } from './ui/toast';
 import { PlayHud } from './ui/play-hud';
 import { Guide, guideTextOf } from './play/guide';
 import { DEFAULT_REGION, pickTidePlaces, regionForTerrain } from './data/regions';
-import { MapSheet, buildMapSpec } from './ui/map-sheet';
+import { MapSheet, buildMapSpec, MAPT } from './ui/map-sheet';
 import { IncheonChart } from './ui/incheon-chart';
 import { buildItems } from './ui/incheon-view';
 import { MapTabs } from './ui/map-tabs';
@@ -45,7 +46,7 @@ import { MINI } from './ui/mini-map-view';
 import { GameAudio, onFirstGesture } from './audio/audio';
 import { shoreDistance, waveGain } from './audio/synth';
 import { SettingsStore, deviceStore, effectiveCalm, watchReducedMotion } from './settings/settings';
-import { SET_T, SYS_T } from './ui/texts';
+import { INC_T, SET_T, SYS_T } from './ui/texts';
 import { FpsMeter } from './ui/perf-meter';
 import { Rollbook } from './ui/rollbook';
 import { UnifiedSearch } from './ui/search';
@@ -125,6 +126,7 @@ let mapTabs: MapTabs | null = null;
 /** 작은 해도(구상 08): 놀이 화면 오른쪽 위의 작은 지도와, 다시 그리는 때를 재는 시계 */
 let miniUi: MiniMapUi | null = null;
 let miniT = 0;
+let chartVisits: ChartVisits | null = null;
 /** 시작 화면이 떠 있는 동안 생긴 안내(저장소를 못 쓸 때): 놀이를 시작하면 한 번 보여 준다 */
 let pendingNotice: string | null = null;
 let startPose: Start = { x: 0, z: 0, h: 0 };
@@ -147,9 +149,13 @@ function moonBrightness(t: number): number {
 
 /** 시트를 연 단추(닫을 때 초점을 돌려 줄 자리) */
 let sheetOpener: HTMLElement | null = null;
+/** 해도에서 상세 카드나 항해록을 열었을 때 닫으면 원래 해도로 돌아간다. */
+let chartReturnFocus: HTMLElement | null = null;
 
 /** 열린 시트를 모두 닫는다. 닫힌 시트는 inert로 두어 Tab 키가 들어가지 못하게 한다. */
 function shutSheets(): void {
+  incheon?.cancelPointer();
+  mapSheet?.ui.cancelPointer();
   document.querySelectorAll<HTMLElement>('.sheet.open').forEach((el) => {
     el.classList.remove('open');
     el.setAttribute('aria-hidden', 'true');
@@ -163,10 +169,14 @@ function closeSheets(): void {
   refreshMini();
   if (wasOpen) sheetOpener?.focus({ preventScroll: true });
   sheetOpener = null;
+  chartReturnFocus = null;
 }
 function openSheet(id: string): void {
   photo?.cancelPendingJournal();
   const active = document.activeElement as HTMLElement | null;
+  const fromChart = $('seaMap').classList.contains('open');
+  chartReturnFocus = fromChart && (id === 'islandCard' || id === 'journal')
+    ? (active && $('seaMap').contains(active) ? active : $('mapSearch')) : null;
   const opener = document.querySelector('.sheet.open') ? sheetOpener : active && active !== document.body ? active : null;
   shutSheets();
   const el = $(id);
@@ -178,6 +188,18 @@ function openSheet(id: string): void {
   syncLocks();
   // 열린 시트 안으로 초점을 옮긴다(키보드·화면 읽기 프로그램 사용자가 시트 밖을 헤매지 않게)
   el.querySelector<HTMLElement>('[data-close]')?.focus({ preventScroll: true });
+}
+
+function closeDetailOrSheets(): void {
+  if (chartReturnFocus && ($('islandCard').classList.contains('open') || $('journal').classList.contains('open'))) {
+    const focus = chartReturnFocus;
+    openSheet('seaMap');
+    refreshMap();
+    if (focus.isConnected && focus.getClientRects().length) focus.focus({ preventScroll: true });
+    else $('mapSearch').focus({ preventScroll: true });
+    return;
+  }
+  closeSheets();
 }
 function syncSettings(): void {
   const v = settings.value;
@@ -225,8 +247,19 @@ function openJournal(): void {
 
 /** 단추와 J키: 열려 있으면 닫고, 닫혀 있으면 연다 */
 function toggleJournal(): void {
-  if ($('journal').classList.contains('open')) closeSheets();
+  if ($('journal').classList.contains('open')) closeDetailOrSheets();
   else openJournal();
+}
+
+function openChartCard(id: string): void {
+  if (!cardUi || !isCardId(id)) return;
+  cardUi.render(id);
+  openSheet('islandCard');
+}
+
+function openChartJournal(spotId: string): void {
+  openJournal();
+  if (!journalUi?.focusSpot(spotId)) toaster.show(JT.recordMissing);
 }
 
 /** 섬 카드를 연다(가까이 있는 섬·곳의 카드) */
@@ -240,7 +273,7 @@ function openCard(): void {
 
 /** 단추와 C키: 열려 있으면 닫고, 닫혀 있으면 연다 */
 function toggleCard(): void {
-  if ($('islandCard').classList.contains('open')) closeSheets();
+  if ($('islandCard').classList.contains('open')) closeDetailOrSheets();
   else openCard();
 }
 
@@ -249,7 +282,9 @@ function refreshMap(): void {
   if (!mapSheet || !play || !$('seaMap').classList.contains('open')) return;
   const at = play.at;
   if (mapTabs?.current === 'all' && incheon) {
-    incheon.refresh({ x: at.x, z: at.z });
+    const nowText = MAPT.now(play.lv, play.rt) + (region?.id === 'ijak' ? '' : ' · ' + INC_T.unaligned);
+    if ($('incNow').textContent !== nowText) $('incNow').textContent = nowText;
+    incheon.refresh(region?.id === 'ijak' ? { x: at.x, z: at.z, h: play.boat.h, walking: play.mode === 'walk' } : null);
     return;
   }
   mapSheet.refresh({ x: at.x, z: at.z, h: play.boat.h, lv: play.lv, walking: play.mode === 'walk' }, play.rt);
@@ -264,6 +299,23 @@ function refreshMini(): void {
   if (!miniUi || !p || !started || !settings.value.miniMap || input.sheetOpen || photo?.isOpen) return;
   const at = p.at;
   miniUi.render({ x: at.x, z: at.z, h: p.boat.h, lv: p.lv, walking: p.mode === 'walk' });
+}
+
+/** Close one open global-map drawer or selection before closing the whole chart. */
+function closeGlobalChartPanel(): boolean {
+  for (const id of ['incListPanel', 'incLegendPanel']) {
+    const panel = $<HTMLDetailsElement>(id);
+    if (panel.open) {
+      panel.open = false;
+      panel.querySelector<HTMLElement>('summary')?.focus({ preventScroll: true });
+      return true;
+    }
+  }
+  if (!$('incSelection').hidden) {
+    $('incSelectionClose').click();
+    return true;
+  }
+  return false;
 }
 
 /** 단추와 M키: 열려 있으면 닫고, 닫혀 있으면 연다 */
@@ -407,7 +459,12 @@ function skipTo(kind: 'low' | 'high'): void {
 }
 
 function wireUi(): void {
-  search.beforeOpen = () => { photo?.cancelPendingJournal(); photo?.close(); closeSheets(); };
+  search.beforeOpen = () => {
+    photo?.cancelPendingJournal(); photo?.close();
+    // 지도에서 연 검색은 기존 지도 탭과 시야를 보존한다. dialog가 게임 입력을 차단하고 취소 시 포커스를 되돌린다.
+    if (!$('seaMap').classList.contains('open')) closeSheets();
+  };
+  $('mapSearch').addEventListener('click', () => search.open($('mapSearch')));
   search.onChange = syncLocks;
   search.getData = () => ({ registry, chart: loadChart(registry), islands, journal, spots: obsSpots, portal });
   search.canSelect = (item) => item.kind === 'rollbook' || (!!started && !!play && !!mapSheet && !!cardUi && !!journalUi);
@@ -427,10 +484,12 @@ function wireUi(): void {
       openSheet('islandCard');
     } else if (item.kind === 'journal') {
       openJournal();
+      if (!journalUi?.focusRecord(item.id)) toaster.show(JT.recordMissing);
     } else if (item.kind === 'observation' && mapTabs) {
       openSheet('seaMap');
       mapTabs.show('sea');
       refreshMap();
+      mapSheet?.selectSpot(item.id);
     }
   };
   rollbook.beforeOpen = () => { photo?.cancelPendingJournal(); closeSheets(); };
@@ -454,7 +513,14 @@ function wireUi(): void {
   document.querySelectorAll<HTMLElement>('.sheet').forEach((el) => {
     el.inert = !el.classList.contains('open');
   });
-  document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeSheets));
+  document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeDetailOrSheets));
+  $('seaMap').addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Tab' || search.isOpen) return;
+    const els = [...$('seaMap').querySelectorAll<HTMLElement>('button:not([disabled]), summary, [href], [tabindex="0"]')]
+      .filter(el => el.tabIndex >= 0 && el.getClientRects().length && !el.closest('[hidden], [inert]'));
+    if (els.length && ev.shiftKey && document.activeElement === els[0]) { ev.preventDefault(); els.at(-1)?.focus(); }
+    else if (els.length && !ev.shiftKey && document.activeElement === els.at(-1)) { ev.preventDefault(); els[0].focus(); }
+  });
   document.querySelectorAll<HTMLButtonElement>('#segComp button').forEach((b) =>
     b.addEventListener('click', () => settings.set({ comp: Number(b.dataset.v) })),
   );
@@ -518,7 +584,9 @@ function wireUi(): void {
       if (rollbook.isOpen || search.isOpen) return; // dialog의 Esc 취소는 롤북 자체에서 처리한다
       if (photo?.fullAsking) photo.dismissFull();
       else if (photo?.isOpen) photo.close();
-      else closeSheets();
+      else if ($('seaMap').classList.contains('open') && mapTabs?.current === 'sea' && mapSheet?.closePanel()) return;
+      else if ($('seaMap').classList.contains('open') && mapTabs?.current === 'all' && closeGlobalChartPanel()) return;
+      else closeDetailOrSheets();
     },
   };
 }
@@ -586,13 +654,18 @@ function frame(dt: number): void {
   const t = clock.t;
   const lv = level(model, t);
   updatePlay(dt, lv);
+  if (started && play && chartVisits) {
+    const at = play.at;
+    chartVisits.update({ mode: play.mode, x: at.x, z: at.z, lv: play.lv, clock: clock.clockText(), blocked: clock.skipping || play.missedOpen });
+  }
   toaster.tick(dt);
   sea.setTide(lv, maxOver(model, t));
   sea.setTimeOfDay(clock.hourOfDay(), moonBrightness(t));
   actors.animate(sea.camera.position, dt, simT, play?.mode === 'walk' ? play.depthAt(play.pl.x, play.pl.z) : 0);
   coast?.update(sea.camera.position);
-  sea.render(dt);
-  labels.update(sea.camera, innerWidth, innerHeight);
+  const chartOpen = $('seaMap').classList.contains('open');
+  sea.render(dt, !chartOpen);
+  if (!chartOpen) labels.update(sea.camera, innerWidth, innerHeight);
   miniT -= dt;
   if (miniT <= 0) {
     miniT = MINI.interval;
@@ -696,6 +769,9 @@ async function init(): Promise<void> {
     buildMapSpec(gp, hf.meta.sandbars ?? [], hf.size),
     hAt,
   );
+  mapSheet.onOpenCard = openChartCard;
+  mapSheet.onOpenJournal = openChartJournal;
+  mapSheet.onBackToGame = closeSheets;
   // 작은 해도: 큰 해도와 같은 자료·같은 색칠. 점선은 배가 갈 수 있는 끝
   miniUi = new MiniMapUi($<HTMLCanvasElement>('miniCv'), mapSheet.spec, hAt, hf.size * BOAT_LIMIT_FRAC);
   // 인천 전체 해도: 명부 197곳과 해도 자리 165곳을 합쳐 점과 목록을 만든다(좌표는 게임 m, 지금 바다 가운데가 원점)
@@ -714,11 +790,18 @@ async function init(): Promise<void> {
       zoomOut: $('incOut'),
       fitAll: $('incAll'),
       fitHere: $('incHere'),
+      fitPlayer: $('incPlayer'),
+      localMap: $('incLocal'),
     },
     buildItems(registry, loadChart(registry)),
-    { areaHalf: hf.size / 2, asOf: registry.asOf },
+    { areaHalf: hf.size / 2, asOf: registry.asOf, aligned: region?.id === 'ijak', onCard: openChartCard,
+      onLocalMap: () => { mapTabs?.show('sea'); refreshMap(); } },
   );
-  mapTabs = new MapTabs({ tabSea: $('mapTabSea'), tabAll: $('mapTabAll'), paneSea: $('mapSeaPane'), paneAll: $('mapAllPane') }, () => refreshMap());
+  mapTabs = new MapTabs({ tabSea: $('mapTabSea'), tabAll: $('mapTabAll'), paneSea: $('mapSeaPane'), paneAll: $('mapAllPane') }, () => {
+    incheon?.cancelPointer();
+    mapSheet?.ui.cancelPointer();
+    refreshMap();
+  });
   if (bar) {
     card.crest = bar.crest;
     // 처음 보는 자리: 모래톱 남쪽 위에서 섬 쪽(북)을 본다. 바다가 크고 섬이 뒤에 서는 그림.
@@ -738,9 +821,17 @@ async function init(): Promise<void> {
     $('jBody'),
     () => toaster.show(JT.cleared),
   );
-  jr.onChange(syncBadge);
+  mapSheet.setJournal(jr, bar?.crest);
+  const syncChartRecords = () => {
+    const state = chartRecordState(jr, region, obsSpots);
+    mapSheet?.setRecordState(state);
+    incheon?.setVisited(state.registryVisited);
+  };
+  jr.onChange(() => { syncBadge(); syncChartRecords(); });
   await jr.init();
   syncBadge();
+  syncChartRecords();
+  chartVisits = new ChartVisits(region, gp, hAt, stamps);
 
   // 놀이: 배는 장소 파일의 시작 자리에서 출발한다.
   play = new PlaySession({
@@ -757,11 +848,17 @@ async function init(): Promise<void> {
       tone,
       warn: (html) => {
         hud.showWarn(html);
-        if (html) photo?.close(); // 물이 돌아온다는 경고가 뜨면 사진기를 닫는다
+        if (html) {
+          photo?.close(); // 물이 돌아온다는 경고가 뜨면 사진기를 닫는다
+          if ($('seaMap').classList.contains('open')) closeSheets();
+        }
       },
       missed: (open) => {
         hud.showMissed(open);
-        if (open) photo?.close();
+        if (open) {
+          photo?.close();
+          if ($('seaMap').classList.contains('open')) closeSheets();
+        }
         syncLocks();
       },
     },

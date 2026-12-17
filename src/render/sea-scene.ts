@@ -221,8 +221,10 @@ export class SeaScene {
     this.camera.updateProjectionMatrix();
   }
 
-  render(dt: number): void {
+  render(dt: number, draw = true): void {
     this.U.uTime.value += dt;
+    // 불투명한 전체 해도가 열려 있을 때만 화면 밖 WebGL 그리기를 생략한다. 바다 시간은 유지한다.
+    if (!draw) return;
     this.sky.position.copy(this.camera.position);
     this.horizon?.follow(this.camera.position);
     this.renderer.render(this.scene, this.camera);

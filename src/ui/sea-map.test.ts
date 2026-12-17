@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DRAFT } from '../play/boat';
-import { CELL, LAND_H, MID_DEPTH, SHOAL_DEPTH, SeaMapUi, cellOf, classify, fitView, isDry, isShore, mapAspect, mapBounds, outsideLabelLayout, paintCells, scaleBar, type XZ } from './sea-map';
+import { chartArt } from './chart-art';
+import { resizeView, toWorld } from './chart-view';
+import { UNKNOWN_CELL, classifyHeights, sampleHeights, displacedAnchor, CELL, LAND_H, MID_DEPTH, SHOAL_DEPTH, SeaMapUi, cellOf, classify, fitView, isDry, isShore, mapAspect, mapBounds, outsideLabelLayout, paintCells, scaleBar, type XZ } from './sea-map';
 
 describe('해도 범위와 축척', () => {
   it('범위: 모든 점이 들어오고 둘레에 여유가 있다', () => {
@@ -201,7 +203,54 @@ describe('해도 그리기 보정', () => {
       { bounds: { x0: -100, x1: 100, z0: -100, z1: 100 }, labels: [], piers: [], spots: [{ id: 's1', name: 'A', x: 0, z: 0 }], bars: [] },
       () => -5,
     );
-    (ui as unknown as { drawOverlay: (c: typeof ctx, w: number, h: number, n: null) => void }).drawOverlay(ctx, 200, 200, null);
-    expect(events).toEqual(['center:middle']);
+    const marker = vi.spyOn(chartArt, 'marker').mockImplementation(() => undefined);
+    const ornaments = vi.spyOn(chartArt, 'ornaments').mockImplementation(() => undefined);
+    const renderer = ui as unknown as { v: ReturnType<typeof fitView>; drawOverlay: (c: typeof ctx, w: number, h: number, n: null) => void };
+    renderer.v = fitView({ x0: -100, x1: 100, z0: -100, z1: 100 }, 200, 200);
+    try {
+      renderer.drawOverlay(ctx, 200, 200, null);
+      expect(events).toEqual(['center:middle']);
+    } finally { marker.mockRestore(); ornaments.mockRestore(); }
+  });
+});
+
+describe('리마스터 공통 좌표·정확한 물때 캐시', () => {
+  it('높이는 캐시하고 0.05m 미만의 물때 변화도 실제 마스크에 반영한다', () => {
+    const heights = Float64Array.from([-2, -0.5, 50, NaN]);
+    const low = classifyHeights(heights, -2.001);
+    const high = classifyHeights(heights, -1.999, low.cls);
+    expect(low.cls[0]).toBe(CELL.sand);
+    expect(high.cls[0]).toBe(CELL.shoal);
+    expect(high.changed).toBe(true);
+    expect(high.cls[3]).toBe(UNKNOWN_CELL);
+    expect(classifyHeights(heights, -1.998, high.cls).changed).toBe(false);
+    expect(classifyHeights(heights, -.5).cls[1]).toBe(CELL.sand);
+    expect(classifyHeights(heights, -.499).cls[1]).toBe(CELL.shoal);
+  });
+
+  it('Heightfield 범위 밖 표본을 만들지 않으며 가짜 해안선도 만들지 않는다', () => {
+    const fn = vi.fn(() => 20);
+    const heights = sampleHeights(fn, { k: 1, ox: 0, oz: 0 }, 3, 1, 2, { x0: 0, x1: 3, z0: 0, z1: 2 });
+    expect(fn).toHaveBeenCalledTimes(2);
+    const cls = classifyHeights(heights, 0).cls;
+    expect([...cls]).toEqual([CELL.land, CELL.land, UNKNOWN_CELL]);
+    expect(isShore(cls, 3, 1, 1, 0)).toBe(false);
+    expect(paintCells(cls, 3, 1).length).toBe(12);
+  });
+
+  it('리사이즈 전후 동일 게임 좌표 중심과 상대 배율', () => {
+    const bounds = { x0: -100, x1: 100, z0: -80, z1: 80 };
+    const old = { k: 3, ox: 220, oz: 190 };
+    const resized = resizeView(old, bounds, 320, 240, 640, 450, 8);
+    expect(toWorld(resized, 320, 225)[0]).toBeCloseTo(toWorld(old, 160, 120)[0]);
+    expect(toWorld(resized, 320, 225)[1]).toBeCloseTo(toWorld(old, 160, 120)[1]);
+    expect(resized.k / fitView(bounds, 640, 450).k).toBeCloseTo(old.k / fitView(bounds, 320, 240).k);
+  });
+
+  it('플레이어와 겹치면 관측 핀을 36px 이내 옮긴다', () => {
+    const body = displacedAnchor(100, 100, 300, 200, [[100, 100]]);
+    expect(Math.hypot(body[0] - 100, body[1] - 100)).toBeGreaterThan(30);
+    expect(Math.hypot(body[0] - 100, body[1] - 100)).toBeLessThanOrEqual(36);
+    expect(displacedAnchor(120, 100, 300, 200, [])).toEqual([120, 100]);
   });
 });

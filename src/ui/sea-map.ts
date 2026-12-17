@@ -6,17 +6,13 @@
  */
 import { DRAFT } from '../play/boat';
 import { MAP_T } from './texts';
+import { chartArt, CHART_FONT } from './chart-art';
 
-export type XZ = [number, number];
-
-export interface Bounds {
-  x0: number;
-  x1: number;
-  z0: number;
-  z1: number;
-}
-
+import { centerOn, fitView, limitsOf, panBy, pinchView, placeLabels, resizeView, scaleBar, toPx, zoomAt, type Bounds, type LabelReq, type View, type XZ } from './chart-view';
+export { mapBounds, mapAspect, fitView, scaleBar, type Bounds, type XZ } from './chart-view';
 export interface MapLabel {
+  /** 권역에 정의된 안정적인 ID (없으면 이름을 보기 ID로 쓴다) */
+  id?: string;
   name: string;
   x: number;
   z: number;
@@ -40,6 +36,8 @@ export interface MapBar {
 
 export interface MapSpec {
   bounds: Bounds;
+  /** 높이 자료가 유효한 범위. 밖은 깊은 물로 가정하지 않는다. */
+  terrainBounds?: Bounds;
   labels: MapLabel[];
   piers: { x0: number; z0: number; x1: number; z1: number }[];
   spots: MapSpot[];
@@ -56,53 +54,11 @@ export interface MapNow {
   walking: boolean;
 }
 
-/** 점들이 모두 들어오는 범위(둘레에 pad 비율만큼 여유). 점이 없으면 기본 범위 */
-export function mapBounds(points: readonly XZ[], pad = 0.14): Bounds {
-  let x0 = Infinity;
-  let x1 = -Infinity;
-  let z0 = Infinity;
-  let z1 = -Infinity;
-  for (const [x, z] of points) {
-    if (x < x0) x0 = x;
-    if (x > x1) x1 = x;
-    if (z < z0) z0 = z;
-    if (z > z1) z1 = z;
-  }
-  if (!Number.isFinite(x0)) return { x0: -500, x1: 500, z0: -500, z1: 500 };
-  const w = Math.max(x1 - x0, 100);
-  const h = Math.max(z1 - z0, 100);
-  return { x0: x0 - w * pad, x1: x1 + w * pad, z0: z0 - h * pad, z1: z1 + h * pad };
-}
-
-/** 범위의 가로세로 비(높이/너비)를 min~max 안으로 */
-export function mapAspect(b: Bounds, min = 0.5, max = 1): number {
-  const r = (b.z1 - b.z0) / Math.max(1, b.x1 - b.x0);
-  return Math.min(max, Math.max(min, r));
-}
-
-/** 범위가 w×h 화면에 가운데로 꼭 맞게: 화면 좌표 = (ox + x·k, oz + z·k) */
-export function fitView(b: Bounds, w: number, h: number): { k: number; ox: number; oz: number } {
-  const k = Math.min(w / (b.x1 - b.x0), h / (b.z1 - b.z0));
-  const ox = (w - (b.x1 - b.x0) * k) / 2 - b.x0 * k;
-  const oz = (h - (b.z1 - b.z0) * k) / 2 - b.z0 * k;
-  return { k, ox, oz };
-}
-
-/** 축척 막대: 화면에서 targetPx쯤 되는 '깔끔한' 게임 m(100·200·250·500·1000…)와 그 길이(px) */
-export function scaleBar(k: number, targetPx: number): { m: number; px: number } {
-  const want = targetPx / k;
-  const pow = 10 ** Math.floor(Math.log10(want));
-  let m = pow;
-  for (const f of [1, 2, 2.5, 5, 10]) {
-    m = pow * f;
-    if (m >= want * 0.8) break;
-  }
-  return { m, px: m * k };
-}
-
 /** 칸의 종류: 깊은 물, 얕은 물, 배가 걸리는 얕은 곳, 드러난 모래, 늘 마른 땅 */
 export const CELL = { deep: 0, mid: 1, shoal: 2, sand: 3, land: 4 } as const;
 export type Cell = (typeof CELL)[keyof typeof CELL];
+/** 자료 없는 자리 — 수심/안전성을 알 수 없음. 다섯 지형 종류 밖의 마스크다. */
+export const UNKNOWN_CELL = 255;
 
 /** 이 높이(m) 이상은 가장 높은 물때에도 잠기지 않는 땅 */
 export const LAND_H = 4;
@@ -123,48 +79,68 @@ export function cellOf(h: number, lv: number): Cell {
 export const isDry = (c: number): boolean => c === CELL.sand || c === CELL.land;
 
 /** 칸 cw×ch개의 종류를 만든다. 칸 (i, j)의 가운데가 가리키는 게임 좌표를 heightAt으로 읽는다. */
-export function classify(
-  heightAt: (x: number, z: number) => number,
-  lv: number,
-  view: { k: number; ox: number; oz: number },
-  cw: number,
-  ch: number,
-  cellPx: number,
-): Uint8Array {
-  const out = new Uint8Array(cw * ch);
+/** 실제 지형 범위 밖에서 Heightfield가 경계값을 반복하지 않게 차단한다. */
+export function inBounds(b: Bounds | undefined, x: number, z: number): boolean {
+  return !b || (x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1);
+}
+
+/** 물때와 무관한 표본을 시야별로 정확하게 캐시한다. */
+export function sampleHeights(
+  heightAt: (x: number, z: number) => number, view: View, cw: number, ch: number, cellPx: number, terrainBounds?: Bounds,
+): Float64Array {
+  const out = new Float64Array(cw * ch);
   for (let j = 0; j < ch; j++) {
     const z = ((j + 0.5) * cellPx - view.oz) / view.k;
     for (let i = 0; i < cw; i++) {
       const x = ((i + 0.5) * cellPx - view.ox) / view.k;
-      out[j * cw + i] = cellOf(heightAt(x, z), lv);
+      out[j * cw + i] = inBounds(terrainBounds, x, z) ? heightAt(x, z) : NaN;
     }
   }
   return out;
 }
 
+/** 정확한 lv로 분류하여 이전 분류와 같은지 함께 확인한다. */
+export function classifyHeights(heights: Float64Array, lv: number, previous?: Uint8Array | null): { cls: Uint8Array; changed: boolean } {
+  const cls = new Uint8Array(heights.length);
+  let changed = !previous || previous.length !== heights.length;
+  for (let i = 0; i < heights.length; i++) {
+    const h = heights[i];
+    cls[i] = Number.isFinite(h) ? cellOf(h, lv) : UNKNOWN_CELL;
+    if (previous && cls[i] !== previous[i]) changed = true;
+  }
+  return { cls, changed };
+}
+
+export function classify(
+  heightAt: (x: number, z: number) => number, lv: number, view: View, cw: number, ch: number, cellPx: number, terrainBounds?: Bounds,
+): Uint8Array {
+  return classifyHeights(sampleHeights(heightAt, view, cw, ch, cellPx, terrainBounds), lv).cls;
+}
+
 /** 마른 칸이 물 칸과 맞닿은 곳(해안선)인가 */
 export function isShore(cls: Uint8Array, cw: number, ch: number, i: number, j: number): boolean {
   if (!isDry(cls[j * cw + i])) return false;
-  const wet = (a: number, b: number) => a >= 0 && b >= 0 && a < cw && b < ch && !isDry(cls[b * cw + a]);
+  const wet = (a: number, b: number) => a >= 0 && b >= 0 && a < cw && b < ch && cls[b * cw + a] !== UNKNOWN_CELL && !isDry(cls[b * cw + a]);
   return wet(i - 1, j) || wet(i + 1, j) || wet(i, j - 1) || wet(i, j + 1);
 }
 
 const RGB = {
-  [CELL.deep]: [244, 234, 208],
-  [CELL.mid]: [201, 226, 221],
-  [CELL.shoal]: [124, 188, 196],
-  [CELL.sand]: [238, 216, 152],
-  [CELL.land]: [206, 178, 120],
+  [CELL.deep]: [216, 183, 131],
+  [CELL.mid]: [167, 199, 186],
+  [CELL.shoal]: [84, 139, 136],
+  [CELL.sand]: [225, 188, 114],
+  [CELL.land]: [246, 231, 200],
 } as const;
-const INK = [74, 52, 16] as const;
+const INK = [105, 72, 38] as const;
+const UNKNOWN_RGB = [216, 207, 185] as const;
 
 /** 종류 배열을 색칠한 RGBA 픽셀로(해안선은 잉크색) */
 export function paintCells(cls: Uint8Array, cw: number, ch: number): Uint8ClampedArray {
   const px = new Uint8ClampedArray(cw * ch * 4);
   for (let j = 0; j < ch; j++) {
     for (let i = 0; i < cw; i++) {
-      const c = cls[j * cw + i] as Cell;
-      const rgb = isShore(cls, cw, ch, i, j) ? INK : RGB[c];
+      const c = cls[j * cw + i];
+      const rgb = c === UNKNOWN_CELL ? UNKNOWN_RGB : isShore(cls, cw, ch, i, j) ? INK : RGB[c as Cell];
       const o = (j * cw + i) * 4;
       px[o] = rgb[0];
       px[o + 1] = rgb[1];
@@ -175,8 +151,8 @@ export function paintCells(cls: Uint8Array, cw: number, ch: number): Uint8Clampe
   return px;
 }
 
-/** 해도의 색(작은 해도와 같은 색을 쓰도록 내보냄) */
-export const C = {
+/** 작은 해도 전용 색(M-1에서 승인된 값 그대로). 큰 해도 색과 따로 둔다 */
+export const MINI_C = {
   ink: '#3b2a0b',
   halo: 'rgba(244,234,208,.92)',
   boat: '#ff6a3d',
@@ -185,10 +161,15 @@ export const C = {
   hatch: 'rgba(60,110,125,.20)',
   edge: '#6b4a1f',
 } as const;
-
-export const FONT = '"Do Hyeon","IBM Plex Sans KR",sans-serif';
-/** 칸 한 개의 화면 크기(CSS px). 칸을 크게 잡아 부드럽게 늘리면 손으로 그린 듯한 둥근 해안선이 된다 */
-const CELL_PX = 2;
+/** 작은 해도 전용 글꼴(M-1에서 승인된 값 그대로) */
+export const MINI_FONT = '"Do Hyeon","IBM Plex Sans KR",sans-serif';
+const C = {
+  ink: '#3b2a0b', halo: '#f9edcf', spot: '#14515b', ring: '#14515b',
+  selected: '#a33d24', stamp: '#8d4730', paper: '#f9ebcb',
+} as const;
+const FONT = CHART_FONT;
+/** 보통 1.5 CSS px 표본; 큰 화면에서는 약 210k 표본 예산에 맞춘다. */
+export const cellSize = (w: number, h: number): number => Math.max(1.5, Math.ceil(Math.sqrt(w * h / 210_000) * 2) / 2);
 
 /** '(범위 밖)' 글자가 캔버스 가장자리에서 잘리지 않도록 위치와 가로 정렬을 정한다. */
 export function outsideLabelLayout(x: number, y: number, w: number, h: number): { x: number; y: number; align: CanvasTextAlign } {
@@ -198,7 +179,6 @@ export function outsideLabelLayout(x: number, y: number, w: number, h: number): 
   return { x, y: ly, align: 'center' };
 }
 
-/** 캔버스에 해도를 그린다. 물높이가 0.05 m 이상 바뀔 때만 바탕(지형 색칠)을 다시 만든다. */
 /**
  * 전체 화면 해도에서 사용할 캔버스 크기. 게임 HUD가 아니라 해도 헤더·탭 아래 높이를 기준으로 한다.
  * 지도 좌표의 가로세로 비율은 fitView에서 유지하므로, 넓은 화면의 여유 공간도 자연스럽게 쓴다.
@@ -210,261 +190,619 @@ export function mapCanvasSize(avail: number, viewportHeight: number, tabsBottom:
   return { w, h };
 }
 
+export type SeaSelection = { kind: 'spot' | 'label' | 'bar'; id: string };
+export interface SeaRecordState {
+  spots?: ReadonlyMap<string, 'low' | 'high' | 'both'>;
+  visited?: ReadonlySet<string>;
+  bars?: ReadonlySet<string>;
+}
+interface HitRegion extends SeaSelection {
+  x: number; y: number; ax: number; ay: number; r: number; box?: { x: number; y: number; w: number; h: number };
+}
+export function labelId(l: MapLabel): string { return l.id ?? l.name; }
+const MAX_LOCAL_ZOOM = 8;
+const TAP_SLOP = 6;
+const TAP_MS = 600;
+const STEP = 1.8;
+const near = (x: number, y: number, a: number, b: number, d: number): boolean => Math.hypot(x - a, y - b) < d;
+const clamp = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, v));
+
+/** 겹치는 핀은 실제 위치를 보관한 채 몸체만 옮긴다. 인출선과 클릭 영역이 같은 계산을 공유한다. */
+export function displacedAnchor(ax: number, ay: number, w: number, h: number, reserved: readonly XZ[], pad = 20): XZ {
+  const good = (x: number, y: number): boolean =>
+    x >= pad && x <= w - pad && y >= pad && y <= h - pad && !reserved.some(([a, b]) => near(x, y, a, b, 34));
+  if (good(ax, ay)) return [ax, ay];
+  for (const d of [20, 28, 36]) for (const [dx, dy] of [[0, -1], [-1, 0], [1, 0], [0, 1], [-.7, -.7], [.7, -.7], [-.7, .7], [.7, .7]]) {
+    const x = ax + dx * d, y = ay + dy * d;
+    if (good(x, y)) return [x, y];
+  }
+  return [clamp(ax, pad, w - pad), clamp(ay, pad, h - pad)];
+}
+
+const sameSelection = (a: SeaSelection | null, b: SeaSelection | null): boolean =>
+  a?.kind === b?.kind && a?.id === b?.id;
+
+/** 색 마스크 자체는 확장하거나 흐리지 않고 표본의 높이/마스크에만 판화 무늬를 더한다. */
+function styledPixels(cls: Uint8Array, heights: Float64Array, cw: number, ch: number, view: View, interval: number): Uint8ClampedArray {
+  const out = paintCells(cls, cw, ch);
+  const rippleSand = Int8Array.from({ length: cw }, (_, i) => Math.round(Math.sin(i / 5) * 1.4));
+  const rippleDeep = Int8Array.from({ length: cw }, (_, i) => Math.round(Math.sin(i / 8) * 1.2));
+  for (let j = 0; j < ch; j++) {
+    for (let i = 0; i < cw; i++) {
+      const n = j * cw + i, c = cls[n], o = n * 4;
+      const x = Math.floor((i * interval - view.ox) / view.k * 1.3);
+      const z = Math.floor((j * interval - view.oz) / view.k * 1.3);
+      const noise = (Math.imul(x, 1597334677) ^ Math.imul(z, 3812015801)) >>> 0;
+      let tone = noise % 9 - 4;
+      if (c === CELL.land && !isShore(cls, cw, ch, i, j)) {
+        // 판화풍 음영과 등고선 모티프를 지형 높이에서만 가져온다.
+        const height = heights[n];
+        const east = i + 1 < cw && cls[n + 1] === CELL.land ? heights[n + 1] : height;
+        const south = j + 1 < ch && cls[n + cw] === CELL.land ? heights[n + cw] : height;
+        tone += Math.max(-35, Math.min(5, (height - east - (south - height)) * .75 - Math.min(18, height * .14)));
+        if (i + 1 < cw && cls[n + 1] === CELL.land && Math.floor(east / 12) !== Math.floor(height / 12)) tone -= 10;
+      } else if (c === CELL.shoal && (i + j) % 7 < 1) tone -= 19;
+      else if (c === CELL.sand && !isShore(cls, cw, ch, i, j) && (j + rippleSand[i]) % 7 === 0) tone -= 14;
+      else if (c === CELL.deep && (j + rippleDeep[i]) % 15 === 0 && i % 11 < 6) tone -= 15;
+      else if (c === UNKNOWN_CELL && (i + j) % 9 === 0) tone -= 13;
+      out[o] += tone;
+      out[o + 1] += tone;
+      out[o + 2] += tone;
+    }
+  }
+  return out;
+}
+
 export class SeaMapUi {
   private base: HTMLCanvasElement | null = null;
+  private raster: HTMLCanvasElement | null = null;
+  private mask: HTMLCanvasElement | null = null;
+  private relief: HTMLCanvasElement | null = null;
   private baseKey = '';
+  private heights: Float64Array | null = null;
   private cls: Uint8Array | null = null;
   private cw = 0;
   private ch = 0;
-  private view = { k: 1, ox: 0, oz: 0 };
+  private interval = 1.5;
+  private sampledLv = NaN;
+  private baseView: View = { k: 1, ox: 0, oz: 0 };
+  private v: View = { k: 1, ox: 0, oz: 0 };
   private css = { w: 0, h: 0 };
+  private lastNow: MapNow | null = null;
+  private records: SeaRecordState = {};
+  private selection: SeaSelection | null = null;
+  private focusPending: XZ | null = null;
+  private fitPending = false;
+  private hits: HitRegion[] = [];
+  private ptrs = new Map<number, XZ>();
+  private tap: { x: number; y: number; t: number; moved: boolean } | null = null;
+  private raf: number | null = null;
+  private wheelTimer: number | null = null;
+  private wheelActive = false;
+  private decorativeDirty = true;
+  private assetsRequested = false;
+  private observer: ResizeObserver | null = null;
+
+  onSelect?: (selection: SeaSelection | null) => void;
+  onCandidates?: (choices: readonly SeaSelection[]) => void;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly spec: MapSpec,
     private readonly heightAt: (x: number, z: number) => number,
-  ) {}
-
-  /** 게임 좌표 → 캔버스 안의 CSS 픽셀 */
-  toPx(x: number, z: number): XZ {
-    return [this.view.ox + x * this.view.k, this.view.oz + z * this.view.k];
+  ) {
+    // 시험의 최소 캔버스 객체에서도 순수 배치 계산을 사용할 수 있다.
+    if (typeof this.canvas.addEventListener === 'function') this.bind();
   }
 
-  /** 지금 캔버스의 CSS 크기(그릴 수 없으면 0) */
-  get width(): number {
-    return this.css.w;
+  get view(): View { return { ...this.v }; }
+  get width(): number { return this.css.w; }
+  get size(): { w: number; h: number } { return { ...this.css }; }
+  get selected(): SeaSelection | null { return this.selection && { ...this.selection }; }
+  private get lim() { return limitsOf(fitView(this.spec.bounds, this.css.w, this.css.h), MAX_LOCAL_ZOOM); }
+  private get panBounds(): Bounds { return this.spec.terrainBounds ?? this.spec.bounds; }
+
+  toPx(x: number, z: number): XZ { return toPx(this.v, x, z); }
+
+  /** 시험·상태 설명: 그리는 격자와 독립적으로 실제 물높이에서 해당 게임 위치를 분류한다. */
+  cellAt(x: number, z: number): Cell | undefined {
+    if (!inBounds(this.spec.terrainBounds ?? this.spec.bounds, x, z)) return undefined;
+    const h = this.heightAt(x, z);
+    return Number.isFinite(h) ? cellOf(h, this.lastNow?.lv ?? 0) : undefined;
   }
 
-  /** 시트가 열려 있어 크기가 있을 때 그린다. 크기가 0이면 아무것도 하지 않는다. */
-  render(now: MapNow | null): void {
+  setRecordState(state: SeaRecordState = {}): void {
+    const a = this.records;
+    // MapSheet의 물때 갱신마다 새 Map/Set을 넘겨도 바탕을 불필요하게 다시 만들지 않는다.
+    const setSame = (x?: ReadonlySet<string>, y?: ReadonlySet<string>): boolean =>
+      (x?.size ?? 0) === (y?.size ?? 0) && (!x || [...x].every((v) => y?.has(v)));
+    if (!setSame(a.visited, state.visited)) this.decorativeDirty = true;
+    const changed = this.decorativeDirty || !setSame(a.bars, state.bars) ||
+      (a.spots?.size ?? 0) !== (state.spots?.size ?? 0) ||
+      !!(a.spots && [...a.spots].some(([id, value]) => state.spots?.get(id) !== value));
+    this.records = state;
+    if (changed) this.schedule();
+  }
+
+  private get visible(): boolean {
+    const sheet = this.canvas.closest?.('#seaMap');
+    return (!sheet || sheet.classList.contains('open')) && !this.canvas.closest?.('[hidden]');
+  }
+
+  private applyPendingFocus(): void {
+    const { w, h } = this.css;
+    if (!this.focusPending || !w || !h || !this.visible) return;
+    const k = Math.max(this.v.k, this.lim.min * 1.8);
+    this.v = centerOn(this.focusPending[0], this.focusPending[1], k, this.panBounds, w, h, this.lim);
+    this.focusPending = null;
+  }
+
+  private find(kind: SeaSelection['kind'], id: string): { x: number; z: number } | undefined {
+    return kind === 'spot' ? this.spec.spots.find((s) => s.id === id) :
+      kind === 'bar' ? this.spec.bars.find((b) => b.id === id) : this.spec.labels.find((l) => labelId(l) === id);
+  }
+
+  select(kind: SeaSelection['kind'], id: string, focus = false): boolean {
+    const target = this.find(kind, id);
+    if (!target) return false;
+    const next = { kind, id };
+    const changed = !sameSelection(this.selection, next);
+    this.selection = next;
+    if (focus) {
+      this.focusPending = [target.x, target.z];
+      this.fitPending = false;
+      this.applyPendingFocus();
+    }
+    if (changed) this.onSelect?.(this.selected);
+    this.schedule();
+    return true;
+  }
+
+  clearSelection(): void {
+    if (!this.selection) return;
+    this.selection = null;
+    this.onSelect?.(null);
+    this.schedule();
+  }
+
+  zoomBy(factor: number): void {
+    if (!this.css.w || !Number.isFinite(factor) || factor <= 0) return;
+    this.setView(zoomAt(this.v, this.css.w / 2, this.css.h / 2, factor, this.panBounds, this.css.w, this.css.h, this.lim));
+  }
+
+  fitAllView(): void {
+    this.focusPending = null;
+    this.fitPending = true;
+    if (this.css.w && this.css.h && this.visible) {
+      this.v = fitView(this.spec.bounds, this.css.w, this.css.h);
+      this.fitPending = false;
+    }
+    this.cancelInteractions();
+    this.schedule();
+  }
+
+  fitHereView(): void {
+    if (!this.lastNow) return;
+    this.focusPending = [this.lastNow.x, this.lastNow.z];
+    this.fitPending = false;
+    this.applyPendingFocus();
+    this.cancelInteractions();
+    this.schedule();
+  }
+
+  private setView(v: View): void {
+    this.v = v;
+    this.schedule();
+  }
+
+  private schedule = (): void => {
+    if (this.raf !== null || typeof requestAnimationFrame !== 'function') return;
+    this.raf = requestAnimationFrame(() => {
+      this.raf = null;
+      this.render(this.lastNow);
+    });
+  };
+
+  /** 숨겨진 탭/포커스 상실에서 다음 포인터로 동작이 이어지지 않게 한다. */
+  cancelInteractions(): void {
+    const ids = [...this.ptrs.keys()];
+    this.ptrs.clear();
+    this.tap = null;
+    this.wheelActive = false;
+    for (const id of ids) if (this.canvas.hasPointerCapture?.(id)) this.canvas.releasePointerCapture(id);
+    if (this.wheelTimer !== null) window.clearTimeout(this.wheelTimer);
+    this.wheelTimer = null;
+    this.schedule();
+  }
+
+  cancelPointer(): void { this.cancelInteractions(); }
+
+  private bind(): void {
     const cv = this.canvas;
-    // 전체 화면 안쪽 여백과 탭 아래 공간을 제외한 크기로 그린다.
-    const avail = Math.floor(cv.parentElement?.clientWidth ?? cv.clientWidth);
-    if (avail < 40) return;
+    cv.style.touchAction = 'none';
+    cv.tabIndex = 0;
+    const point = (e: MouseEvent): XZ => {
+      const r = cv.getBoundingClientRect();
+      return [e.clientX - r.left, e.clientY - r.top];
+    };
+    cv.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || !this.css.w) return;
+      const p = point(e);
+      this.ptrs.set(e.pointerId, p);
+      try { cv.setPointerCapture(e.pointerId); } catch { /* 취소된 포인터 */ }
+      if (this.ptrs.size === 1) this.tap = { x: p[0], y: p[1], t: performance.now(), moved: false };
+      else this.tap = null;
+      cv.focus({ preventScroll: true });
+      e.preventDefault();
+    });
+    cv.addEventListener('pointermove', (e) => {
+      const old = this.ptrs.get(e.pointerId);
+      if (!old || !this.css.w) return;
+      const p = point(e), { w, h } = this.css;
+      const before = [...this.ptrs.values()];
+      this.ptrs.set(e.pointerId, p);
+      const after = [...this.ptrs.values()];
+      if (before.length > 1) {
+        this.tap = null;
+        this.setView(pinchView(this.v, before[0], before[1], after[0], after[1], this.panBounds, w, h, this.lim));
+      } else {
+        if (this.tap && !this.tap.moved) {
+          if (near(p[0], p[1], this.tap.x, this.tap.y, TAP_SLOP)) return;
+          this.tap.moved = true;
+          this.setView(panBy(this.v, p[0] - this.tap.x, p[1] - this.tap.y, this.panBounds, w, h, this.lim));
+        } else this.setView(panBy(this.v, p[0] - old[0], p[1] - old[1], this.panBounds, w, h, this.lim));
+      }
+      e.preventDefault();
+    });
+    const end = (e: PointerEvent): void => {
+      if (!this.ptrs.has(e.pointerId)) return;
+      const p = point(e), tap = this.tap;
+      this.ptrs.delete(e.pointerId);
+      this.tap = null;
+      if (cv.hasPointerCapture(e.pointerId)) cv.releasePointerCapture(e.pointerId);
+      if (e.type === 'pointerup' && !this.ptrs.size && tap && !tap.moved &&
+          near(p[0], p[1], tap.x, tap.y, TAP_SLOP) && performance.now() - tap.t < TAP_MS) this.click(p[0], p[1]);
+      this.schedule();
+    };
+    cv.addEventListener('pointerup', end);
+    cv.addEventListener('pointercancel', () => this.cancelInteractions());
+    cv.addEventListener('lostpointercapture', (e) => { if (this.ptrs.has(e.pointerId)) this.cancelInteractions(); });
+    cv.addEventListener('wheel', (e) => {
+      if (e.ctrlKey || e.metaKey || !this.css.w) return;
+      e.preventDefault();
+      const [x, y] = point(e);
+      this.wheelActive = true;
+      if (this.wheelTimer !== null) window.clearTimeout(this.wheelTimer);
+      this.wheelTimer = window.setTimeout(() => {
+        this.wheelTimer = null; this.wheelActive = false; this.schedule();
+      }, 90);
+      this.setView(zoomAt(this.v, x, y, Math.exp(-e.deltaY * .0016), this.panBounds, this.css.w, this.css.h, this.lim));
+    }, { passive: false });
+    cv.addEventListener('keydown', (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || !this.css.w) return;
+      const { w, h } = this.css;
+      const dx = e.key === 'ArrowLeft' ? 40 : e.key === 'ArrowRight' ? -40 : 0;
+      const dy = e.key === 'ArrowUp' ? 40 : e.key === 'ArrowDown' ? -40 : 0;
+      if (dx || dy) this.setView(panBy(this.v, dx, dy, this.panBounds, w, h, this.lim));
+      else if (e.key === '+' || e.key === '=') this.zoomBy(STEP);
+      else if (e.key === '-') this.zoomBy(1 / STEP);
+      else if (e.key === '0') this.fitAllView();
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    cv.addEventListener('blur', () => this.cancelInteractions());
+    if (typeof ResizeObserver === 'function' && cv.parentElement) {
+      this.observer = new ResizeObserver(this.schedule);
+      this.observer.observe(cv.parentElement);
+    }
+  }
+
+  private click(x: number, y: number): void {
+    const choices = this.hits.flatMap((hit) => {
+      const box = hit.box;
+      const inBox = box && x >= box.x - 3 && x <= box.x + box.w + 3 && y >= box.y - 3 && y <= box.y + box.h + 3;
+      const visual = Math.hypot(x - hit.x, y - hit.y);
+      const anchor = Math.hypot(x - hit.ax, y - hit.ay);
+      return (inBox || Math.min(visual, anchor) <= hit.r) ?
+        [{ selection: { kind: hit.kind, id: hit.id }, d: inBox ? 0 : Math.min(visual, anchor), visual }] : [];
+    }).sort((a, b) => a.d - b.d || a.visual - b.visual);
+    const unique = choices.filter((c, i) => !choices.slice(0, i).some((a) => sameSelection(a.selection, c.selection) || (a.selection.id === c.selection.id && a.selection.kind !== 'spot' && c.selection.kind !== 'spot')));
+    if (!unique.length) { this.clearSelection(); return; }
+    const [first, second] = unique;
+    if (second && this.onCandidates && !(first.visual <= 9 && second.visual > 18)) this.onCandidates(unique.map((a) => a.selection));
+    else this.select(first.selection.kind, first.selection.id);
+  }
+
+  /** 실제 래퍼 공간과 CSS px 좌표를 사용한다. 숨은 지도는 캐시만 보존한다. */
+  render(now: MapNow | null): void {
+    this.lastNow = now;
+    const cv = this.canvas, root = cv.parentElement;
+    const w = Math.floor(root?.clientWidth ?? cv.clientWidth);
+    if (!this.visible || w < 40 || (cv.getClientRects && cv.getClientRects().length === 0)) return;
     const tabsBottom = document.querySelector('#seaMap .tabs')?.getBoundingClientRect().bottom ?? 0;
-    const { w, h } = mapCanvasSize(avail, window.innerHeight, tabsBottom);
+    const h = Math.floor(root?.clientHeight || mapCanvasSize(w, window.innerHeight, tabsBottom).h);
+    if (h < 40) return;
+    if (!this.assetsRequested) {
+      this.assetsRequested = true;
+      chartArt.load(() => { this.decorativeDirty = true; this.schedule(); });
+    }
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    if (w !== this.css.w || h !== this.css.h || cv.width !== Math.round(w * dpr)) {
+    if (w !== this.css.w || h !== this.css.h || cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+      this.v = resizeView(this.v, this.spec.bounds, this.css.w, this.css.h, w, h, MAX_LOCAL_ZOOM, this.panBounds);
       this.css = { w, h };
       cv.width = Math.round(w * dpr);
       cv.height = Math.round(h * dpr);
       cv.style.width = `${w}px`;
       cv.style.height = `${h}px`;
       this.baseKey = '';
+      this.cancelInteractions();
     }
+    if (this.fitPending) { this.v = fitView(this.spec.bounds, w, h); this.fitPending = false; }
+    this.applyPendingFocus();
     const ctx = cv.getContext('2d');
     if (!ctx) return;
-    this.view = fitView(this.spec.bounds, w, h);
     const lv = now?.lv ?? 0;
-    const key = `${w}x${h}@${Math.round(lv / 0.05)}`;
-    if (key !== this.baseKey || !this.base || !this.cls) this.buildBase(w, h, lv, key);
+    const moving = this.ptrs.size > 0 || this.wheelActive;
+    const key = `${w}x${h}@${this.v.k},${this.v.ox},${this.v.oz}`;
+    if (!this.baseKey || !this.heights || (key !== this.baseKey && !moving)) this.sampleBase(w, h, key);
+    const sampled = this.heights;
+    if (!sampled) return;
+    if (lv !== this.sampledLv || !this.cls) {
+      const { cls, changed } = classifyHeights(sampled, lv, this.cls);
+      this.cls = cls;
+      this.sampledLv = lv;
+      if (changed) this.decorativeDirty = true;
+    }
+    if (this.decorativeDirty || !this.base) this.buildBase(w, h);
     if (!this.base) return;
-
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#d8cfb9';
+    ctx.fillRect(0, 0, w, h);
+    const f = this.v.k / this.baseView.k;
     ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(this.base, 0, 0, w, h);
+    ctx.imageSmoothingQuality = 'medium';
+    ctx.drawImage(this.base, this.v.ox - this.baseView.ox * f, this.v.oz - this.baseView.oz * f, w * f, h * f);
     this.drawOverlay(ctx, w, h, now);
   }
 
-  private buildBase(w: number, h: number, lv: number, key: string): void {
-    const cw = Math.ceil(w / CELL_PX);
-    const ch = Math.ceil(h / CELL_PX);
-    const cls = classify(this.heightAt, lv, this.view, cw, ch, CELL_PX);
-    const base = this.base ?? document.createElement('canvas');
-    base.width = cw;
-    base.height = ch;
-    const bctx = base.getContext('2d');
-    if (!bctx) return;
-    const img = bctx.createImageData(cw, ch);
-    img.data.set(paintCells(cls, cw, ch));
-    bctx.putImageData(img, 0, 0);
-    this.base = base;
-    this.cls = cls;
-    this.cw = cw;
-    this.ch = ch;
+  private sampleBase(w: number, h: number, key: string): void {
+    this.interval = cellSize(w, h);
+    this.cw = Math.ceil(w / this.interval);
+    this.ch = Math.ceil(h / this.interval);
+    this.baseView = { ...this.v };
+    this.heights = sampleHeights(this.heightAt, this.baseView, this.cw, this.ch, this.interval, this.spec.terrainBounds ?? this.spec.bounds);
+    this.cls = null;
+    this.sampledLv = NaN;
     this.baseKey = key;
   }
 
-  private clsAtPx(x: number, y: number): number {
-    if (!this.cls) return CELL.deep;
-    const i = Math.min(this.cw - 1, Math.max(0, Math.floor(x / CELL_PX)));
-    const j = Math.min(this.ch - 1, Math.max(0, Math.floor(y / CELL_PX)));
-    return this.cls[j * this.cw + i];
+  private buildBase(w: number, h: number): void {
+    if (!this.cls || !this.heights) return;
+    const cls = this.cls, heights = this.heights, cw = this.cw, ch = this.ch, interval = this.interval;
+    const base = this.base ?? document.createElement('canvas');
+    const raster = this.raster ?? document.createElement('canvas');
+    const mask = this.mask ?? document.createElement('canvas');
+    const relief = this.relief ?? document.createElement('canvas');
+    for (const cv of [base, relief]) { if (cv.width !== w) cv.width = w; if (cv.height !== h) cv.height = h; }
+    for (const cv of [raster, mask]) { if (cv.width !== cw) cv.width = cw; if (cv.height !== ch) cv.height = ch; }
+    const ctx = base.getContext('2d');
+    const rctx = raster.getContext('2d');
+    const mctx = mask.getContext('2d');
+    const lctx = relief.getContext('2d');
+    if (!ctx || !rctx || !mctx || !lctx) return;
+    lctx.clearRect(0, 0, w, h);
+    const image = rctx.createImageData(cw, ch);
+    image.data.set(styledPixels(cls, heights, cw, ch, this.baseView, interval));
+    rctx.putImageData(image, 0, 0);
+    const land = mctx.createImageData(cw, ch);
+    for (let i = 0; i < cls.length; i++) if (cls[i] === CELL.land) land.data[i * 4 + 3] = 255;
+    mctx.putImageData(land, 0, 0);
+    chartArt.paper(ctx, w, h);
+    ctx.globalAlpha = .96;
+    // 색의 경계만 보간한다. 수심 분류·육지 마스크는 원본 표본 그대로다.
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'medium';
+    ctx.drawImage(raster, 0, 0, cw * interval, ch * interval);
+    ctx.globalAlpha = 1;
+    // 높고 충분히 넓은 곳에 자연 삽화만 제한하여 배치한다.
+    const zoom = this.baseView.k / fitView(this.spec.bounds, w, h).k;
+    const step = zoom >= 4 ? 49 : zoom >= 2 ? 60 : 76;
+    const at = (x: number, y: number): { h: number; c: number } => {
+      const i = Math.floor(x / interval), j = Math.floor(y / interval);
+      if (i < 0 || j < 0 || i >= cw || j >= ch) return { h: NaN, c: UNKNOWN_CELL };
+      const n = j * cw + i;
+      return { h: heights[n], c: cls[n] };
+    };
+    for (let y = step * .65; y < h; y += step) for (let x = step * .5; x < w; x += step) {
+      const jitter = (Math.sin(x * 17 + y * 25) * 43758.5453) % 1;
+      const px = x + jitter * 14, py = y + jitter * 10;
+      const { h: elev, c } = at(px, py);
+      if (c !== CELL.land || elev < 8) continue;
+      const width = elev > 28 ? (zoom >= 2 ? 50 : 43) : (zoom >= 2 ? 34 : 28);
+      if ([[-width * .45, -width * .2], [width * .45, -width * .2], [0, -width * .6]].some(([dx, dy]) => at(px + dx, py + dy).c !== CELL.land)) continue;
+      chartArt.relief(lctx, elev > 28 ? 'ridge' : elev > 15 ? 'pine' : 'rocks', px, py, width, true);
+    }
+    for (const l of this.spec.labels) {
+      if (l.kind !== 'island' || !this.records.visited?.has(labelId(l))) continue;
+      const [x, y] = toPx(this.baseView, l.x, l.z);
+      if (at(x, y).c === CELL.land) chartArt.relief(lctx, 'pine', x, y - 12, 34, false);
+    }
+    // 지형에 근거한 선착장 주변의 어촌 장식도 육지 마스크 밖에서는 절대 그리지 않는다.
+    if (zoom >= 2) for (const p of this.spec.piers) {
+      const [x, y] = toPx(this.baseView, p.x0, p.z0);
+      if (at(x, y).c === CELL.land) chartArt.relief(lctx, 'village', x, y, 32, true);
+    }
+    lctx.globalCompositeOperation = 'destination-in';
+    lctx.imageSmoothingEnabled = false;
+    lctx.drawImage(mask, 0, 0, cw * interval, ch * interval);
+    lctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(relief, 0, 0);
+    // 방위선은 고지도의 장식이다. 깊은 바다 마스크에서만 보이며 실제 항로와 무관하다.
+    for (let i = 0; i < cls.length; i++) land.data[i * 4 + 3] = cls[i] === CELL.deep ? 255 : 0;
+    mctx.putImageData(land, 0, 0);
+    lctx.clearRect(0, 0, w, h);
+    const cx = w * .77, cy = h * .72, r = Math.hypot(w, h);
+    lctx.strokeStyle = 'rgba(109,77,40,.17)';
+    lctx.lineWidth = .7;
+    lctx.beginPath();
+    for (let n = 0; n < 12; n++) {
+      const a = n * Math.PI / 12, dx = Math.cos(a) * r, dy = Math.sin(a) * r;
+      lctx.moveTo(cx - dx, cy - dy); lctx.lineTo(cx + dx, cy + dy);
+    }
+    lctx.stroke();
+    lctx.globalCompositeOperation = 'destination-in';
+    lctx.drawImage(mask, 0, 0, cw * interval, ch * interval);
+    lctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(relief, 0, 0);
+    chartArt.paperTexture(ctx, w, h);
+    this.base = base; this.raster = raster; this.mask = mask; this.relief = relief;
+    this.decorativeDirty = false;
   }
 
   private drawOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, now: MapNow | null): void {
     const P = (x: number, z: number): XZ => this.toPx(x, z);
-
-    // 깊은 바다의 물결 줄(판화 느낌)
-    ctx.strokeStyle = C.hatch;
-    ctx.lineWidth = 1;
-    for (let y = 12, r = 0; y < h - 6; y += 14, r++) {
-      ctx.beginPath();
-      let pen = false;
-      for (let x = 6; x < w - 6; x += 6) {
-        const yy = y + Math.sin(x / 13 + r) * 1.5;
-        if (this.clsAtPx(x, yy) === CELL.deep) {
-          if (!pen) ctx.moveTo(x, yy);
-          else ctx.lineTo(x, yy);
-          pen = true;
-        } else pen = false;
-      }
-      ctx.stroke();
+    const visible = (x: number, y: number): boolean => x >= 1 && x <= w - 1 && y >= 1 && y <= h - 1;
+    const selected = (kind: SeaSelection['kind'], id: string): boolean => this.selection?.kind === kind && this.selection.id === id;
+    const haloText = (text: string, x: number, y: number, size: number, color: string = C.ink): void => {
+      ctx.font = `600 ${size}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.strokeStyle = C.halo;
+      ctx.strokeText(text, x, y); ctx.fillStyle = color; ctx.fillText(text, x, y);
+    };
+    const ring = (x: number, y: number, r: number, color: string, dash: number[] = []): void => {
+      ctx.setLineDash(dash); ctx.strokeStyle = color; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+    };
+    const line = (x: number, y: number, a: number, b: number): void => {
+      ctx.strokeStyle = C.ink; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(a, b); ctx.stroke();
+    };
+    const anchor = (x: number, y: number): void => {
+      ctx.fillStyle = C.ink; ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fill();
+    };
+    const sb = scaleBar(this.v.k, Math.min(w * .24, 130));
+    const side = w < 620 ? 75 : 90;
+    const detail = this.canvas.ownerDocument?.getElementById('mapSelection');
+    const scaleTop = w < 620 && !!detail && !detail.hidden;
+    const reserves = [{ x: w - side - 5, y: 4, w: side, h: side }, { x: 5, y: scaleTop ? 4 : h - 40, w: Math.max(sb.px + 24, 100), h: 36 }];
+    if (detail && !detail.hidden) {
+      const r = this.canvas.getBoundingClientRect(), p = detail.getBoundingClientRect();
+      if (p.width && p.height && getComputedStyle(detail).visibility !== 'hidden')
+        reserves.push({ x: p.left - r.left, y: p.top - r.top, w: p.width, h: p.height });
     }
-
-    // 테두리
-    ctx.strokeStyle = C.edge;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(1.5, 1.5, w - 3, h - 3);
-
-    // 모래톱 자리: 점선 고리(드러나 있어도 자리를 알 수 있게)
-    ctx.setLineDash([4, 4]);
-    ctx.strokeStyle = C.ring;
-    ctx.lineWidth = 1.6;
+    const pinReserved: XZ[] = [];
+    let player: XZ | null = null, outside = false;
+    if (now) {
+      const [x, y] = P(now.x, now.z), m = 16;
+      outside = x < m || x > w - m || y < m || y > h - m;
+      player = [clamp(x, m, w - m), clamp(y, m, h - m)];
+      pinReserved.push(player);
+      reserves.push({ x: player[0] - 17, y: player[1] - 21, w: 34, h: outside ? 65 : 45 });
+    }
+    this.hits = [];
+    chartArt.ornaments(ctx, w, h);
+    // 모래톱이 물에 잠겨도 실제 기준 위치를 점선으로 표시한다.
     for (const b of this.spec.bars) {
       const [x, y] = P(b.x, b.z);
-      ctx.beginPath();
-      ctx.arc(x, y, 13, 0, Math.PI * 2);
-      ctx.stroke();
+      if (!visible(x, y)) continue;
+      ring(x, y, 13, selected('bar', b.id) ? C.selected : C.ring, [4, 4]);
+      if (this.records.bars?.has(b.id)) chartArt.marker(ctx, 'stamp', x + 14, y - 12, 17);
+      this.hits.push({ kind: 'bar', id: b.id, x, y, ax: x, ay: y, r: 18 });
+      reserves.push({ x: x - 13, y: y - 13, w: 26, h: 26 });
     }
-    ctx.setLineDash([]);
-
-    // 선착장
-    ctx.strokeStyle = C.ink;
-    ctx.lineWidth = 3;
-    ctx.lineCap = 'round';
+    // 선착장은 정의된 양 끝점으로만 그린다.
     for (const p of this.spec.piers) {
-      const [a, b] = P(p.x0, p.z0);
-      const [c, d] = P(p.x1, p.z1);
-      ctx.beginPath();
-      ctx.moveTo(a, b);
-      ctx.lineTo(c, d);
-      ctx.stroke();
+      const [x, y] = P(p.x0, p.z0), [a, b] = P(p.x1, p.z1);
+      ctx.lineCap = 'round'; ctx.strokeStyle = C.halo; ctx.lineWidth = 4.5;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(a, b); ctx.stroke();
+      ctx.strokeStyle = '#745032'; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.lineCap = 'butt';
     }
-    ctx.lineCap = 'butt';
-
-    // 관측 지점: 번호가 든 마름모(첫 그리기와 리사이즈 뒤에도 가운데 정렬이 맞도록 먼저 정한다)
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineJoin = 'round';
+    const labelReqs: LabelReq[] = [];
+    const labelInfo: Array<{ req: LabelReq; label: MapLabel; size: number }> = [];
+    // 관측 핀 앵커는 그대로, 핀 몸체를 옮겨 플레이어 및 다른 핀과 충돌을 줄인다.
     this.spec.spots.forEach((s, i) => {
-      const [x, y] = P(s.x, s.z);
-      ctx.beginPath();
-      ctx.moveTo(x, y - 10);
-      ctx.lineTo(x + 10, y);
-      ctx.lineTo(x, y + 10);
-      ctx.lineTo(x - 10, y);
-      ctx.closePath();
-      ctx.fillStyle = C.spot;
-      ctx.fill();
-      ctx.strokeStyle = '#fff8ea';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.fillStyle = '#fff8ea';
-      ctx.font = `12px ${FONT}`;
-      ctx.fillText(String(i + 1), x, y + 0.5);
+      const [ax, ay] = P(s.x, s.z);
+      if (!visible(ax, ay)) return;
+      const [x, centerY] = displacedAnchor(ax, ay - 15, w, h - 12, pinReserved, 20);
+      const y = centerY + 15;
+      pinReserved.push([x, centerY]);
+      if (x !== ax || y !== ay) { line(ax, ay, x, y); anchor(ax, ay); }
+      if (selected('spot', s.id)) ring(x, y - 16, 17, C.selected);
+      chartArt.marker(ctx, 'pin', x, y, 30);
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = C.ink; ctx.font = `700 12px ${FONT}`;
+      ctx.fillText(String(i + 1), x, y - 20);
+      const record = this.records.spots?.get(s.id);
+      if (record) {
+        const symbol = record === 'both' ? '✓' : record === 'low' ? MAP_T.recordLow : MAP_T.recordHigh;
+        ctx.fillStyle = C.paper;
+        ctx.beginPath(); ctx.arc(x + 11, y - 9, 8, 0, Math.PI * 2); ctx.fill();
+        haloText(symbol, x + 11, y - 8.5, 10, C.stamp);
+      }
+      this.hits.push({ kind: 'spot', id: s.id, x, y: y - 13, ax, ay, r: 22 });
+      reserves.push({ x: x - 18, y: y - 35, w: 38, h: 40 });
     });
-
-    // 이름: 종이색 테두리를 둘러 읽기 쉽게
+    // 조작 버튼과 나침반의 실제 화면 자리도 지명 후보 제외 영역으로 둔다.
+    const controls = this.canvas.parentElement?.querySelectorAll<HTMLElement>('button');
+    if (controls?.length && this.canvas.getBoundingClientRect) {
+      const r = this.canvas.getBoundingClientRect();
+      for (const button of controls) {
+        const b = button.getBoundingClientRect();
+        if (b.width && b.height) reserves.push({ x: b.left - r.left - 2, y: b.top - r.top - 2, w: b.width + 4, h: b.height + 4 });
+      }
+    }
     for (const l of this.spec.labels) {
       const [x, y] = P(l.x, l.z);
-      const fontSize = l.kind === 'bar' ? 13 : 16;
-      ctx.font = `${fontSize}px ${FONT}`;
-      // 캔버스가 좁아도 가장자리의 섬 이름이 잘리지 않도록 글자 폭과 높이를 반영한다.
-      const maxWidth = Math.max(1, w - 12);
-      const halfText = Math.min(maxWidth, ctx.measureText(l.name).width) / 2;
-      const labelX = Math.min(w - 6 - halfText, Math.max(6 + halfText, x));
-      const labelY = Math.min(h - fontSize / 2 - 4, Math.max(fontSize / 2 + 4, y));
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = C.halo;
-      ctx.strokeText(l.name, labelX, labelY, maxWidth);
-      ctx.fillStyle = C.ink;
-      ctx.fillText(l.name, labelX, labelY, maxWidth);
+      if (!visible(x, y)) continue;
+      const id = labelId(l), sel = selected('label', id);
+      const important = sel || l.kind === 'bar' || ['daeijak', 'soijak', 'seungbong', 'mokseom-road'].includes(id);
+      const size = important ? (w < 600 ? 15 : 18) : (w < 600 ? 13 : 15);
+      const visited = this.records.visited?.has(id);
+      const name = visited ? `${l.name} ✓` : l.name;
+      ctx.font = `600 ${size}px ${FONT}`;
+      const width = Math.min(w - 8, Math.ceil(ctx.measureText(name).width + 6));
+      const req: LabelReq = { id, x, y, r: 12, w: width, h: size + 5, centered: l.kind === 'island', wide: true, prio: sel ? 0 : important ? 1 : 2 };
+      labelReqs.push(req); labelInfo.push({ req, label: l, size });
+      this.hits.push({ kind: 'label', id, x, y, ax: x, ay: y, r: 18 });
+      if (sel) ring(x, y, 8, C.selected);
     }
-
-    // 지금 자리(배 또는 걷는 사람): 가장자리 밖이면 가장자리에 붙인다
-    if (now) {
-      let [x, y] = P(now.x, now.z);
-      const m = 14;
-      const outside = x < m || x > w - m || y < m || y > h - m;
-      x = Math.min(w - m, Math.max(m, x));
-      y = Math.min(h - m, Math.max(m, y));
-      ctx.save();
-      ctx.translate(x, y);
-      if (now.walking) {
-        ctx.beginPath();
-        ctx.arc(0, 0, 6, 0, Math.PI * 2);
-        ctx.fillStyle = C.boat;
-        ctx.fill();
-        ctx.strokeStyle = '#fff8ea';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-      } else {
-        // 위쪽(북)을 향한 쐐기를 진행 방향 (sin h, cos h)로 돌린다: 캔버스 회전은 시계 방향이므로 π − h
-        ctx.rotate(Math.PI - now.h);
-        ctx.beginPath();
-        ctx.moveTo(0, -11);
-        ctx.lineTo(7, 8);
-        ctx.lineTo(0, 4);
-        ctx.lineTo(-7, 8);
-        ctx.closePath();
-        ctx.fillStyle = C.boat;
-        ctx.fill();
-        ctx.strokeStyle = '#fff8ea';
-        ctx.lineWidth = 2;
-        ctx.stroke();
+    // 배치 가능한 지명은 인출선으로 앵커에 연결; 공간 부족 시 목록으로 접근 가능.
+    for (const pos of placeLabels(labelReqs, w, h, 3, reserves)) {
+      const item = labelInfo.find((i) => i.req.id === pos.id);
+      if (!item) continue;
+      const { req, label, size } = item;
+      const x = pos.x + req.w / 2, y = pos.y + req.h / 2;
+      if (!near(x, y, req.x, req.y, 4)) {
+        // 풀등의 경우 별도 고리와 중복 앵커를 최소화한다.
+        line(req.x, req.y, x, y); anchor(req.x, req.y);
       }
-      ctx.restore();
+      const name = this.records.visited?.has(req.id) ? `${label.name} ✓` : label.name;
+      haloText(name, x, y, size, selected('label', req.id) ? C.selected : C.ink);
+      const hit = this.hits.find((h) => h.kind === 'label' && h.id === req.id);
+      if (hit) { hit.x = x; hit.y = y; hit.box = { x: pos.x, y: pos.y, w: req.w, h: req.h }; }
+    }
+    // 최상위 현재 위치와 범위 밖 안내. 물때와 지도 선택과는 무관한 실제 위치다.
+    if (player && now) {
+      const [x, y] = player;
+      ctx.fillStyle = '#f9ebcbdd';
+      ctx.beginPath(); ctx.arc(x, y, 12, 0, Math.PI * 2); ctx.fill();
+      chartArt.marker(ctx, now.walking ? 'walker' : 'boat', x, y, 26, now.walking ? 0 : Math.PI - now.h);
       if (outside) {
         const ol = outsideLabelLayout(x, y, w, h);
-        ctx.font = `12px ${FONT}`;
-        ctx.textAlign = ol.align;
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = C.halo;
-        ctx.strokeText(MAP_T.outside, ol.x, ol.y);
-        ctx.fillStyle = C.ink;
-        ctx.fillText(MAP_T.outside, ol.x, ol.y);
-        ctx.textAlign = 'center';
+        ctx.font = `600 12px ${FONT}`; ctx.textAlign = ol.align; ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3; ctx.strokeStyle = C.halo;
+        const text = inBounds(this.spec.terrainBounds ?? this.spec.bounds, now.x, now.z) ? MAP_T.screenOutside : MAP_T.outside;
+        ctx.strokeText(text, ol.x, ol.y); ctx.fillStyle = C.ink; ctx.fillText(text, ol.x, ol.y);
       }
     }
-
-    // 방위표(북)
-    const cx = w - 26;
-    const cy = 30;
-    ctx.fillStyle = C.ink;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - 15);
-    ctx.lineTo(cx + 6, cy + 5);
-    ctx.lineTo(cx, cy + 1);
-    ctx.lineTo(cx - 6, cy + 5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.font = `14px ${FONT}`;
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = C.halo;
-    ctx.strokeText(MAP_T.north, cx, cy + 18);
-    ctx.fillText(MAP_T.north, cx, cy + 18);
-
-    // 축척 막대(게임 m)
-    const sb = scaleBar(this.view.k, Math.min(w * 0.28, 140));
-    const bx = 14;
-    const by = h - 16;
-    ctx.strokeStyle = C.ink;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(bx, by - 5);
-    ctx.lineTo(bx, by);
-    ctx.lineTo(bx + sb.px, by);
-    ctx.lineTo(bx + sb.px, by - 5);
-    ctx.stroke();
-    ctx.textAlign = 'left';
-    ctx.font = `13px ${FONT}`;
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = C.halo;
-    ctx.strokeText(MAP_T.scale(sb.m), bx, by - 13);
-    ctx.fillStyle = C.ink;
-    ctx.fillText(MAP_T.scale(sb.m), bx, by - 13);
-    ctx.textAlign = 'center';
+    const bx = 13, by = scaleTop ? 32 : h - 14;
+    ctx.strokeStyle = C.ink; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(bx, by - 5); ctx.lineTo(bx, by); ctx.lineTo(bx + sb.px, by); ctx.lineTo(bx + sb.px, by - 5); ctx.stroke();
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = `600 12px ${FONT}`;
+    ctx.strokeStyle = C.halo; ctx.lineWidth = 3; ctx.strokeText(MAP_T.scale(sb.m), bx, by - 13);
+    ctx.fillStyle = C.ink; ctx.fillText(MAP_T.scale(sb.m), bx, by - 13);
   }
 }
 

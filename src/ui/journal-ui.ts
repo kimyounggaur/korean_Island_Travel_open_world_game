@@ -19,7 +19,7 @@ export { esc };
 function slot(rec: PhotoView | null, label: string): string {
   const safe = esc(label);
   return rec
-    ? `<div class="slot"><img src="${esc(rec.url)}" alt="${esc(JT.photoAlt(label))}"><span>${safe} · ${esc(rec.clock)} · ${fmtLevel(rec.level)}</span></div>`
+    ? `<div class="slot" data-record-id="${esc(rec.id)}" tabindex="-1"><img src="${esc(rec.url)}" alt="${esc(JT.photoAlt(label))}"><span>${safe} · ${esc(rec.clock)} · ${fmtLevel(rec.level)}</span></div>`
     : `<div class="slot">${JT.slotEmpty(safe)}</div>`;
 }
 
@@ -110,25 +110,48 @@ export class JournalUi {
     this.cancelClearTimer();
     this.armed = false;
     const j = this.journal;
-    let h = `<h3>${JT.stampsH}</h3>`;
+    let h = `<h3 tabindex="-1">${JT.stampsH}</h3>`;
     const stamps = j.stamps.all();
     h += stamps.length
-      ? `<div class="stamps">${stamps.map((s) => `<div class="stamp">${esc(s.title)}<small>${esc(JT.stampMeta(s.clock, fmtLevel(s.level)))}</small></div>`).join('')}</div>`
+      ? `<div class="stamps">${stamps.map((s) => `<div class="stamp" data-record-id="${esc(s.id)}" tabindex="-1">${esc(s.title)}<small>${esc(JT.stampMeta(s.clock, fmtLevel(s.level)))}</small></div>`).join('')}</div>`
       : `<p>${JT.stampsEmpty}</p>`;
     let quizShown = false;
-    for (const v of this.vps()) {
+    const vps = this.vps();
+    const currentIds = new Set(vps.map((v) => v.id));
+    // 다른 권역에서 저장한 짝 사진도 검색 결과에 나오므로 유효한 기록의 진입점을 함께 유지한다.
+    const allVps = [...vps, ...j.pairedIds.filter((id) => !currentIds.has(id)).map((id) => ({ id, name: id }))];
+    for (const v of allVps) {
       const p = j.pair(v.id);
-      h += `<h3>${esc(JT.pairH(v.name))}</h3><div class="pair">${slot(p.low, JT.low)}${slot(p.high, JT.high)}</div>`;
+      h += `<h3 data-spot-id="${esc(v.id)}" tabindex="-1">${esc(JT.pairH(v.name))}</h3><div class="pair">${slot(p.low, JT.low)}${slot(p.high, JT.high)}</div>`;
       if (p.low && p.high && !quizShown) {
         quizShown = true;
         h += this.quizHtml(p.low, p.high);
       }
     }
     h += `<h3>${JT.albumH}</h3>`;
-    h += j.album.length ? `<div class="grid">${j.album.map((f) => `<img src="${esc(f.url)}" alt="${esc(JT.photoAlt(f.clock))}">`).join('')}</div>` : `<p>${JT.albumEmpty}</p>`;
+    h += j.album.length ? `<div class="grid">${j.album.map((f) => `<img data-record-id="${esc(f.id)}" tabindex="-1" src="${esc(f.url)}" alt="${esc(JT.photoAlt(f.clock))}">`).join('')}</div>` : `<p>${JT.albumEmpty}</p>`;
     h += `<p class="small" style="margin-top:16px">${JT.storage}</p>`;
     h += `<button class="btn" id="jClear" type="button" style="width:100%;margin-top:8px">${JT.clear}</button>`;
     this.body.innerHTML = h;
+  }
+
+  /** 검색 결과의 사진 또는 도장으로 이동한다. 지워진 기록이면 첫 제목을 보여 준다. */
+  focusRecord(id: string): boolean {
+    return this.focusEntry('recordId', '[data-record-id]', id);
+  }
+
+  /** 해도에서 선택한 관측 지점의 물때 짝으로 이동한다. */
+  focusSpot(id: string): boolean {
+    return this.focusEntry('spotId', '[data-spot-id]', id);
+  }
+
+  private focusEntry(key: 'recordId' | 'spotId', selector: string, id: string): boolean {
+    // id는 검색·저장된 자료에서 오므로 CSS 선택자에 삽입하지 않는다.
+    const entry = Array.from(this.body.querySelectorAll<HTMLElement>(selector)).find((el) => el.dataset[key] === id);
+    const target = entry ?? this.body.querySelector<HTMLElement>('h3');
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'center', behavior: 'auto' });
+    return !!entry;
   }
 
   private quizHtml(low: PhotoView, high: PhotoView): string {

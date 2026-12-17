@@ -169,7 +169,8 @@ async function sandAround(page: Page, x: number, z: number, r: number): Promise<
       if (w <= 0 || h <= 0) return 0;
       const d = cv.getContext('2d')!.getImageData(x0, y0, w, h).data;
       let n = 0;
-      for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - 238) < 7 && Math.abs(d[i + 1] - 216) < 7 && Math.abs(d[i + 2] - 152) < 7) n++;
+      for (let i = 0; i < d.length; i += 4) // 모래 색(고지도 리마스터 뒤의 칠 색 225,188,114; 공통 칠 규칙을 따른다)
+      if (Math.abs(d[i] - 225) < 7 && Math.abs(d[i + 1] - 188) < 7 && Math.abs(d[i + 2] - 114) < 7) n++;
       return n;
     },
     [x, z, r],
@@ -433,13 +434,13 @@ test.describe('작은 해도', () => {
     await page.locator('#miniMap').click();
     await expect(page.locator('#seaMap')).toHaveClass(/open/);
     await expect(page.locator('#miniMap')).toBeHidden(); // 시트가 열려 있는 동안은 가려진다
-    await page.locator('#seaMap .x').click();
+    await page.getByRole('button', { name: '해도 닫기' }).click();
     await expect(page.locator('#seaMap')).not.toHaveClass(/open/);
     await expect(page.locator('#miniMap')).toBeVisible();
 
     await page.locator('#bMap').click(); // 해도 단추는 그대로
     await expect(page.locator('#seaMap')).toHaveClass(/open/);
-    await page.locator('#seaMap .x').click();
+    await page.getByRole('button', { name: '해도 닫기' }).click();
     await expect(page.locator('#seaMap')).not.toHaveClass(/open/);
 
     if (info.project.name === 'desktop') {

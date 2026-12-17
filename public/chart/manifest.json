@@ -1,0 +1,144 @@
+{
+  "version": "1.0.0",
+  "artSource": "Original ImageGen art; no geographic data",
+  "files": {
+    "paper-grain.webp": {
+      "width": 512,
+      "height": 512
+    },
+    "ijak-relief.webp": {
+      "width": 1024,
+      "height": 1024
+    },
+    "voyage-markers.webp": {
+      "width": 512,
+      "height": 512
+    },
+    "chart-ornaments.webp": {
+      "width": 512,
+      "height": 256
+    }
+  },
+  "sprites": {
+    "pine": {
+      "file": "ijak-relief.webp",
+      "rect": [
+        20,
+        33,
+        300,
+        275
+      ],
+      "anchor": "bottom-center"
+    },
+    "ridge": {
+      "file": "ijak-relief.webp",
+      "rect": [
+        361,
+        86,
+        300,
+        168
+      ],
+      "anchor": "bottom-center"
+    },
+    "village": {
+      "file": "ijak-relief.webp",
+      "rect": [
+        702,
+        76,
+        300,
+        188
+      ],
+      "anchor": "bottom-center"
+    },
+    "rocks": {
+      "file": "ijak-relief.webp",
+      "rect": [
+        20,
+        407,
+        300,
+        208
+      ],
+      "anchor": "bottom-center"
+    },
+    "pier": {
+      "file": "ijak-relief.webp",
+      "rect": [
+        361,
+        405,
+        300,
+        213
+      ],
+      "anchor": "bottom-center"
+    },
+    "boat": {
+      "file": "voyage-markers.webp",
+      "rect": [
+        51,
+        48,
+        68,
+        160
+      ],
+      "anchor": "center"
+    },
+    "walker": {
+      "file": "voyage-markers.webp",
+      "rect": [
+        216,
+        48,
+        77,
+        160
+      ],
+      "anchor": "center"
+    },
+    "pin": {
+      "file": "voyage-markers.webp",
+      "rect": [
+        372,
+        48,
+        106,
+        160
+      ],
+      "anchor": "tip-center"
+    },
+    "buoy": {
+      "file": "voyage-markers.webp",
+      "rect": [
+        42,
+        304,
+        85,
+        160
+      ],
+      "anchor": "center"
+    },
+    "stamp": {
+      "file": "voyage-markers.webp",
+      "rect": [
+        176,
+        304,
+        157,
+        160
+      ],
+      "anchor": "center"
+    },
+    "compass": {
+      "file": "chart-ornaments.webp",
+      "rect": [
+        13,
+        12,
+        229,
+        232
+      ],
+      "anchor": "center"
+    },
+    "corner": {
+      "file": "chart-ornaments.webp",
+      "rect": [
+        268,
+        18,
+        232,
+        220
+      ],
+      "anchor": "center"
+    }
+  }
+}

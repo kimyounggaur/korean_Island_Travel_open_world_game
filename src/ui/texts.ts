@@ -182,6 +182,7 @@ export const STAMP_T = {
   barFound: { title: '풀등 발견', msg: '풀등이 드러났어요! 항해록에 발견 도장이 찍혔어요.' },
   barTop: { title: '풀등 꼭대기에 섬', msg: '풀등 꼭대기에 섰어요.' },
   roadFound: { title: '목섬 바닷길 발견', msg: '목섬 바닷길이 열렸어요! 항해록에 발견 도장이 찍혔어요.' },
+  visit: (name: string): string => `${name} 방문`,
 } as const;
 
 /** 관측 사진기와 물때 짝 사진(photo/flow.ts, photo/kind.ts) */
@@ -229,6 +230,7 @@ export const JOURNAL_T = {
   clear: '기록 지우기',
   clearArmed: '정말 지울까요? 한 번 더 누르면 지워집니다',
   cleared: '항해록을 지웠어요.',
+  recordMissing: '이 기기에서 해당 기록을 찾지 못했어요.',
   /** 기록을 저장할 수 없는 기기(사생활 보호 모드 등)에서 놀이를 시작할 때 */
   memoryNotice: '이 기기에서는 기록을 저장할 수 없어요. 지금 접속해 있는 동안만 기억합니다.',
 } as const;
@@ -264,6 +266,36 @@ export const MAP_T = {
   now: (level: string, rt: number): string => `지금 물 높이 ${level} m · ${rt < 0 ? '물이 빠지는 중' : rt > 0 ? '물이 차오르는 중' : '물이 멈춘 때'}`,
   hint: '물이 빠지면 연한 청록색(얕은 곳)이 넓어지고, 풀등과 목섬 바닷길의 모래가 드러납니다. 점선 고리는 모래톱 자리예요.',
   spotsTitle: '관측 지점',
+  recordLow: '썰', recordHigh: '밀', screenOutside: '(화면 밖)', outsideTerrain: '자료 범위 밖(수심 자료 없음)',
+  /** 전면 해도의 공통 고정 글(index.html) */
+  chartUi: {
+    here: '내 위치', legend: '범례', shape: '물 깊이와 지형', bar: '모래톱 자리',
+    complete: '항해록 기록 완료', placeList: '장소 목록', emptySpots: '이 바다에는 관측 지점이 없습니다.',
+    places: '섬 · 모래톱', emptyPlaces: '표시할 섬 · 모래톱이 없습니다.',
+    warning: '게임 속 가상의 해도 · 실제 항해에 사용할 수 없습니다.',
+    local: '이 바다 열기', grades: '섬 접근 등급', islandList: '섬 목록',
+    search: '해도 통합 검색', close: '해도 닫기', controls: '해도 조작', zoomIn: '해도 확대', zoomOut: '해도 축소',
+    selection: '선택한 장소', closeSelection: '장소 정보 닫기', symbols: '기호 설명',
+    allControls: '인천 전체 해도 조작', allZoomIn: '인천 전체 해도 확대', allZoomOut: '인천 전체 해도 축소',
+    selectedIsland: '선택한 섬', closeIsland: '섬 정보 닫기',
+    expandPlace: '장소 정보 더 보기', collapsePlace: '장소 정보 접기', expandIsland: '섬 정보 더 보기', collapseIsland: '섬 정보 접기',
+  },
+  /** 관측 · 장소 상세 및 항해록 연결 */
+  detail: {
+    complete: '✓ 짝 사진 완성', lowDone: '썰물 촬영', highDone: '밀물 촬영', unshot: '미촬영',
+    found: '✓ 발견 기록 있음', unfound: '발견 기록 없음', visited: '✓ 방문 기록 있음', unvisited: '기록 없음',
+    candidates: '가까운 장소', choose: '보고 싶은 장소를 선택하세요.', chooseMap: '지도에서 장소를 선택하거나 장소 목록을 이용하세요.',
+    low: '썰물', high: '밀물', photoAlt: (name: string): string => `${name} 관측 사진`,
+    absent: '사진 없음', recorded: '촬영 기록 있음',
+    photoMeta: (clock: string, level: string): string => `게임 ${clock} · ${level} m`,
+    delta: (level: string): string => `기록된 수위 차이 ${level} m`,
+    visit: '현장에 다가가 관측 사진을 남겨 보세요.', journal: '항해록 보기', game: '게임으로 돌아가기',
+    unnamed: '이 바다의 지도 장소입니다.', card: '섬 카드 보기',
+    unknownTide: '현장의 관측 사진기로 촬영 가능 물때를 확인하세요.',
+    lowTide: '현재 수위: 썰물 사진 기준 충족', highTide: '현재 수위: 밀물 사진 기준 충족', midTide: '현재 수위: 짝 사진 기준 사이',
+    tide: (now: string, low: string, high: string): string => `${now} · 썰물 ${low} m 이하 / 밀물 ${high} m 이상`,
+    barTide: (lv: string, crest: string, dry: boolean): string => `게임 수위 ${lv} m · 모래톱 꼭대기 ${crest} m ${dry ? '이하' : '보다 높음'}`,
+  },
   note: '게임 속에 그린 가상의 지도예요. 실제 해도가 아니라서 실제 항해나 갯벌 걷기에 쓸 수 없고, 축척은 게임 m입니다.',
   legend: { land: '늘 마른 땅', sand: '지금 드러난 모래', shoal: '배가 걸리는 얕은 곳', mid: '얕은 물', deep: '깊은 물' },
   /** 해도 그림 위에 쓰는 글 */
@@ -288,6 +320,16 @@ export const INC_T = {
   legendArea: '지금 바다(놀이 구역)',
   legendDraft: '확인 전인 섬(등급은 초안)',
   legendBig: '큰 점은 사람이 사는 섬',
+  visitRecorded: '방문 기록 있음',
+  visitMissing: '방문 기록 없음',
+  unaligned: '현재 권역은 인천 전체 지도와 좌표가 연결되지 않았습니다.',
+  playerMissing: '현재 위치 자료가 없습니다.',
+  visitLegend: '청록 보조 고리: 방문 기록 있음',
+  openIslandCard: '섬 카드 보기',
+  noIslandCard: '연결된 섬 카드 없음',
+  nearList: '가까이에 있는 섬',
+  keyboardHelp: '방향키로 지도 이동, + 및 - 키로 확대 및 축소, 0으로 전체 보기. 섬 목록에서 장소를 선택할 수 있습니다.',
+
   legendProposed: '점선 고리: 공식 대표점이 아니라 지형 자료로 대략 정한 자리',
   status: { reviewed: '사람이 확인함', human: '사람이 정함', game: '게임에서 정함', draft: '확인 전(초안)' } as Record<string, string>,
   noPoint: '지도에 점이 없어서 목록에만 있어요.',

@@ -5,7 +5,7 @@
  * Make a portable copy outside dist so the normal web build stays small.
  * Only the current entry bundle, its style sheet and public game data are copied.
  */
-import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, resolve, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -14,7 +14,8 @@ const out = resolve(process.argv[2] ?? '../Incheon_Island_Voyage_Offline.html');
 if (extname(out).toLowerCase() !== '.html') throw Error('저장할 HTML 파일 이름이 필요합니다.');
 const mime = { '.glb': 'model/gltf-binary', '.u16': 'application/octet-stream', '.json': 'application/json', '.webp': 'image/webp' };
 const payload = {};
-for (const folder of ['models', 'terrain', 'rollbook']) {
+for (const folder of ['models', 'terrain', 'rollbook', 'chart']) {
+  if (!existsSync(resolve(dist, folder))) continue;
   for (const name of readdirSync(resolve(dist, folder)).sort()) {
     if (!/^[\w.-]+\.(glb|json|u16|webp)$/.test(name)) continue;
     if (folder === 'terrain' && name.startsWith('practice-sea.')) continue;
@@ -34,7 +35,7 @@ function localFetch(files, nativeFetch) {
     const path = url.pathname.replace(/^\/(?:[A-Za-z]:\/)?/, '');
     const method = (init?.method ?? request?.method ?? 'GET').toUpperCase();
     if (url.origin !== location.origin || url.protocol !== location.protocol ||
-        !/^(models|terrain|rollbook)\//.test(path) || method !== 'GET') {
+        !/^(models|terrain|rollbook|chart)\//.test(path) || method !== 'GET') {
       return nativeFetch(input, init);
     }
     const signal = init?.signal ?? request?.signal;

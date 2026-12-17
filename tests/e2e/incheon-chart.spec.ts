@@ -9,8 +9,9 @@ type Chart = {
   at: (id: string) => [number, number] | null;
   toPx: (x: number, z: number) => [number, number];
   select: (id: string | null, focus?: boolean) => void;
+  setVisited: (ids: ReadonlySet<string>) => void;
 };
-type Iiv = { ready: boolean; incheon: Chart; mapTabs: { current: string } };
+type Iiv = { ready: boolean; incheon: Chart; mapTabs: { current: string }; play: { at: { x: number; z: number } } };
 
 const DAEIJAK = '287201019';
 const MOKSEOM = '인천-옹진-26-05';
@@ -27,8 +28,8 @@ function watchErrors(page: Page): string[] {
   return errors;
 }
 
-async function openAll(page: Page): Promise<void> {
-  await page.goto('/');
+async function openAll(page: Page, path = '/'): Promise<void> {
+  await page.goto(path);
   await page.waitForFunction(() => (window.__iiv as Iiv | undefined)?.ready === true);
   await page.locator('#go').click();
   await expect(page.locator('#start')).toBeHidden();
@@ -37,6 +38,12 @@ async function openAll(page: Page): Promise<void> {
   await page.locator('#mapTabAll').click();
   await expect(page.locator('#incCv')).toBeVisible();
   await page.waitForFunction(() => ((window.__iiv as unknown as Iiv).incheon.size.w ?? 0) > 100);
+}
+
+async function openList(page: Page): Promise<void> {
+  const panel = page.locator('#incListPanel');
+  if (!await panel.evaluate((e) => (e as HTMLDetailsElement).open)) await panel.locator('summary').click();
+  await expect(page.locator('#incList button').first()).toBeVisible();
 }
 
 /** 캔버스 안의 게임 좌표 자리를 화면 눌림 자리(캔버스 왼쪽 위 기준 CSS px)로 */
@@ -61,10 +68,13 @@ async function emptySpot(page: Page): Promise<[number, number]> {
       if (at) dots.push(c.toPx(at[0], at[1]));
     }
     const { w, h } = c.size;
+    const cv = document.getElementById('incCv')!;
+    const r = cv.getBoundingClientRect();
     let best: [number, number] | null = null;
     let bestD = 0;
     for (let y = 12; y <= h - 12; y += 8) {
       for (let x = 12; x <= w - 12; x += 8) {
+        if (document.elementFromPoint(r.left + x, r.top + y) !== cv) continue;
         let d = Infinity;
         for (const [dx, dy] of dots) d = Math.min(d, Math.hypot(dx - x, dy - y));
         if (d > bestD) {
@@ -137,6 +147,7 @@ test('해도에 두 탭이 있고, 인천 전체를 누르면 지도와 목록�
   await expect(page.locator('#incNote')).toContainText('실제와 다르고');
   await expect(page.locator('#incNote')).toContainText('섬 목록: 인천 섬포털 · 공공누리 제1유형 · 2026년 12월 확인');
   await expect(page.locator('#incInfo')).toContainText('점을 누르면');
+  await expect(page.locator('#incSelection')).toBeHidden();
 
   // 그림이 그려졌고(종이색이 아닌 칸이 있다), 캔버스가 화면 폭을 넘지 않는다
   expect(await inkRatio(page)).toBeGreaterThan(0.005);
@@ -159,6 +170,14 @@ test('해도에 두 탭이 있고, 인천 전체를 누르면 지도와 목록�
   await expect(page.locator('#incList .meta', { hasText: '목록에만' })).toHaveCount(29);
   await expect(page.locator('#incList .meta', { hasText: '자리는 제안' })).toHaveCount(3);
   expect(new Set(await page.locator('#incList button').evaluateAll((bs) => bs.map((b) => (b as HTMLElement).dataset.id))).size).toBe(197);
+  // 전체 보기에서 모든 대표점과 제안 자리가 잘리지 않는다. 목록 전용은 그대로 29곳.
+  const extent = await page.evaluate(() => {
+    const c = (window.__iiv as unknown as Iiv).incheon;
+    const ids = [...document.querySelectorAll<HTMLElement>('#incList button[data-id]')].map(b => b.dataset.id!);
+    const pts = ids.flatMap(id => { const at = c.at(id); return at ? [c.toPx(...at)] : []; });
+    return { n: pts.length, outside: pts.filter(([x, y]) => x < 0 || y < 0 || x > c.size.w || y > c.size.h).length };
+  });
+  expect(extent).toEqual({ n: 168, outside: 0 });
 
   await shot(page, `incheon-all-${info.project.name}`);
   expect(errors).toEqual([]);
@@ -184,6 +203,8 @@ test('점을 누르면 이름·등급·확인 여부가 보이고, 목록에서 
   await expect(page.locator('#incList button[aria-current="true"]')).toHaveCount(1);
   expect(await view(page)).toEqual(v0); // 지도에서 누른 것은 보는 자리를 옮기지 않는다
 
+  // 작은 화면에 정보 카드가 겹치지 않도록 닫은 뒤 목섬 선택
+  await page.locator('#incSelectionClose').click();
   // 목섬(③ 물때에 걷는 곳)
   const [mx, mz] = await pxOf(page, MOKSEOM);
   await cv.click({ position: { x: mx, y: mz } });
@@ -200,6 +221,7 @@ test('점을 누르면 이름·등급·확인 여부가 보이고, 목록에서 
 
   // 확인 전(초안) 섬을 목록에서 고르면 그 섬이 가운데로 오고 회색 섬의 설명이 나온다
   await page.locator('#incAll').click();
+  await openList(page);
   const draft = page.locator('#incList button', { hasText: '확인 전(초안)' }).filter({ hasNotText: '목록에만' }).first();
   const id = await draft.getAttribute('data-id');
   await draft.click();
@@ -231,6 +253,7 @@ test('덕적도·소야도·문갑도는 지형 자료로 대략 정한 제안 �
   }
 
   // 덕적도를 목록에서 고르면 그 점이 가운데로 오고, 설명에 제안 자리라고 적힌다
+  await openList(page);
   await page.locator(`#incList button[data-id="${ids.덕적도}"]`).click();
   expect(await selected(page)).toBe(ids.덕적도);
   await expect(page.locator('#incInfo')).toContainText('덕적도');
@@ -243,6 +266,7 @@ test('덕적도·소야도·문갑도는 지형 자료로 대략 정한 제안 �
   await shot(page, `incheon-proposed-${info.project.name}`);
 
   // 공식 대표점이 있는 섬(대이작도)의 설명에는 제안 문구가 없다
+  await openList(page);
   await page.locator(`#incList button[data-id="${DAEIJAK}"]`).click();
   expect(await selected(page)).toBe(DAEIJAK);
   await expect(page.locator('#incInfo')).not.toContainText('지형 자료로 대략 정한 자리');
@@ -252,6 +276,7 @@ test('덕적도·소야도·문갑도는 지형 자료로 대략 정한 제안 �
 test('점이 없는 섬은 목록에서 골라도 지도가 움직이지 않고 목록에만 있다고 알린다', async ({ page }) => {
   await openAll(page);
   const v0 = await view(page);
+  await openList(page);
   const only = page.locator('#incList button', { hasText: '목록에만' }).first();
   const id = await only.getAttribute('data-id');
   await only.click();
@@ -352,6 +377,8 @@ test('화면 크기에 맞게 들어가고(가로 넘침 없음), 단추와 목�
     expect(hereBox.y + hereBox.height).toBeLessThanOrEqual(cvBox.y + cvBox.height + 14);
   }
 
+  // 목록을 펼치면 손가락으로 조작할 수 있다. 닫혔을 때 지도는 최대 영역을 사용한다.
+  await openList(page);
   // 탭, 확대 단추, 목록 칸이 44 px 이상
   for (const sel of ['#mapTabSea', '#mapTabAll', '#incIn', '#incOut', '#incAll', '#incHere', '#incList button']) {
     const bs = await page.locator(sel).first().boundingBox();
@@ -361,6 +388,7 @@ test('화면 크기에 맞게 들어가고(가로 넘침 없음), 단추와 목�
     expect(bs!.x + bs!.width, sel).toBeLessThanOrEqual(vp.width + 0.5);
   }
 
+  await page.locator('#incListPanel summary').click();
   // 키보드: 탭 단추에서 ← 를 누르면 이 바다로 돌아간다(방향키가 배 조종으로 새어 나가지 않는다)
   await page.evaluate(() => {
     const w = window as unknown as { __arrows?: number };
@@ -415,4 +443,60 @@ test('화면 크기에 맞게 들어가고(가로 넘침 없음), 단추와 목�
   });
 
   await shot(page, `incheon-layout-${info.project.name}`);
+});
+
+
+test('캔버스 키보드와 내 위치, 방문 기록 카드가 서로 독립적이다', async ({ page }) => {
+  await openAll(page);
+  const cv = page.locator('#incCv');
+  const base = await view(page);
+  await cv.focus();
+  await page.keyboard.press('+');
+  expect((await view(page)).k / base.k).toBeCloseTo(1.8, 4);
+  const before = await view(page);
+  await page.keyboard.press('ArrowLeft');
+  expect((await view(page)).ox).toBeGreaterThan(before.ox + 1);
+  await page.keyboard.press('0');
+  expect(await view(page)).toEqual(base);
+
+  await page.locator('#incPlayer').click();
+  const result = await page.evaluate(() => {
+    const q = window.__iiv as unknown as Iiv;
+    return { center: [q.incheon.size.w / 2, q.incheon.size.h / 2], pos: q.incheon.toPx(q.play.at.x, q.play.at.z) };
+  });
+  expect(result.pos[0]).toBeCloseTo(result.center[0], 1);
+  expect(result.pos[1]).toBeCloseTo(result.center[1], 1);
+
+  await openList(page);
+  await page.locator(`#incList button[data-id="${DAEIJAK}"]`).click();
+  await expect(page.locator('#incInfo')).toContainText('방문 기록 없음');
+  await expect(page.locator('#incInfo button[data-card]')).toHaveAttribute('data-card', 'daeijak');
+  // 렌더링의 상태 적용 시험: 실제 방문 도장 생성 여부는 별도 기록 흐름 시험에 맡긴다.
+  await page.evaluate((id) => (window.__iiv as unknown as Iiv).incheon.setVisited(new Set([id])), DAEIJAK);
+  await expect(page.locator('#incInfo')).toContainText('방문 기록 있음');
+  await expect(page.locator(`#incList button[data-id="${DAEIJAK}"]`)).toContainText('방문 기록 있음');
+  await page.evaluate(() => (window.__iiv as unknown as Iiv).incheon.setVisited(new Set()));
+  await expect(page.locator('#incInfo')).toContainText('방문 기록 없음');
+  await expect(page.locator(`#incList button[data-id="${DAEIJAK}"]`)).not.toContainText('방문 기록 있음');
+  await page.locator('#incInfo button[data-card]').click();
+  await expect(page.locator('#islandCard')).toHaveClass(/open/);
+  await page.locator('#islandCard [data-close]').click();
+  expect(await selected(page)).toBe(DAEIJAK);
+});
+
+test('기준 원점이 없는 연습 권역에서 전체 해도의 가짜 위치를 표시하지 않는다', async ({ page }) => {
+  await openAll(page, '/?terrain=practice-sea');
+  await expect(page.locator('#incHere')).toBeDisabled();
+  await expect(page.locator('#incPlayer')).toBeDisabled();
+  await expect(page.locator('#incLegend')).toContainText('좌표가 연결되지 않았습니다.');
+  await expect(page.locator('#incList li')).toHaveCount(197);
+  const base = await view(page);
+  await page.evaluate(() => {
+    const c = (window.__iiv as unknown as { incheon: { fitHereView: () => void; fitPlayerView: () => void } }).incheon;
+    c.fitHereView();
+    c.fitPlayerView();
+  });
+  expect(await view(page)).toEqual(base);
+  await page.locator('#incLocal').click();
+  await expect(page.locator('#mapTabSea')).toHaveAttribute('aria-selected', 'true');
 });

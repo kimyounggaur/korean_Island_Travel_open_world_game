@@ -18,7 +18,7 @@ type Iiv = {
   toaster: { clear: () => void };
   setGuideElapsed: (s: number) => void;
   guide: { has: (id: string) => boolean };
-  mapSheet: { toPx: (x: number, z: number) => [number, number] };
+  mapSheet: { toPx: (x: number, z: number) => [number, number]; ui: { cellAt: (x: number, z: number) => number | undefined } };
   startShiftH: number;
   play: {
     mode: 'boat' | 'walk';
@@ -320,8 +320,8 @@ test.describe('처음 10분의 흐름', () => {
 });
 
 test.describe('해도', () => {
-  /** 풀등 가운데 둘레(css px 반지름 r)에서 '드러난 모래' 색 픽셀 수 */
-  async function sandNearBar(page: Page, r: number): Promise<number> {
+  /** 풀등 둘레의 실제 해도 픽셀과 지형 분류. 양피지 질감으로 RGB가 변하므로 고정색 기준은 쓰지 않는다. */
+  async function sampleNearBar(page: Page, r: number): Promise<{ cell: number | undefined; px: number[] }> {
     return page.evaluate((rad) => {
       const q = window.__iiv as unknown as Iiv;
       const cv = document.getElementById('mapCv') as HTMLCanvasElement;
@@ -332,9 +332,7 @@ test.describe('해도', () => {
       const w = Math.min(cv.width - x0, Math.ceil(rad * 2 * k));
       const h = Math.min(cv.height - y0, Math.ceil(rad * 2 * k));
       const d = cv.getContext('2d')!.getImageData(x0, y0, w, h).data;
-      let n = 0;
-      for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - 238) < 7 && Math.abs(d[i + 1] - 216) < 7 && Math.abs(d[i + 2] - 152) < 7) n++;
-      return n;
+      return { cell: q.mapSheet.ui.cellAt(q.bar!.x, q.bar!.z), px: Array.from(d) };
     }, r);
   }
 
@@ -374,19 +372,19 @@ test.describe('해도', () => {
     await page.waitForTimeout(400);
 
     // 물이 높을 때는 풀등 둘레에 드러난 모래가 없다
-    const high = await sandNearBar(page, 30);
-    expect(high).toBeLessThan(15);
+    const high = await sampleNearBar(page, 30);
+    expect(high.cell).toBeLessThan(3); // 물에 잠긴 상태 (CELL.sand = 3)
     await shot(page, `map-high-${info.project.name}`);
 
-    // 배 위치(주황 쐐기)가 지도에 그려진다: 시작 자리 둘레에서 주황색 픽셀
+    // 배의 주황 신호 표시가 지점과 겹치지 않도록 이동될 수 있다. 실제 배의 앵커 둘레에서 주황 픽셀을 확인한다.
     const boatPx = await page.evaluate(() => {
       const q = window.__iiv as unknown as Iiv;
       const cv = document.getElementById('mapCv') as HTMLCanvasElement;
       const k = cv.width / cv.clientWidth;
       const [cx, cy] = q.mapSheet.toPx(q.play.boat.x, q.play.boat.z);
-      const x0 = Math.max(0, Math.floor((cx - 14) * k));
-      const y0 = Math.max(0, Math.floor((cy - 14) * k));
-      const d = cv.getContext('2d')!.getImageData(x0, y0, Math.ceil(28 * k), Math.ceil(28 * k)).data;
+      const x0 = Math.max(0, Math.floor((cx - 50) * k));
+      const y0 = Math.max(0, Math.floor((cy - 50) * k));
+      const d = cv.getContext('2d')!.getImageData(x0, y0, Math.min(cv.width-x0, Math.ceil(100*k)), Math.min(cv.height-y0, Math.ceil(100*k))).data;
       let n = 0;
       for (let i = 0; i < d.length; i += 4) if (d[i] > 235 && Math.abs(d[i + 1] - 106) < 25 && Math.abs(d[i + 2] - 61) < 25) n++;
       return n;
@@ -400,7 +398,14 @@ test.describe('해도', () => {
     });
     await freezeAt(page, tLow);
     await expect(page.locator('#mapNow')).toContainText('지금 물 높이 −');
-    await expect.poll(() => sandNearBar(page, 30), { timeout: 5000 }).toBeGreaterThan(high + 60);
+    await expect.poll(async () => (await sampleNearBar(page, 30)).cell, { timeout: 10000 }).toBe(3);
+    await expect.poll(async () => {
+      const low = await sampleNearBar(page, 30);
+      expect(low.px.length).toBe(high.px.length);
+      let changed = 0;
+      for (let i = 0; i < low.px.length; i += 4) if (Math.hypot(low.px[i] - high.px[i], low.px[i+1] - high.px[i+1], low.px[i+2] - high.px[i+2]) > 25) changed++;
+      return changed / (low.px.length / 4);
+    }, { timeout: 10000 }).toBeGreaterThan(.03);
     await shot(page, `map-low-${info.project.name}`);
 
     // M 키(컴퓨터)와 ✕로 닫는다
@@ -410,7 +415,7 @@ test.describe('해도', () => {
       await page.keyboard.press('KeyM');
       await expect(page.locator('#seaMap')).toHaveClass(/open/);
     }
-    await page.locator('#seaMap .x').click();
+    await page.locator('#seaMap [data-close]').click();
     await expect(page.locator('#seaMap')).not.toHaveClass(/open/);
     expect(errors).toEqual([]);
   });
@@ -420,6 +425,6 @@ test.describe('해도', () => {
     await page.locator('#bMap').click();
     const txt = await page.locator('#seaMap').innerText();
     expect(txt).not.toMatch(/위도|경도|°|\d{4}[-.년]\s?\d{1,2}[-.월]/);
-    expect(txt).toContain('실제 해도가 아니');
+    expect(txt).toContain('실제 항해에 사용할 수 없습니다');
   });
 });

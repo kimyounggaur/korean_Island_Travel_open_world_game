@@ -7,7 +7,7 @@
  * 좌표는 모두 게임 m이고, 축척 막대와 좌표 숫자는 적지 않는다. 계산은 mini-map-view.ts의 순수 함수가 한다.
  * 이 파일은 화면 시험(tests/e2e/minimap.spec.ts)으로 확인한다.
  */
-import { C, FONT, classify, paintCells, type MapSpec } from './sea-map';
+import { MINI_C as C, MINI_FONT as FONT, classify, paintCells, type MapSpec } from './sea-map';
 import { MINI, miniBase, miniFrame, miniKey, miniToPx, northMark, pickLabels, placeLabels, wedgePoints, type MiniBase, type MiniFrame } from './mini-map-view';
 import { MAP_T } from './texts';
 
