@@ -8,6 +8,7 @@ import {
   distToPoly,
   ellipsePoly,
   headingFromBearing,
+  isNoLanding,
   nearestCard,
   pierEnds,
   toGamePlaces,
@@ -135,7 +136,8 @@ describe('파일 두 개(윤곽 옆 원본 → public 복사본)', () => {
   it('위도·경도·날짜가 들어 있지 않다(AGENT_RULES 10)', () => {
     for (const f of ['ijak', 'practice-sea']) {
       const t = read(`public/terrain/${f}.places.json`);
-      expect(t).not.toMatch(/위도|경도|latitude|longitude|\blat\b|\blng\b|\blon\b/i);
+      // '상공경도·하공경도'는 섬 이름이라, 앞에 한글이 붙은 '경도'는 건너뛴다
+      expect(t).not.toMatch(/(?<![가-힣])(위도|경도)|latitude|longitude|\blat\b|\blng\b|\blon\b/i);
       expect(t).not.toMatch(/\d{4}-\d{2}-\d{2}/);
     }
   });
@@ -152,10 +154,12 @@ describe('대이작도 권역의 장소(윤곽의 높이 지형으로 확인)', 
   const LW = -4.03; // 사리 간조
   const DRAFT = 0.7;
 
-  it('이름이 있는 선착장 넷, 관측 지점 셋, 이름표 다섯', () => {
+  it('이름이 있는 선착장 넷, 관측 지점 셋, 이름표 열(섬 아홉 + 풀등)', () => {
     expect(ijak.piers.map((p) => p.name)).toEqual(['대이작 선착장', '큰풀안 부두', '소이작 선착장', '승봉도 선착장']);
     expect(ijak.viewpoints).toHaveLength(3);
-    expect(ijak.labels.map((l) => l.name).sort()).toEqual(['대이작도', '목섬', '소이작도', '승봉도', '풀등'].sort());
+    expect(ijak.labels.map((l) => l.name).sort()).toEqual(
+      ['대이작도', '소이작도', '승봉도', '목섬', '사승봉도', '상공경도', '금도', '하공경도', '벌안(벌도)', '풀등'].sort(),
+    );
   });
 
   it('선착장 뿌리는 뭍(높이 2 m 이상)에, 끝은 사리 만조에 물에 잠기는 곳에 있다', () => {
@@ -226,17 +230,167 @@ describe('대이작도 권역의 장소(윤곽의 높이 지형으로 확인)', 
   });
 
   it('이름표는 제 섬 안쪽(풀등은 모래톱 위)에 있다', () => {
-    const islandOf: Record<string, string> = { 대이작도: 'daeijakdo', 소이작도: 'soijakdo', 승봉도: 'seungbongdo', 목섬: 'mokseom' };
     for (const l of ijak.labels) {
       if (l.kind === 'bar') {
         const pul = ijakOutline.sandbars.find((b) => b.name === l.name)!;
         expect(Math.hypot(l.x - pul.cx, l.z - pul.cz), l.name).toBeLessThan(10);
         continue;
       }
-      const isl = ijakOutline.islands.find((i) => i.id === islandOf[l.name])!;
-      expect(signedDistance(isl.outline, l.x, l.z), l.name).toBeGreaterThan(30);
+      const isl = ijakOutline.islands.find((i) => i.name === l.name);
+      expect(isl, `${l.name} 섬이 윤곽에 있다`).toBeTruthy();
+      expect(signedDistance(isl!.outline, l.x, l.z), l.name).toBeGreaterThan(15);
     }
     expect(ijak.labels.find((l) => l.name === '풀등')!.kind).toBe('bar');
+    // 섬 이름표는 섬마다 하나씩이고, 윤곽의 모든 섬이 이름표를 가진다
+    expect(ijak.labels.filter((l) => l.kind !== 'bar').map((l) => l.name).sort()).toEqual(ijakOutline.islands.map((i) => i.name).sort());
+  });
+});
+
+describe('내리지 않는 구역(noLanding)', () => {
+  const sq = (x0: number, z0: number, x1: number, z1: number): [number, number][] => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+  const zone = (over: Record<string, unknown> = {}) => ({ id: 'z', name: '구역', margin: 200, poly: sq(0, 0, 100, 100), ...over });
+
+  it('검사: noLanding은 없어도 되고, 있으면 id·name·margin·poly를 본다', () => {
+    const b = base();
+    expect(validatePlaces({ ...b, noLanding: [zone()] })).toEqual([]);
+    expect(validatePlaces({ ...b, noLanding: [] })).toEqual([]);
+    expect(validatePlaces({ ...b, noLanding: 'x' as unknown as [] }).join()).toContain('noLanding');
+    expect(validatePlaces({ ...b, noLanding: [zone({ id: ' ' })] }).join()).toContain('id');
+    expect(validatePlaces({ ...b, noLanding: [zone(), zone()] }).join()).toContain('겹칩니다');
+    expect(validatePlaces({ ...b, noLanding: [zone({ name: '' })] }).join()).toContain('name');
+    expect(validatePlaces({ ...b, noLanding: [zone({ margin: 5 })] }).join()).toContain('margin');
+    expect(validatePlaces({ ...b, noLanding: [zone({ margin: 5000 })] }).join()).toContain('margin');
+    expect(validatePlaces({ ...b, noLanding: [zone({ poly: [[0, 0], [1, 1]] })] }).join()).toContain('poly');
+    expect(validatePlaces({ ...b, noLanding: [zone({ poly: [[0, 0], [1, 1], [1, 'x']] })] }).join()).toContain('poly');
+    expect(validatePlaces({ ...b, noLanding: [zone({ poly: sq(0, 0, 9000, 10) })] }, { size: 10000 }).join()).toContain('권역 밖');
+  });
+
+  it('isNoLanding: 안쪽과 둘레 margin 이내는 true, 그보다 멀면 false, 구역이 없으면 false', () => {
+    const zs = [zone({ margin: 50 })] as never;
+    expect(isNoLanding(zs, 50, 50)).toBe(true); // 안쪽
+    expect(isNoLanding(zs, 140, 50)).toBe(true); // 둘레에서 40 m
+    expect(isNoLanding(zs, 150, 50)).toBe(true); // 정확히 50 m(경계는 안쪽으로 본다)
+    expect(isNoLanding(zs, 151, 50)).toBe(false);
+    expect(isNoLanding(zs, -60, -60)).toBe(false);
+    expect(isNoLanding(undefined, 50, 50)).toBe(false);
+    expect(isNoLanding([], 50, 50)).toBe(false);
+    // 구역이 둘이면 어느 쪽이든
+    const two = [zone({ margin: 20 }), zone({ id: 'w', poly: sq(500, 0, 600, 100), margin: 20 })] as never;
+    expect(isNoLanding(two, 520, 50)).toBe(true);
+    expect(isNoLanding(two, 300, 50)).toBe(false);
+  });
+
+  it('isNoLanding은 distToPoly(둘레 거리) <= margin 의 풀이와 어디서나 같은 답이다(빠른 길이 답을 바꾸지 않는다)', () => {
+    // 오목한 다각형(ㄱ자)과 대이작 권역의 실제 구역 다섯 개를 함께 놓고, 흩어 뿌린 점들로 견준다
+    const ell: [number, number][] = [[0, 0], [300, 0], [300, 100], [100, 100], [100, 300], [0, 300]];
+    const mixed = [zone({ id: 'l', poly: ell, margin: 60 }), ...(ijak.noLanding ?? [])] as never;
+    const slow = (zs: readonly { poly: [number, number][]; margin: number }[], x: number, z: number): boolean => zs.some((q) => distToPoly(q.poly, x, z) <= q.margin);
+    let seed = 12345;
+    const rnd = (): number => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    let yes = 0;
+    let no = 0;
+    for (let i = 0; i < 6000; i++) {
+      // 앞 절반은 ㄱ자 둘레, 뒤 절반은 대이작 권역 전체(±6 km)에서 뽑는다
+      const [x, z] = i < 3000 ? [-150 + rnd() * 600, -150 + rnd() * 600] : [(rnd() - 0.5) * 12000, (rnd() - 0.5) * 12000];
+      const fast = isNoLanding(mixed, x, z);
+      expect(fast, `${x.toFixed(1)},${z.toFixed(1)}`).toBe(slow(mixed as never, x, z));
+      if (fast) yes++;
+      else no++;
+    }
+    expect(yes).toBeGreaterThan(300); // 두 쪽 답이 모두 충분히 나왔다(한쪽만 시험하지 않았다)
+    expect(no).toBeGreaterThan(300);
+    // 구역 둘레 margin 바로 안팎(0.01 m)의 점도 같다
+    for (const q of ijak.noLanding ?? []) {
+      for (let k = 0; k < q.poly.length; k += 3) {
+        const [ax, az] = q.poly[k];
+        const [bx, bz] = q.poly[(k + 1) % q.poly.length];
+        const len = Math.hypot(bx - ax, bz - az) || 1;
+        const nx = -(bz - az) / len;
+        const nz = (bx - ax) / len;
+        for (const d of [q.margin - 0.01, q.margin + 0.01]) for (const sgn of [-1, 1]) {
+          const x = (ax + bx) / 2 + sgn * nx * d;
+          const z = (az + bz) / 2 + sgn * nz * d;
+          expect(isNoLanding(ijak.noLanding, x, z), `${q.name} ${k} ${d}`).toBe(slow(ijak.noLanding as never, x, z));
+        }
+      }
+    }
+  });
+
+  it('게임 좌표로 바꾸면 점과 margin이 scale배(둘레 거리 판정이 그대로 이어진다)', () => {
+    const g = toGamePlaces({ ...base(), noLanding: [zone({ margin: 200, poly: sq(0, 0, 400, 800) })] }, 0.25);
+    expect(g.noLanding?.[0].margin).toBe(50);
+    expect(g.noLanding?.[0].poly).toEqual([[0, 0], [100, 0], [100, 200], [0, 200]]);
+    expect(g.noLanding?.[0].id).toBe('z');
+    expect(toGamePlaces(base(), 0.25).noLanding).toBeUndefined();
+    // 실제 m에서 둘레 199 m / 201 m인 점은 게임 m(×0.25)에서도 같은 쪽이다
+    const real = [zone({ margin: 200, poly: sq(0, 0, 400, 800) })] as never;
+    for (const [x, z] of [[599, 400], [601, 400], [200, 999], [200, 1001]] as const) {
+      expect(isNoLanding(g.noLanding, x * 0.25, z * 0.25), `${x},${z}`).toBe(isNoLanding(real, x, z));
+    }
+  });
+
+  const VIEW_ONLY = ['사승봉도', '상공경도', '금도', '하공경도', '벌안(벌도)'];
+
+  it('대이작도 권역: 바다에서 보는 다섯 섬만 내리지 않는 구역이다', () => {
+    const zs = ijak.noLanding ?? [];
+    expect(zs.map((q) => q.name).sort()).toEqual([...VIEW_ONLY].sort());
+    for (const q of zs) {
+      expect(q.margin, q.name).toBe(200);
+      const isl = ijakOutline.islands.find((i) => i.name === q.name)!;
+      expect(isl, q.name).toBeTruthy();
+      // 구역 다각형은 섬 윤곽(소수 첫째 자리까지 어림)과 같다
+      expect(q.poly.length, q.name).toBe(isl.outline.length);
+      q.poly.forEach(([x, z], k) => {
+        expect(Math.abs(x - isl.outline[k][0]), q.name).toBeLessThan(0.6);
+        expect(Math.abs(z - isl.outline[k][1]), q.name).toBeLessThan(0.6);
+      });
+    }
+    // 이 다섯 섬에는 섬 카드가 없다(카드는 내릴 수 있는 곳의 것)
+    const cardIds = new Set((ijak.cards ?? []).map((c) => c.id));
+    expect([...cardIds].sort()).toEqual(['daeijak', 'mokseom-road', 'pul-deung', 'seungbong', 'soijak']);
+  });
+
+  it('다섯 섬의 이름표 자리는 구역 안, 내릴 수 있는 곳(출발점·선착장·관측 지점·큰 세 섬·목섬·풀등·바닷길)은 구역 밖', () => {
+    const zs = ijak.noLanding;
+    for (const n of VIEW_ONLY) {
+      const l = ijak.labels.find((q) => q.name === n)!;
+      expect(isNoLanding(zs, l.x, l.z), n).toBe(true);
+    }
+    expect(isNoLanding(zs, ijak.start.x, ijak.start.z), '출발점').toBe(false);
+    for (const p of ijak.piers) {
+      const e = pierEnds(p);
+      expect(isNoLanding(zs, e.x0, e.z0), `${p.name} 뿌리`).toBe(false);
+      expect(isNoLanding(zs, e.x1, e.z1), `${p.name} 끝`).toBe(false);
+    }
+    for (const v of ijak.viewpoints) expect(isNoLanding(zs, v.x, v.z), v.name).toBe(false);
+    for (const n of ['대이작도', '소이작도', '승봉도', '목섬', '풀등']) {
+      const l = ijak.labels.find((q) => q.name === n)!;
+      expect(isNoLanding(zs, l.x, l.z), n).toBe(false);
+    }
+    // 풀등 마루 타원 둘레 전체와 목섬 바닷길 타원 둘레 전체도 구역 밖이다: 풀등에서는 내릴 수 있어야 한다
+    for (const id of ['pul-deung', 'mokseom-road']) {
+      const b = ijakOutline.sandbars.find((q) => q.id === id)!;
+      for (const [x, z] of ellipsePoly(b.cx, b.cz, b.rx, b.rz, b.rotDeg, 72)) expect(isNoLanding(zs, x, z), `${b.name} ${x.toFixed(0)},${z.toFixed(0)}`).toBe(false);
+    }
+  });
+
+  it('풀등 가장자리는 어느 구역에서도 margin보다 100 m 넘게 떨어져 있다', () => {
+    const b = ijakOutline.sandbars.find((q) => q.id === 'pul-deung')!;
+    const ring = ellipsePoly(b.cx, b.cz, b.rx, b.rz, b.rotDeg, 144);
+    for (const q of ijak.noLanding ?? []) {
+      const d = Math.min(...ring.map(([x, z]) => distToPoly(q.poly, x, z)));
+      expect(d, q.name).toBeGreaterThan(q.margin + 100);
+    }
+  });
+
+  it('게임 좌표로 바꿔도 같은 결과', () => {
+    const g = toGamePlaces(ijak, 0.25);
+    expect(g.noLanding).toHaveLength(5);
+    const pts: [number, number][] = [[ijak.start.x, ijak.start.z], [-1700, 1400], [550, 2312], [3185, 3526], [4685, 1634], [4000, 1000], [-4929, -2638], [-4500, -2400], [550, 2000], [550, 1800]];
+    for (const [x, z] of pts) expect(isNoLanding(g.noLanding, x * 0.25, z * 0.25), `${x},${z}`).toBe(isNoLanding(ijak.noLanding, x, z));
   });
 });
 

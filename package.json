@@ -23,7 +23,8 @@
     "tour:fetch": "tsx scripts/fetch-tour.ts",
     "geo:registry": "tsx scripts/geo-registry.ts",
     "geo:chart": "tsx scripts/geo-chart.ts",
-    "geo:terrain": "tsx scripts/geo-terrain.ts"
+    "geo:terrain": "tsx scripts/geo-terrain.ts",
+    "geo:outline": "tsx scripts/geo-outline.ts"
   },
   "dependencies": {
     "three": "0.180.0"

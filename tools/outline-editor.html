@@ -44,13 +44,21 @@ input[type=range]{width:130px}
     <button id="bPlaces" type="button">장소 파일 겹쳐 보기</button>
     <button id="bPlacesClear" type="button">장소 겹침 끄기</button>
     <input id="fPlaces" type="file" accept=".json,application/json" hidden>
+    <button id="bGhostOld" type="button">옛 손그림 윤곽 겹쳐 보기</button>
+    <button id="bGhost" type="button">다른 윤곽 겹쳐 보기</button>
+    <button id="bGhostClear" type="button">겹친 윤곽 끄기</button>
+    <input id="fGhost" type="file" accept=".json,application/json" hidden>
+    <p class="hint">겹친 윤곽은 주황 점선으로만 보이고 저장되지 않습니다. 새 윤곽을 다듬을 때 옛 윤곽과 견주는 용도입니다.</p>
     <h2>참고 그림 <small>(저장되지 않음)</small></h2>
+    <button id="bTerrainImg" type="button">지형 밑그림 불러오기</button>
+    <input id="fTerrainImg" type="file" accept="image/*" hidden>
     <button id="bImg" type="button">그림 불러오기</button>
     <button id="bImgMove" type="button">그림 옮기기</button>
     <button id="bImgClear" type="button">그림 지우기</button>
     <input id="fImg" type="file" accept="image/*" hidden>
     <label>그림 폭(m) <input id="imgW" type="number" value="8000" min="100" step="100"></label>
     <label>투명도 <input id="imgA" type="range" min="0" max="1" step="0.05" value="0.5"></label>
+    <p class="hint">'지형 밑그림 불러오기'는 <code>npm run geo:terrain</code>이 만든 <code>data/geo/raw/terrain/&lt;권역&gt;/preview.png</code>를 고르면 폭과 자리가 저절로 맞습니다(원본 지형 자료와 그림은 저장소에 올라가지 않습니다).</p>
     <p class="hint">이용 조건이 분명한 그림만 깔고 따라 그리세요. 그 밖의 지도는 옆에 띄워 놓고 보면서 손으로 단순하게 그립니다. 쓴 자료는 출처 장부에 적습니다.</p>
     <h2>권역</h2>
     <label>이름 <input id="rName" type="text"></label>

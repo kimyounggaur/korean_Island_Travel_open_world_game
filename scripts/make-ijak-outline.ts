@@ -1,5 +1,9 @@
 /**
- * 대이작도 권역 윤곽 파일(assets/terrain/ijak.outline.json) 만들기.
+ * [옛 모형] 대이작도 권역의 옛 손그림 윤곽 파일 만들기.
+ *
+ * 지금의 윤곽(assets/terrain/ijak.outline.json)은 이 스크립트가 아니라 코페르니쿠스 지형에서 따는 `npm run geo:outline`이 만든다(설계 05의 A-2).
+ * 이 스크립트는 옛 모형을 다시 만들어 비교할 때만 쓰고, 기본 출력은 옛 모형 보관 자리(assets/terrain/old/ijak-handdrawn.outline.json)다.
+ * 아래 설명은 옛 모형을 만들 때의 것이다.
  *
  * 이 윤곽은 AI(Claude)가 일반 지식과 공개 설명(한국민족문화대백과 등)에서 읽은
  * "섬의 위치 관계, 대략의 길이·면적, 산 높이"만 보고 손으로 조절점을 찍어 만든 '닮게 만든 모형'이다.
@@ -15,7 +19,7 @@ import { fbm } from '../src/world/noise';
 import { signedDistance } from '../src/world/terrain-gen';
 import { validateOutline, type Island, type Outline, type Peak, type Sandbar, type Vec2 } from '../src/world/outline';
 
-const OUT = process.argv[2] ?? 'assets/terrain/ijak.outline.json';
+const OUT = process.argv[2] ?? 'assets/terrain/old/ijak-handdrawn.outline.json';
 
 /** 설계 좌표 → 권역 좌표(그룹 전체를 권역 가운데로 옮김) */
 const SHIFT: Vec2 = [-190, -400];

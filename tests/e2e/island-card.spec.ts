@@ -91,7 +91,7 @@ test('가까운 섬마다 카드가 바뀌고, 멀리 가면 단추가 사라진
   const near = () => page.evaluate(() => (window.__iiv as unknown as Iiv).nearCard());
 
   // 승봉도 남쪽 바다(해안에서 160 m 안팎): 걷는 섬, 안전 문구 상자는 없다
-  await moveBoat(page, 3275, 300);
+  await moveBoat(page, 3200, 635);
   await expect.poll(near).toBe('seungbong');
   await b.click();
   await expect(page.locator('#cardT')).toHaveText('승봉도');
@@ -107,7 +107,7 @@ test('가까운 섬마다 카드가 바뀌고, 멀리 가면 단추가 사라진
   await expect(page.locator('#islandCard')).not.toHaveClass(/open/);
 
   // 풀등 한가운데: 보호구역·물때·해경 요령이 모두 있다
-  await moveBoat(page, -290, 1090);
+  await moveBoat(page, -1700, 1400);
   await expect.poll(near).toBe('pul-deung');
   await b.click();
   await expect(page.locator('#cardT')).toHaveText('풀등');
@@ -119,8 +119,8 @@ test('가까운 섬마다 카드가 바뀌고, 멀리 가면 단추가 사라진
   await expect(body).toContainText('출입금지 구역에 들어가지 않습니다.');
   await page.keyboard.press('Escape');
 
-  // 목섬 바닷길
-  await moveBoat(page, 3075, -1377);
+  // 목섬 바닷길(가운데)
+  await moveBoat(page, 4638, 1079);
   await expect.poll(near).toBe('mokseom-road');
   await b.click();
   await expect(page.locator('#cardT')).toHaveText('목섬 바닷길');
@@ -158,10 +158,15 @@ test('정보 화면: 비영리 고지, 실제와 다름, 자료 출처, 글꼴 �
   await expect(t).toContainText('개인이 만든 비영리 게임입니다. 등장하는 기관의 공식 콘텐츠가 아닙니다.');
   await expect(t).toContainText('게임의 섬, 물때, 거리는 실제와 다릅니다. 실제 방문은 물때표와 현장 안내를 따르세요.');
   await expect(t).toContainText('결제, 광고, 로그인이 없고 개인정보를 모으지 않습니다');
-  await expect(t.locator('.src li')).toHaveCount(7);
+  await expect(t.locator('.src li')).toHaveCount(9); // 코페르니쿠스 지형 출처·면책 두 줄이 더해졌다(A-2)
   await expect(t).toContainText('인천 섬포털 섬정보(인천관광공사, 공공누리 제1유형)');
   await expect(t).toContainText('인천 섬포털 「인천 섬 목록」(공공누리 제1유형)'); // 명부를 만든 뒤라 출처 줄이 하나 늘었다
   await expect(t).toContainText('한국학중앙연구원 한국민족문화대백과');
+  // A-2: 섬 윤곽과 높이를 코페르니쿠스 지형 자료에서 땄다 — 고쳐 쓴 자료의 출처 문구(영어 원문)와 책임 면제 문장
+  await expect(t).toContainText('섬의 윤곽과 높이는 유럽 코페르니쿠스 지형 자료');
+  await expect(t).toContainText('produced using Copernicus WorldDEM-30');
+  await expect(t).toContainText('Airbus Defence and Space GmbH 2014-2018');
+  await expect(t).toContainText('Copernicus WorldDEM-30의 어떤 사용에 대해서도 책임을 지지 않습니다');
   await expect(t).toContainText('Do Hyeon, IBM Plex Sans KR');
   await expect(t).toContainText('SIL Open Font License');
   // 받지 않은 자료를 받은 것처럼 적지 않는다

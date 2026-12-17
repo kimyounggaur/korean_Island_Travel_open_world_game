@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { aboutHtml } from './about';
 import { loadIslands } from '../data/islands';
 import * as ALL from './texts';
-import { TEXTS } from './texts';
+import { DEM_CREDIT_EN, TEXTS } from './texts';
 
 const html = readFileSync('index.html', 'utf8');
 const start = html.slice(html.indexOf('id="start"'), html.indexOf('id="missed"'));
@@ -121,9 +121,24 @@ describe('설계 원칙(AGENT_RULES)과 맞는지 스스로 점검', () => {
     expect(bad).toEqual([]);
   });
 
-  it('실제 좌표와 실제 날짜가 글에 없다(규칙 10)', () => {
-    const bad = texts.filter((t) => /\b3[3-8]\.\d{3,}\b|\b12[4-9]\.\d{3,}\b|\b20\d{2}\b|\d{4}[-./]\d{1,2}[-./]\d{1,2}/.test(t));
+  it('실제 좌표와 실제 날짜가 글에 없다(규칙 10). 지형 자료 출처 문구의 © 연도만 이용 조건이 정한 대로 둔다', () => {
+    // 이용 조건이 정한 영어 출처 문구는 통째로 빼고 나머지 글을 점검한다(문구 밖에 날짜가 새면 잡힌다)
+    const bad = texts.map((t) => t.replace(DEM_CREDIT_EN, '')).filter((t) => /\b3[3-8]\.\d{3,}\b|\b12[4-9]\.\d{3,}\b|\b20\d{2}\b|\d{4}[-./]\d{1,2}[-./]\d{1,2}/.test(t));
     expect(bad).toEqual([]);
+  });
+
+  it('지형 자료 출처: 영어 원문 문구와 번역한 책임 문장이 정보 화면에 있다(Copernicus DEM 이용 조건 6(b)·6(c))', () => {
+    expect(DEM_CREDIT_EN).toBe(
+      'produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved',
+    );
+    expect(TEXTS.dem).toContain(DEM_CREDIT_EN);
+    expect(TEXTS.dem).toContain('게임용으로 줄이고 고친');
+    expect(TEXTS.demNotice).toContain('책임을 지지 않습니다');
+    const about = aboutHtml({ tideReal: false, tour: loadIslands() });
+    expect(about).toContain(DEM_CREDIT_EN);
+    expect(about).toContain(TEXTS.demNotice);
+    // 좌표나 지번 같은 자료는 글에 없다
+    expect(TEXTS.dem + TEXTS.demNotice).not.toMatch(/\d+\.\d{3,}|위도|경도|[동서남북]위|지번/);
   });
 
   it('물때를 놓치면 "실제라면 구조가 필요한 상황"이라 알리고 다시 시작만 있다(규칙 14)', () => {

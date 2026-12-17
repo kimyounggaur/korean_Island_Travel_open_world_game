@@ -19,6 +19,12 @@ describe('assignNames — 대표점으로 섬 이름 붙이기', () => {
     expect(r.unmatched.map((p) => p.id)).toEqual(['d']);
   });
 
+  it('붙은 이름에는 대표점 자신의 자리(m)가 0.1 m로 반올림되어 따라온다(작은 섬을 손으로 놓을 때 쓴다)', () => {
+    const r = assignNames([A, B], [pt('b', 700.04, -12.36)]);
+    const m = r.byIsland.get('c1')?.[0];
+    expect([m?.x, m?.z]).toEqual([700, -12.4]);
+  });
+
   it('nearDistance를 줄이면 둘레 가까이의 점도 못 붙는다', () => {
     const r = assignNames([A, B], [pt('b', 700, 0)], { nearDistance: 100 });
     expect(r.byIsland.size).toBe(0);

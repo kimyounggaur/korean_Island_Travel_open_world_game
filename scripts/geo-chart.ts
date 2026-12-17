@@ -5,12 +5,15 @@
  *   → data/geo/raw/regions.json(권역의 실제 원점. git에 올라가지 않는다)
  *
  * 쓰는 법: npm run geo:chart
- *          npm run geo:chart -- --refit         원점을 다시 맞춘다(지금 윤곽이 바뀐 뒤에)
+ *          npm run geo:chart -- --refit         원점을 다시 맞춘다(손으로 그린 윤곽일 때만. 아래 참고)
  *          npm run geo:chart -- <CSV 경로>       명부 CSV의 자리를 바꾼다
  *
- * 원점은 처음 한 번 맞춘다: 지금 윤곽(assets/terrain/ijak.outline.json)의 대이작도·소이작도·승봉도 가운데와
+ * 원점은 처음 한 번 맞춘다: 그때의 윤곽(옛 손그림 윤곽)의 대이작도·소이작도·승봉도 가운데와
  * 세 섬의 공식 대표점이 가장 잘 겹치게 옮긴다(돌리기·늘리기 없음). 그래서 장소 파일과 게임 안의 좌표는 움직이지 않는다.
  * 목섬은 맞추는 데 쓰지 않는다: 게임의 목섬 바닷길은 이작 권역 안에 모형으로 둔 것이고, 공식 대표점은 실제 목섬의 자리다.
+ *
+ * 설계 05의 A-2부터 대이작도 권역 윤곽은 지형 자료(같은 원점 기준 실제 m)에서 딴 것이라, 해도의 대표점과 처음부터 맞는다.
+ * 이때 --refit을 하면 큰 섬의 '대표점'과 '윤곽 가운데'가 원래 다른 자리라서(수백 m) 원점이 오히려 어긋나므로 막아 둔다.
  * 실제 위도·경도는 화면에도 기록에도 찍지 않는다(AGENT_RULES 10). 찍는 값은 게임 m와 어긋남의 크기뿐이다.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -75,6 +78,17 @@ function readOrigin(): LatLon | null {
   if (o && isNum(o.lat) && isNum(o.lon)) return { lat: o.lat, lon: o.lon };
   console.warn('주의: regions.json에 ijak 원점이 없어 새로 맞춥니다');
   return null;
+}
+
+if (refit) {
+  const notes = (JSON.parse(readFileSync(OUTLINE, 'utf8')) as { notes?: string }).notes ?? '';
+  if (notes.includes('코페르니쿠스')) {
+    die([
+      '--refit을 하지 않습니다: 지금 윤곽은 지형 자료(코페르니쿠스)에서 딴 것이라 원점이 이미 맞습니다.',
+      '큰 섬의 공식 대표점은 윤곽의 가운데가 아니라서, 가운데에 맞추면 원점이 수백 m 어긋나고 지형·장소 파일과도 틀어집니다.',
+      '윤곽이 손으로 그린 것일 때만 쓰는 선택입니다.',
+    ]);
+  }
 }
 
 let origin = readOrigin();

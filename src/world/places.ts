@@ -64,6 +64,20 @@ export interface CardZone {
   poly: [number, number][];
 }
 
+/**
+ * 내리지 않는 구역('④ 바다에서 보는 섬'): 둘레(poly)에서 margin(실제 m) 안에서는 마른 땅이 있어도 [내리기]가 나오지 않는다.
+ * 보기만 하는 섬 둘레에 두고, margin은 썰물에 드러나는 얕은 비탈까지 덮도록 150 m 안팎으로 한다.
+ * id는 윤곽 파일의 섬 id와 같게 적는다.
+ */
+export interface NoLandingZone {
+  id: string;
+  name: string;
+  /** 구역 둘레에서 이 거리(실제 m) 안이 내리지 않는 자리다 */
+  margin: number;
+  /** 구역 둘레(실제 m, 점 3개 이상) */
+  poly: [number, number][];
+}
+
 export interface Places {
   format: 'iiv-places';
   version: 1;
@@ -75,6 +89,8 @@ export interface Places {
   labels: PlaceLabel[];
   /** (선택) 섬 카드 구역. 없으면 카드는 열리지 않는다 */
   cards?: CardZone[];
+  /** (선택) 내리지 않는 구역. 없으면 마른 땅 어디서든 내릴 수 있다 */
+  noLanding?: NoLandingZone[];
 }
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -215,6 +231,23 @@ export function validatePlaces(p: unknown, opts: { size?: number } = {}): string
         else if (!q.poly.every((v) => inside(v[0], v[1]))) e.push(`${tag}가 권역 밖입니다`);
       });
   }
+
+  if (o.noLanding !== undefined) {
+    if (!Array.isArray(o.noLanding)) e.push('noLanding이 목록이 아닙니다');
+    else
+      o.noLanding.forEach((q, i) => {
+        const tag = `noLanding[${i}]`;
+        uniq('noLanding', q?.id);
+        if (!isStr(q?.name)) e.push(`${tag}.name이 비어 있습니다`);
+        if (!isNum(q?.margin) || q.margin < 20 || q.margin > 1000) e.push(`${tag}.margin은 20~1000 m여야 합니다`);
+        if (!Array.isArray(q?.poly) || q.poly.length < 3) {
+          e.push(`${tag}.poly는 점 3개 이상이어야 합니다`);
+          return;
+        }
+        if (!q.poly.every((v) => Array.isArray(v) && v.length === 2 && isNum(v[0]) && isNum(v[1]))) e.push(`${tag}.poly의 점은 [x, z] 숫자 쌍이어야 합니다`);
+        else if (!q.poly.every((v) => inside(v[0], v[1]))) e.push(`${tag}가 권역 밖입니다`);
+      });
+  }
   return e;
 }
 
@@ -228,6 +261,7 @@ export function toGamePlaces(p: Places, scale: number): Places {
     viewpoints: p.viewpoints.map((q) => ({ ...q, x: k(q.x), z: k(q.z), lookX: k(q.lookX), lookZ: k(q.lookZ) })),
     labels: p.labels.map((q) => ({ ...q, x: k(q.x), z: k(q.z) })),
     ...(p.cards ? { cards: p.cards.map((q) => ({ ...q, range: k(q.range), poly: q.poly.map(([x, z]): [number, number] => [k(x), k(z)]) })) } : {}),
+    ...(p.noLanding ? { noLanding: p.noLanding.map((q) => ({ ...q, margin: k(q.margin), poly: q.poly.map(([x, z]): [number, number] => [k(x), k(z)]) })) } : {}),
   };
 }
 
@@ -246,6 +280,60 @@ export function distToPoly(poly: [number, number][], x: number, z: number): numb
     best = Math.min(best, Math.hypot(x - (bx + ex * u), z - (bz + ez * u)));
   }
   return inside ? 0 : best;
+}
+
+/** 다각형의 네모 테두리(minX, minZ, maxX, maxZ). 다각형은 바뀌지 않는 값이라 한 번만 구해 둔다 */
+const polyBox = new WeakMap<object, readonly [number, number, number, number]>();
+function boxOf(poly: [number, number][]): readonly [number, number, number, number] {
+  let b = polyBox.get(poly);
+  if (!b) {
+    let x0 = Infinity;
+    let z0 = Infinity;
+    let x1 = -Infinity;
+    let z1 = -Infinity;
+    for (const [px, pz] of poly) {
+      if (px < x0) x0 = px;
+      if (px > x1) x1 = px;
+      if (pz < z0) z0 = pz;
+      if (pz > z1) z1 = pz;
+    }
+    b = [x0, z0, x1, z1];
+    polyBox.set(poly, b);
+  }
+  return b;
+}
+
+/** distToPoly(poly, x, z) <= margin 과 같은 답을, 제곱 거리로 비교하고 가까운 변을 찾으면 바로 멈춰 빠르게 구한다 */
+function withinMargin(poly: [number, number][], x: number, z: number, margin: number): boolean {
+  const m2 = margin * margin;
+  let inside = false;
+  for (let a = 0, b = poly.length - 1; a < poly.length; b = a++) {
+    const [ax, az] = poly[a];
+    const [bx, bz] = poly[b];
+    if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) inside = !inside;
+    const ex = ax - bx;
+    const ez = az - bz;
+    const len2 = ex * ex + ez * ez;
+    const u = len2 ? Math.max(0, Math.min(1, ((x - bx) * ex + (z - bz) * ez) / len2)) : 0;
+    const dx = x - (bx + ex * u);
+    const dz = z - (bz + ez * u);
+    if (dx * dx + dz * dz <= m2) return true;
+  }
+  return inside;
+}
+
+/**
+ * 이 자리가 내리지 않는 구역 안인가(둘레에서 margin 이내). zones와 x, z는 같은 단위.
+ * 내릴 곳을 찾을 때(배 한 척 둘레 수백 곳)마다 불리므로 빨라야 한다: 구역의 네모 테두리(margin만큼 넓힌 것) 밖이면 바로 건너뛴다.
+ */
+export function isNoLanding(zones: readonly NoLandingZone[] | undefined, x: number, z: number): boolean {
+  for (const q of zones ?? []) {
+    const [x0, z0, x1, z1] = boxOf(q.poly);
+    const m = q.margin;
+    if (x < x0 - m || x > x1 + m || z < z0 - m || z > z1 + m) continue;
+    if (withinMargin(q.poly, x, z, m)) return true;
+  }
+  return false;
 }
 
 /**

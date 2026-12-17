@@ -2,6 +2,13 @@
  * 화면에 꼭 있어야 하는 고지와 출처 문구를 한곳에 둔다(AGENT_RULES 11·15, 상세 설계서 6장, 제작 계획 4-4).
  * 시작 화면(index.html), 정보 화면(src/ui/about.ts), 섬 카드(src/data/island-facts.ts)가 같은 글을 쓰는지 시험이 확인한다.
  */
+/**
+ * Copernicus DEM 이용 조건(6(b))이 정한 출처 문구. 자료를 바꾸거나 다듬어 쓸 때 영어 원문 그대로 적는다.
+ * 문구의 연도(2010-2014, 2018)는 저작권 표시일 뿐 게임의 날짜가 아니다(texts.test.ts가 이 문구만 날짜 점검에서 뺀다).
+ */
+export const DEM_CREDIT_EN =
+  'produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved';
+
 export const TEXTS = {
   /** 시작 화면과 정보 화면 */
   nonProfit: '개인이 만든 비영리 게임입니다. 등장하는 기관의 공식 콘텐츠가 아닙니다.',
@@ -20,6 +27,10 @@ export const TEXTS = {
   portal: '인천 섬포털 섬정보(인천관광공사, 공공누리 제1유형): 섬 카드의 면적, 인구, 연륙 여부',
   /** 섬 명부(src/data/island-registry.json). 명부를 만든 뒤에만 정보 화면에 적는다 */
   registry: '인천 섬포털 「인천 섬 목록」(공공누리 제1유형): 섬 카드의 유인·무인, 관리유형, 육지 연결, 여객선',
+  /** 섬 윤곽과 높이를 딴 지형 자료(Copernicus DEM, GLO-30). 이용 조건 6(b): 바꾸거나 다듬은 자료를 쓸 때의 출처 문구라서 영어 원문을 그대로 적는다 */
+  dem: `섬의 윤곽과 높이는 유럽 코페르니쿠스 지형 자료(Copernicus DEM, 30 m 칸)에서 딴 값을 게임용으로 줄이고 고친 것입니다. ${DEM_CREDIT_EN}`,
+  /** 같은 이용 조건 6(c): 이 문장은 번역해서 적어도 된다 */
+  demNotice: '코페르니쿠스 사업을 법이나 위임으로 맡은 기관들은 Copernicus WorldDEM-30의 어떤 사용에 대해서도 책임을 지지 않습니다.',
   coast: '갯벌 안전 요령은 해양경찰의 안내 요지를 다시 쓴 것입니다.',
   fonts: '글꼴: Do Hyeon, IBM Plex Sans KR(Google Fonts, SIL Open Font License 1.1)',
 } as const;

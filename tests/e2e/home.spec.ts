@@ -80,10 +80,11 @@ test('처음부터 대이작도 권역이 열리고, 나무·선착장·이름�
   expect(p.places!.viewpoints).toHaveLength(3);
   expect(p.trees).toBeGreaterThanOrEqual(150);
   expect(p.trees).toBeLessThanOrEqual(400);
-  expect(p.labels).toBe(5);
+  // 이름표 10개: 큰 섬 셋, 목섬, 바다에서 보는 섬 다섯(사승봉도·상공경도·금도·하공경도·벌안(벌도)), 풀등
+  expect(p.labels).toBe(10);
 
   // 이름표는 화면 위 글자(HTML)다. 시작 화면 뒤에서도 바다 위에 놓여 있다.
-  await expect(page.locator('#labels .islandLabel')).toHaveCount(5);
+  await expect(page.locator('#labels .islandLabel')).toHaveCount(10);
   await page.locator('#go').click();
   await page.waitForTimeout(500);
   const seen = await page.evaluate(() =>
