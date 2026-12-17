@@ -6,6 +6,9 @@
  * 사람이 편집기(/tools/outline-editor.html)에서 자리를 보고 고친 뒤 이 파일의 숫자를 직접 바꾸면 된다.
  * 측량 좌표와 지도 그림은 쓰지 않았다(구상 발전안 9장 원칙).
  *
+ * 윤곽이 코페르니쿠스 지형에서 딴 것(설계 05의 A-2)으로 바뀐 뒤로, 자리 어림(hint)은 새 윤곽 위의 자리로 다시 잡았다.
+ * 또 '바다에서 보는 섬'(사승봉도·상공경도·금도·하공경도·벌안) 둘레에는 '내리지 않는 구역'을 둔다.
+ *
  * 쓰는 법:  npx tsx scripts/make-ijak-places.ts [윤곽 파일] [출력 파일]
  * 좌표는 '실제 크기 미터'(원점 = 권역 가운데, +x 동쪽, +z 남쪽), 방향은 방위각(0 = 북, 90 = 동)이다.
  */
@@ -13,7 +16,22 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Island, Outline } from '../src/world/outline';
 import { heightAt, signedDistance } from '../src/world/terrain-gen';
-import { bearingDir, bearingTo, canSee, ellipsePoly, pierEnds, validatePlaces, type CardZone, type Pier, type PlaceLabel, type Places, type Viewpoint } from '../src/world/places';
+import {
+  bearingDir,
+  bearingTo,
+  canSee,
+  distToPoly,
+  ellipsePoly,
+  pierEnds,
+  validatePlaces,
+  type CardZone,
+  type NoLandingZone,
+  type Pier,
+  type PlaceLabel,
+  type Places,
+  type Viewpoint,
+} from '../src/world/places';
+import { IJAK_ISLANDS, MOKSEOM, NO_LANDING_MARGIN_M } from './lib/outline-from-dem';
 
 const IN = process.argv[2] ?? 'assets/terrain/ijak.outline.json';
 const OUT = process.argv[3] ?? 'assets/terrain/ijak.places.json';
@@ -56,12 +74,16 @@ function coastNear(i: Island, x: number, z: number) {
 }
 
 // ───────────────────────── 선착장 ─────────────────────────
-// 뿌리는 해안선에서 10 m 안쪽, 바다 쪽 방향은 해안선의 바깥쪽 법선.
+// 뿌리는 해안선에서 10 m 안쪽, 바다 쪽 방향은 해안선의 바깥쪽 법선. 어림 자리(x, z)는 새 윤곽 위에서 잡은 것이고, 가장 가까운 해안선 점으로 붙는다.
+//  - 대이작 선착장: 서쪽 덩어리 북쪽 해안의 안쪽으로 파인 포구 자리
+//  - 큰풀안 부두: 풀등을 마주 보는 남쪽 큰 만의 북쪽 기슭
+//  - 소이작 선착장: 대이작도와 마주 보는 동쪽 끝의 갈고리 해안
+//  - 승봉도 선착장: 대이작도 쪽을 향한 서북쪽 덩어리 해안
 const PIER_HINTS: { id: string; name: string; island: string; x: number; z: number; len: number }[] = [
-  { id: 'ijak-pier', name: '대이작 선착장', island: 'daeijakdo', x: -1640, z: -900, len: 120 },
-  { id: 'keunpulan-pier', name: '큰풀안 부두', island: 'daeijakdo', x: -740, z: 30, len: 170 },
-  { id: 'soijak-pier', name: '소이작 선착장', island: 'soijakdo', x: -1950, z: -1100, len: 90 },
-  { id: 'seungbong-pier', name: '승봉도 선착장', island: 'seungbongdo', x: 2350, z: -500, len: 150 },
+  { id: 'ijak-pier', name: '대이작 선착장', island: 'daeijakdo', x: -1500, z: -1000, len: 120 },
+  { id: 'keunpulan-pier', name: '큰풀안 부두', island: 'daeijakdo', x: -700, z: -350, len: 170 },
+  { id: 'soijak-pier', name: '소이작 선착장', island: 'soijakdo', x: -2500, z: -1250, len: 90 },
+  { id: 'seungbong-pier', name: '승봉도 선착장', island: 'seungbongdo', x: 2200, z: -800, len: 150 },
 ];
 const piers: Pier[] = PIER_HINTS.map((h) => {
   const c = coastNear(isl(h.island), h.x, h.z);
@@ -108,20 +130,40 @@ function findLookout(island: Island, hx: number, hz: number, tx: number, tz: num
   return { x: r(best.x), z: r(best.z) };
 }
 
-// 1) 큰풀안 앞 부표: 출발점 동쪽 250 m 안팎의 깊은 곳. 풀등 쪽을 본다.
-let buoy = { x: start.x + 250, z: start.z };
-for (let d = 250; d <= 450; d += 25) {
-  if (H(start.x + d, start.z) <= DEEP && sees(start.x + d, start.z, 4, pul.cx, pul.cz)) {
-    buoy = { x: start.x + d, z: start.z };
-    break;
+// 1) 큰풀안 앞 부표: 출발점에서 150~500 m 떨어진 깊은 곳(250 m에 가까운 자리). 풀등이 보여야 하고,
+//    대이작도 카드가 열리는 거리(ISLAND_RANGE) 안쪽이어야 부표에 서도 카드가 닫히지 않는다.
+const ISLAND_RANGE = 320;
+const BUOY_CARD_MARGIN = 20;
+let buoy: { x: number; z: number; off: number } | null = null;
+for (let dx = -500; dx <= 500; dx += 10)
+  for (let dz = -500; dz <= 500; dz += 10) {
+    const d = Math.hypot(dx, dz);
+    if (d < 150 || d > 500) continue;
+    const x = start.x + dx;
+    const z = start.z + dz;
+    const off = Math.abs(d - 250);
+    if (buoy && off >= buoy.off) continue;
+    if (H(x, z) > DEEP) continue;
+    if (-signedDistance(isl('daeijakdo').outline, x, z) > ISLAND_RANGE - BUOY_CARD_MARGIN) continue; // 해안에서 멀면 카드가 닫힌다
+    if (!sees(x, z, 4, pul.cx, pul.cz)) continue;
+    buoy = { x: r(x), z: r(z), off };
   }
-}
-// 2) 소이작도 풀등전망대: 동남쪽 끝 언덕 근처. 풀등 서쪽 가장자리를 본다.
+if (!buoy) throw new Error('출발점 둘레에서 풀등이 보이고 대이작도 카드가 열리는 깊은 자리를 찾지 못했습니다(부표)');
+// 2) 소이작도 풀등전망대: 남쪽 비탈 쪽 언덕 근처. 풀등 서쪽 가장자리를 본다.
 const soLook = { x: r(pul.cx - pul.rx * 0.55), z: r(pul.cz - pul.rz * 0.3) };
-const soView = findLookout(isl('soijakdo'), -2150, -1000, soLook.x, soLook.z, 8);
-// 3) 승봉도 부두치 해변: 북쪽 해변에서 목섬 바닷길을 본다.
+const soView = findLookout(isl('soijakdo'), -2700, -1600, soLook.x, soLook.z, 8, 600);
+// 3) 승봉도 부두치 해변: 목섬 바닷길의 승봉도 쪽 끝 바로 안쪽 해변에서 바닷길을 본다.
 const mk = bar('mokseom-road');
-const sbView = findLookout(isl('seungbongdo'), mk.cx, mk.cz + 110, mk.cx, mk.cz, 1.5, 150);
+const mkAng = (mk.rotDeg * Math.PI) / 180;
+const mkU: [number, number] = [Math.cos(mkAng), Math.sin(mkAng)];
+const mkEnds: [number, number][] = [
+  [mk.cx - mkU[0] * mk.rx, mk.cz - mkU[1] * mk.rx],
+  [mk.cx + mkU[0] * mk.rx, mk.cz + mkU[1] * mk.rx],
+];
+mkEnds.sort((a, b) => signedDistance(isl('seungbongdo').outline, b[0], b[1]) - signedDistance(isl('seungbongdo').outline, a[0], a[1]));
+// 바닷길은 승봉도 해안 안쪽 40 m까지 덮으므로, 그 끝(landEnd)이 곧 해안 바로 안쪽이다. 거기서 가장 가까운, 해안에서 15 m 넘게 들어간 낮은 자리
+const landEnd = mkEnds[0];
+const sbView = findLookout(isl('seungbongdo'), landEnd[0], landEnd[1], mk.cx, mk.cz, 1.5, 120);
 
 const viewpoints: Viewpoint[] = [
   { id: 'buoy-keunpulan', name: '큰풀안 앞 관측 부표', x: buoy.x, z: buoy.z, lookX: r(pul.cx), lookZ: r(pul.cz) },
@@ -142,36 +184,55 @@ function centroid(poly: [number, number][]): [number, number] {
   }
   return [cx / (3 * a), cz / (3 * a)];
 }
+/**
+ * 이름표를 놓을 섬 안쪽 자리: 무게중심이 해안에서 충분히(30 m) 안쪽이면 그 자리,
+ * 굽은 섬이라 무게중심이 바깥이거나 해안에 붙으면 해안에서 가장 먼 자리(격자 10 m 탐색)를 쓴다.
+ */
+function labelSpot(i: Island): { x: number; z: number; d: number } {
+  const [cx, cz] = centroid(i.outline);
+  const dc = signedDistance(i.outline, cx, cz);
+  if (dc >= 30) return { x: cx, z: cz, d: dc };
+  const xs = i.outline.map((p) => p[0]);
+  const zs = i.outline.map((p) => p[1]);
+  let best = { x: cx, z: cz, d: dc };
+  for (let x = Math.min(...xs); x <= Math.max(...xs); x += 10)
+    for (let z = Math.min(...zs); z <= Math.max(...zs); z += 10) {
+      const d = signedDistance(i.outline, x, z);
+      if (d > best.d) best = { x, z, d };
+    }
+  return best;
+}
 const labels: PlaceLabel[] = [];
-for (const [id, name, lift] of [
-  ['daeijakdo', '대이작도', 22],
-  ['soijakdo', '소이작도', 22],
-  ['seungbongdo', '승봉도', 22],
-  ['mokseom', '목섬', 14],
-] as const) {
-  const [cx, cz] = centroid(isl(id).outline);
-  if (signedDistance(isl(id).outline, cx, cz) < 30) throw new Error(`${name}의 이름표 자리가 섬 밖입니다`);
-  labels.push({ name, x: r(cx), z: r(cz), lift });
+const LABEL_LIFT: Record<string, number> = { daeijakdo: 22, soijakdo: 22, seungbongdo: 22, [MOKSEOM.id]: 14 };
+for (const island of outline.islands) {
+  const spot = labelSpot(island);
+  if (spot.d < 15) throw new Error(`${island.name}의 이름표 자리가 섬 밖이거나 해안에 붙었습니다`);
+  // '바다에서 보는 섬' 이름표는 큰 세 섬보다 조금 낮게
+  labels.push({ name: island.name, x: r(spot.x), z: r(spot.z), lift: LABEL_LIFT[island.id] ?? 16 });
 }
 labels.push({ name: '풀등', x: r(pul.cx), z: r(pul.cz), lift: 8, kind: 'bar' });
 
 // ───────────────────────── 섬 카드 구역 ─────────────────────────
 // 카드가 열리는 자리: 섬은 윤곽 다각형, 모래톱은 타원 둘레를 다각형으로 바꾼 것. 둘레에서 range(실제 m) 안이면 열린다.
-// id는 src/data/island-facts.ts의 카드 id. 출발점이 대이작도 해안에서 300 m쯤 떨어져 있어 섬 range는 320 m로 둔다.
-const ISLAND_RANGE = 320;
+// id는 src/data/island-facts.ts의 카드 id. 출발점이 대이작도 해안에서 300 m 안쪽에 있어 섬 range는 320 m로 둔다.
 const BAR_RANGE = 300;
 const barPoly = (id: string) => {
   const b = bar(id);
   return ellipsePoly(b.cx, b.cz, b.rx, b.rz, b.rotDeg);
 };
+const ring = (id: string): [number, number][] => isl(id).outline.map(([x, z]) => [r(x), r(z)]);
 const cards: CardZone[] = [
-  { id: 'daeijak', range: ISLAND_RANGE, poly: isl('daeijakdo').outline.map(([x, z]) => [r(x), r(z)]) },
-  { id: 'soijak', range: ISLAND_RANGE, poly: isl('soijakdo').outline.map(([x, z]) => [r(x), r(z)]) },
-  { id: 'seungbong', range: ISLAND_RANGE, poly: isl('seungbongdo').outline.map(([x, z]) => [r(x), r(z)]) },
+  { id: 'daeijak', range: ISLAND_RANGE, poly: ring('daeijakdo') },
+  { id: 'soijak', range: ISLAND_RANGE, poly: ring('soijakdo') },
+  { id: 'seungbong', range: ISLAND_RANGE, poly: ring('seungbongdo') },
   { id: 'pul-deung', range: BAR_RANGE, poly: barPoly('pul-deung') },
   { id: 'mokseom-road', range: BAR_RANGE, poly: barPoly('mokseom-road') },
-  { id: 'mokseom-road', range: BAR_RANGE, poly: isl('mokseom').outline.map(([x, z]) => [r(x), r(z)]) },
+  { id: 'mokseom-road', range: BAR_RANGE, poly: ring(MOKSEOM.id) },
 ];
+
+// ───────────────────────── 내리지 않는 구역 ─────────────────────────
+// '④ 바다에서 보는 섬': 배로 다가가 보기만 하고 [내리기]는 나오지 않는다. 섬 윤곽 둘레 NO_LANDING_MARGIN_M(실제 m) 안.
+const noLanding: NoLandingZone[] = IJAK_ISLANDS.filter((s) => s.viewOnly).map((s) => ({ id: s.id, name: s.name, margin: NO_LANDING_MARGIN_M, poly: ring(s.id) }));
 
 // ───────────────────────── 쓰기 ─────────────────────────
 const places: Places = {
@@ -179,12 +240,14 @@ const places: Places = {
   version: 1,
   notes:
     '윤곽에서 계산한 첫 제안(AI). 선착장은 해안선 가까운 자리에서 바다 쪽으로, 출발점과 부표는 가장 낮은 썰물에도 배가 뜨는 깊은 곳, ' +
-    '전망 지점은 대상이 보이는 자리로 골랐다. 사람이 편집기에서 보고 숫자를 직접 고쳐도 된다. 측량 좌표와 지도 그림은 쓰지 않았다.',
+    '전망 지점은 대상이 보이는 자리로 골랐다. 내리지 않는 구역은 바다에서 보는 섬 다섯 곳의 둘레 ' +
+    `${NO_LANDING_MARGIN_M} m다. 사람이 편집기에서 보고 숫자를 직접 고쳐도 된다. 측량 좌표와 지도 그림은 쓰지 않았다.`,
   start: { ...start, heading },
   piers,
   viewpoints,
   labels,
   cards,
+  noLanding,
 };
 const errs = validatePlaces(places, { size: outline.size });
 if (errs.length) {
@@ -198,7 +261,7 @@ const text =
   `{\n  "format": "iiv-places",\n  "version": 1,\n  "notes": ${JSON.stringify(places.notes)},\n` +
   `  "start": ${JSON.stringify(places.start)},\n` +
   `  "piers": ${list(places.piers)},\n  "viewpoints": ${list(places.viewpoints)},\n  "labels": ${list(places.labels)},\n` +
-  `  "cards": ${list(cards)}\n}\n`;
+  `  "cards": ${list(cards)},\n  "noLanding": ${list(noLanding)}\n}\n`;
 mkdirSync(dirname(OUT), { recursive: true });
 writeFileSync(OUT, text);
 
@@ -208,9 +271,12 @@ for (const p of piers) {
   const e = pierEnds(p);
   console.log(`  선착장 ${p.name}: 뿌리 높이 ${H(p.x, p.z).toFixed(1)} m, 끝 바닥 ${H(e.x1, e.z1).toFixed(1)} m, 길이 ${p.len} m, 방위 ${p.dirDeg}°`);
 }
-console.log(`  출발점 (${start.x}, ${start.z}) 방위 ${heading}°, 바닥 ${H(start.x, start.z).toFixed(1)} m`);
+console.log(`  출발점 (${start.x}, ${start.z}) 방위 ${heading}°, 바닥 ${H(start.x, start.z).toFixed(1)} m, 풀등 가운데까지 ${Math.round(Math.hypot(pul.cx - start.x, pul.cz - start.z))} m`);
+const toIsland = (id: string) => Math.round(distToPoly(ring(id), start.x, start.z));
+console.log(`  출발점에서 대이작도 해안까지 ${toIsland('daeijakdo')} m (카드 구역 ${ISLAND_RANGE} m 안이어야 함)`);
 for (const v of viewpoints) {
   console.log(`  관측 ${v.name}: (${v.x}, ${v.z}) 높이 ${H(v.x, v.z).toFixed(1)} m → 바라봄 (${v.lookX}, ${v.lookZ}) ${Math.round(Math.hypot(v.lookX - v.x, v.lookZ - v.z))} m`);
 }
 for (const c of cards) console.log(`  카드 구역 ${c.id}: 점 ${c.poly.length}개, 둘레에서 ${c.range} m`);
 for (const l of labels) console.log(`  이름표 ${l.name}: (${l.x}, ${l.z}) 땅 높이 ${H(l.x, l.z).toFixed(1)} m`);
+for (const q of noLanding) console.log(`  내리지 않는 구역 ${q.name}: 점 ${q.poly.length}개, 둘레에서 ${q.margin} m`);

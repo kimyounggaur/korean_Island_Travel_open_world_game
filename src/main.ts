@@ -7,7 +7,7 @@ import { TideCard, compText } from './ui/tide-card';
 import type { TideFile } from './tide/tide-file';
 import { layoutMsgs, watchMsgsLayout } from './ui/layout';
 import { IslandLabels, type LabelSpec } from './ui/labels';
-import { headingFromBearing, loadPlaces, nearestCard, toGamePlaces, type CardZone, type Places } from './world/places';
+import { headingFromBearing, isNoLanding, loadPlaces, nearestCard, toGamePlaces, type CardZone, type Places } from './world/places';
 import { planPier, planTrees } from './world/props-plan';
 import { Actors, type MarkerSpec } from './render/actors';
 import { loadModels, type ModelId } from './render/model-library';
@@ -676,6 +676,7 @@ async function init(): Promise<void> {
     size: hf.size,
     bar: bar ? { x: bar.x, z: bar.z, crest: bar.crest } : null,
     road: road ? { x: road.x, z: road.z, crest: road.crest } : null,
+    noLanding: (x, z) => isNoLanding(gp?.noLanding, x, z),
     stamps,
     events: {
       toast: (msg, sec) => toaster.show(msg, sec),

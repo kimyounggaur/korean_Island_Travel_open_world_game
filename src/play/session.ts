@@ -34,6 +34,8 @@ export interface PlayConfig {
   bar: { x: number; z: number; crest: number } | null;
   /** 목섬 바닷길(작은 모래톱): 가운데 자리와 꼭대기 높이. 없으면 이 도장도 없다 */
   road?: { x: number; z: number; crest: number } | null;
+  /** 내리지 않는 자리(게임 좌표): true인 곳의 마른 땅은 [내리기] 자리로 치지 않는다. 없으면 어디서든 내릴 수 있다 */
+  noLanding?: (x: number, z: number) => boolean;
   stamps: StampBook;
   events: PlayEvents;
 }
@@ -78,6 +80,9 @@ export class PlaySession {
 
   /** 지금 물 높이에서 (x, z) 자리의 물 깊이(m). 음수면 물 밖 */
   readonly depthAt: DepthFn = (x, z) => this.lv - this.cfg.heightAt(x, z);
+
+  /** 내릴 곳을 찾을 때 쓰는 깊이: 내리지 않는 구역은 깊은 물처럼 보여서 마른 땅으로 뽑히지 않는다 */
+  private readonly landDepthAt: DepthFn = (x, z) => (this.cfg.noLanding?.(x, z) ? 99 : this.depthAt(x, z));
 
   private readonly limit = (): number => this.cfg.size * 0.47;
 
@@ -218,7 +223,7 @@ export class PlaySession {
     if (this.mode === 'boat') {
       if (this.boat.push) return null;
       if (this.boat.grounded) return 'push';
-      if (Math.abs(this.boat.v) < WALK.landSpeed && findDry(this.depthAt, this.boat.x, this.boat.z, WALK.landRange)) return 'land';
+      if (Math.abs(this.boat.v) < WALK.landSpeed && findDry(this.landDepthAt, this.boat.x, this.boat.z, WALK.landRange)) return 'land';
     } else {
       const d = Math.hypot(this.pl.x - this.boat.x, this.pl.z - this.boat.z);
       if (d < WALK.boardRange && nearWater(this.depthAt, this.pl.x, this.pl.z, WALK.boardNearWater)) return 'board';
@@ -240,7 +245,7 @@ export class PlaySession {
     const { events, model, clock } = this.cfg;
     const b = this.boat;
     if (k === 'land') {
-      const p = findDry(this.depthAt, b.x, b.z, WALK.landRange);
+      const p = findDry(this.landDepthAt, b.x, b.z, WALK.landRange);
       if (!p) return null;
       this.pl.x = p.x;
       this.pl.z = p.z;

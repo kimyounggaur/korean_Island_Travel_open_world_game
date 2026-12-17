@@ -3,6 +3,7 @@
  * 실제 크기(m) 좌표로 섬 해안선, 봉우리, 모래톱을 그려 assets/terrain/*.outline.json 형식으로 저장한다.
  */
 import sampleJson from '../../assets/terrain/practice-sea.outline.json';
+import oldHandDrawnJson from '../../assets/terrain/old/ijak-handdrawn.outline.json';
 import { validateOutline, type Island, type Outline, type Sandbar, type Vec2 } from '../world/outline';
 import { bearingDir, pierEnds, validatePlaces, type Places } from '../world/places';
 import { heightAt } from '../world/terrain-gen';
@@ -37,6 +38,8 @@ let previewOn = false;
 let dpr = 1;
 /** 참고로 겹쳐 보는 장소 파일(읽기 전용). 숫자는 파일에서 직접 고친다. */
 let places: Places | null = null;
+/** 비교용으로 겹쳐 보는 다른 윤곽(읽기 전용, 점선). 옛 손그림 윤곽과 새 윤곽을 함께 보며 다듬을 때 쓴다. */
+let ghost: { label: string; outline: Outline } | null = null;
 
 const W = () => cv.clientWidth;
 const H = () => cv.clientHeight;
@@ -140,6 +143,7 @@ function draw(): void {
       });
     }
   });
+  drawGhost();
   // 그리는 중인 섬
   if (draft.length) {
     poly(draft, 'rgba(255,106,61,.2)', '#ff6a3d', draft.length < 3);
@@ -153,6 +157,47 @@ function draw(): void {
   g.font = '12px system-ui';
   g.fillText(bar >= 1000 ? `${bar / 1000} km` : `${bar} m`, 16, H() - 30);
   g.fillText('북 ↑', W() - 44, 22);
+}
+
+/** 겹쳐 보는 다른 윤곽: 섬은 점선 다각형, 모래톱은 점선 타원. 눌러도 고를 수 없다(비교만). */
+function drawGhost(): void {
+  if (!ghost) return;
+  g.save();
+  g.strokeStyle = '#ffb347';
+  g.fillStyle = 'rgba(255,179,71,.08)';
+  g.lineWidth = 1.5;
+  g.setLineDash([7, 5]);
+  for (const isl of ghost.outline.islands) {
+    g.beginPath();
+    isl.outline.forEach(([x, z], k) => {
+      const [sx, sy] = toScreen(x, z);
+      if (k) g.lineTo(sx, sy);
+      else g.moveTo(sx, sy);
+    });
+    g.closePath();
+    g.fill();
+    g.stroke();
+  }
+  for (const b of ghost.outline.sandbars) {
+    const [sx, sy] = toScreen(b.cx, b.cz);
+    g.save();
+    g.translate(sx, sy);
+    g.rotate((b.rotDeg * Math.PI) / 180);
+    g.beginPath();
+    g.ellipse(0, 0, b.rx * view.zoom, b.rz * view.zoom, 0, 0, Math.PI * 2);
+    g.stroke();
+    g.restore();
+  }
+  g.setLineDash([]);
+  g.fillStyle = '#ffd89b';
+  g.font = '12px system-ui';
+  for (const isl of ghost.outline.islands) {
+    const xs = isl.outline.map((p) => p[0]);
+    const zs = isl.outline.map((p) => p[1]);
+    const [lx, ly] = toScreen((Math.min(...xs) + Math.max(...xs)) / 2, Math.min(...zs));
+    g.fillText(`(${ghost.label}) ${isl.name}`, lx - 30, ly - 6);
+  }
+  g.restore();
 }
 
 /** 장소 파일(<권역>.places.json)의 자리를 겹쳐 그린다: 출발점(삼각형), 선착장(굵은 선), 관측 지점(점과 바라보는 쪽), 이름표(글자). */
@@ -215,6 +260,31 @@ function drawPlaces(): void {
   for (const l of places.labels) {
     const [a, b] = toScreen(l.x, l.z);
     g.fillText(`「${l.name}」`, a - 18, b);
+  }
+  // 내리지 않는 구역: 윤곽 둘레(자주색 점선)와 거기서 margin(m)까지 뻗는 띠(아주 옅게)
+  for (const q of places.noLanding ?? []) {
+    g.save();
+    g.lineJoin = 'round';
+    g.beginPath();
+    q.poly.forEach(([x, z], k) => {
+      const [sx, sy] = toScreen(x, z);
+      if (k) g.lineTo(sx, sy);
+      else g.moveTo(sx, sy);
+    });
+    g.closePath();
+    g.strokeStyle = 'rgba(220,120,255,.16)';
+    g.lineWidth = Math.max(1, 2 * q.margin * view.zoom);
+    g.stroke();
+    g.strokeStyle = 'rgba(230,150,255,.95)';
+    g.lineWidth = 1.5;
+    g.setLineDash([4, 4]);
+    g.stroke();
+    g.restore();
+    const xs = q.poly.map((p) => p[0]);
+    const zs = q.poly.map((p) => p[1]);
+    const [lx, ly] = toScreen((Math.min(...xs) + Math.max(...xs)) / 2, Math.max(...zs) + q.margin);
+    g.fillStyle = '#f0c8ff';
+    g.fillText(`${q.name}: 내리지 않음`, lx - 36, ly + 14);
   }
 }
 
@@ -652,7 +722,7 @@ function wire(): void {
       const errs = validatePlaces(j, { size: o.size });
       if (errs.length) return status('장소 파일에 고칠 것이 있습니다:\n- ' + errs.join('\n- '));
       places = j as Places;
-      status(`장소 파일을 겹쳐 봅니다: 선착장 ${places.piers.length}, 관측 지점 ${places.viewpoints.length}, 이름표 ${places.labels.length}. 숫자는 파일에서 고치세요.`);
+      status(`장소 파일을 겹쳐 봅니다: 선착장 ${places.piers.length}, 관측 지점 ${places.viewpoints.length}, 이름표 ${places.labels.length}, 내리지 않는 구역 ${places.noLanding?.length ?? 0}. 숫자는 파일에서 고치세요.`);
       draw();
     } catch {
       status('장소 파일(JSON)을 읽지 못했습니다.');
@@ -660,6 +730,32 @@ function wire(): void {
   });
   $('bPlacesClear').addEventListener('click', () => {
     places = null;
+    draw();
+  });
+  $('bGhostOld').addEventListener('click', () => {
+    ghost = { label: '옛 손그림', outline: structuredClone(oldHandDrawnJson as Outline) };
+    status('옛 손그림 윤곽을 점선(주황)으로 겹쳐 봅니다. 비교만 할 수 있고 저장되지 않습니다.');
+    draw();
+  });
+  $('bGhost').addEventListener('click', () => $('fGhost').click());
+  $<HTMLInputElement>('fGhost').addEventListener('change', async (e) => {
+    const input = e.target as HTMLInputElement;
+    const f = input.files?.[0];
+    if (!f) return;
+    try {
+      const j = JSON.parse(await f.text()) as Outline;
+      const errs = validateOutline(j);
+      if (errs.length) return status('겹칠 윤곽 파일에 고칠 것이 있습니다:\n- ' + errs.join('\n- '));
+      ghost = { label: f.name.replace(/\.outline\.json$|\.json$/i, ''), outline: j };
+      status(`${f.name}을(를) 점선(주황)으로 겹쳐 봅니다. 비교만 할 수 있고 저장되지 않습니다.`);
+      draw();
+    } catch {
+      status('겹칠 윤곽 파일(JSON)을 읽지 못했습니다.');
+    }
+    input.value = '';
+  });
+  $('bGhostClear').addEventListener('click', () => {
+    ghost = null;
     draw();
   });
   $('bImg').addEventListener('click', () => $('fImg').click());
@@ -672,6 +768,26 @@ function wire(): void {
       draw();
     };
     im.src = URL.createObjectURL(f);
+  });
+  // 지형 밑그림: geo:terrain이 만든 preview.png는 상자 한 변이 곧 윤곽의 한 변이라, 폭과 자리가 저절로 맞는다.
+  $('bTerrainImg').addEventListener('click', () => $('fTerrainImg').click());
+  $<HTMLInputElement>('fTerrainImg').addEventListener('change', (e) => {
+    const input = e.target as HTMLInputElement;
+    const f = input.files?.[0];
+    if (!f) return;
+    const im = new Image();
+    im.onload = () => {
+      img = im;
+      imgPos.x = 0;
+      imgPos.z = 0;
+      $<HTMLInputElement>('imgW').value = String(o.size);
+      $<HTMLInputElement>('imgA').value = '0.6';
+      status(`지형 밑그림을 깔았습니다(폭 ${o.size} m, 가운데가 권역 원점). 이 그림은 저장되지 않습니다. 윤곽 한 변이 상자 한 변과 다르면 맞지 않으니 확인하세요.`);
+      draw();
+    };
+    im.onerror = () => status('그림을 읽지 못했습니다. geo:terrain이 만든 preview.png를 고르세요.');
+    im.src = URL.createObjectURL(f);
+    input.value = '';
   });
   $('bImgMove').addEventListener('click', () => setMode(mode === 'img' ? 'edit' : 'img'));
   $('bImgClear').addEventListener('click', () => {

@@ -189,3 +189,70 @@ describe('행동(밀어내기·내리기·오르기)과 건너뛰기 가드', ()
     expect(s.trySkip(clock.t + 1)).toBe(false);
   });
 });
+
+describe('내리지 않는 구역(noLanding)', () => {
+  // 첫 썰물(lv ≈ −4.0 m): x ≥ 10은 마른 땅, x가 −15보다 작으면 깊은 물, 그 사이는 얕은 물
+  const heightAt = (x: number) => (x >= 10 ? -3.5 : x <= -15 ? -7 : -4.2);
+  const quiet: PlayEvents = { toast: () => undefined, tone: () => undefined, warn: () => undefined, missed: () => undefined };
+
+  function makeShore(noLanding?: (x: number, z: number) => boolean) {
+    const s = new PlaySession({
+      model: PROTOTYPE_MODEL,
+      clock: new GameClock(LOW, 60, 6),
+      heightAt,
+      size: 400,
+      bar: null,
+      road: null,
+      noLanding,
+      stamps: new StampBook(),
+      events: quiet,
+    });
+    s.reset({ x: -20, z: 0, h: 0 }); // 깊은 물 위, 마른 땅까지 30 m
+    return s;
+  }
+
+  it('기준: 구역이 없으면 가까운 마른 땅에 내릴 수 있다', () => {
+    const s = makeShore();
+    expect(s.evalAct()).toBe('land');
+    expect(s.doAct()).toBe('land');
+    expect(s.mode).toBe('walk');
+    expect(s.pl.x).toBeGreaterThanOrEqual(10);
+  });
+
+  it('마른 땅이 모두 구역 안이면 [내리기]가 열리지 않고 배에 그대로 있다', () => {
+    const s = makeShore((x) => x > 0);
+    expect(s.evalAct()).toBeNull();
+    expect(s.doAct()).toBeNull();
+    expect(s.mode).toBe('boat');
+    expect(s.actLabel(s.evalAct())).toBe(s.actLabel(null));
+    expect(s.actLabel('land')).not.toBe(s.actLabel(null));
+  });
+
+  it('구역 밖의 마른 땅이 있으면 거기로만 내린다', () => {
+    const s = makeShore((_x, z) => z > 0);
+    expect(s.doAct()).toBe('land');
+    expect(s.pl.z).toBeLessThanOrEqual(0);
+    expect(s.pl.x).toBeGreaterThanOrEqual(10);
+  });
+
+  it('멀리 있는 구역은 내리기에 영향이 없다', () => {
+    const s = makeShore((x, z) => Math.hypot(x - 5000, z) < 100);
+    expect(s.evalAct()).toBe('land');
+  });
+
+  it('구역은 내릴 자리에만 쓰인다: 얹힌 배의 밀어내기는 그대로 열린다', () => {
+    const s = makeShore(() => true);
+    s.boat.grounded = true;
+    expect(s.evalAct()).toBe('push');
+    s.boat.grounded = false;
+    expect(s.evalAct()).toBeNull();
+  });
+
+  it('구역 안의 물가에서는 걷는 사람이 없으므로, 내리지 못한 채 시간만 흘러도 놓침 화면이 뜨지 않는다', () => {
+    const s = makeShore(() => true);
+    for (let i = 0; i < 120; i++) s.update(0.5, { x: 0, y: 0 }, 0);
+    expect(s.mode).toBe('boat');
+    expect(s.missedOpen).toBe(false);
+  });
+});
+

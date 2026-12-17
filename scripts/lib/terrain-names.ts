@@ -19,6 +19,9 @@ export interface NameMatch {
   relation: 'inside' | 'near';
   /** 윤곽 둘레까지의 거리(m). 안에 있으면 0 */
   distance: number;
+  /** 대표점 자신의 자리(m, 원점 중심 좌표). 지형 자료로는 알아볼 수 없는 작은 섬(목섬 같은 곳)을 손으로 놓을 때 쓴다 */
+  x: number;
+  z: number;
 }
 
 export type NameStatus = 'one' | 'several' | 'none';
@@ -57,7 +60,7 @@ export function assignNames(islands: readonly { id: string; points: readonly Pt[
       continue;
     }
     const list = byIsland.get(target.id) ?? [];
-    list.push({ id: p.id, name: p.name, relation: target.relation, distance: Math.round(target.distance * 10) / 10 });
+    list.push({ id: p.id, name: p.name, relation: target.relation, distance: Math.round(target.distance * 10) / 10, x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 });
     byIsland.set(target.id, list);
   }
   for (const list of byIsland.values()) list.sort((a, b) => (a.relation === b.relation ? a.distance - b.distance : a.relation === 'inside' ? -1 : 1));

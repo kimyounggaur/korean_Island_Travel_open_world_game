@@ -25,6 +25,8 @@ export function aboutHtml(a: AboutInfo): string {
     a.tideReal ? TEXTS.tideReal : TEXTS.tideModel,
     tour,
     TEXTS.islands,
+    TEXTS.dem,
+    TEXTS.demNotice,
     ...(a.registry ? [TEXTS.registry] : []),
     ...(a.portal ? [TEXTS.portal] : []),
     TEXTS.coast,

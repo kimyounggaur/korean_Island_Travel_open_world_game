@@ -6,10 +6,10 @@ import { CELL, mapAspect } from './sea-map';
 
 const ijak = JSON.parse(readFileSync('assets/terrain/ijak.places.json', 'utf8')) as Places;
 const gp = toGamePlaces(ijak, 0.25);
-const BARS = [
-  { id: 'pul-deung', name: '풀등', x: -72.5, z: 272.5 },
-  { id: 'mokseom-road', name: '목섬 바닷길', x: 768.75, z: -344.25 },
-];
+// 실제 지형 파일의 크기(게임 m)와 모래톱 자리: 손으로 적지 않고 만들어진 파일에서 읽는다
+const meta = JSON.parse(readFileSync('public/terrain/ijak.json', 'utf8')) as { size: number; sandbars: { id: string; name: string; x: number; z: number }[] };
+const SIZE = meta.size;
+const BARS = meta.sandbars;
 
 describe('해도 글', () => {
   it('물 높이는 부호를 붙인 소수 한 자리', () => {
@@ -36,24 +36,27 @@ describe('해도 글', () => {
 
 describe('해도 자료 만들기', () => {
   it('장소 파일이 없으면 지형 가운데 일대를 보인다', () => {
-    const spec = buildMapSpec(null, [], 2500);
-    expect(spec.bounds.x1 - spec.bounds.x0).toBeCloseTo(1500);
+    const spec = buildMapSpec(null, [], SIZE);
+    expect(spec.bounds.x1 - spec.bounds.x0).toBeCloseTo(SIZE * 0.6);
     expect(spec.labels).toEqual([]);
     expect(spec.spots).toEqual([]);
   });
 
-  it('대이작도 권역: 이름 5개, 선착장 4곳, 관측 지점 3곳, 모래톱 2곳', () => {
-    const spec = buildMapSpec(gp, BARS, 2500);
-    expect(spec.labels.map((l) => l.name).sort()).toEqual(['대이작도', '목섬', '소이작도', '승봉도', '풀등']);
+  it('대이작도 권역: 이름 10개(섬 9 + 풀등), 선착장 4곳, 관측 지점 3곳, 모래톱 2곳', () => {
+    const spec = buildMapSpec(gp, BARS, SIZE);
+    expect(spec.labels.map((l) => l.name).sort()).toEqual(
+      ['대이작도', '소이작도', '승봉도', '목섬', '사승봉도', '상공경도', '금도', '하공경도', '벌안(벌도)', '풀등'].sort(),
+    );
     expect(spec.labels.find((l) => l.name === '풀등')?.kind).toBe('bar');
     expect(spec.labels.find((l) => l.name === '승봉도')?.kind).toBe('island');
+    expect(spec.labels.find((l) => l.name === '사승봉도')?.kind).toBe('island');
     expect(spec.piers.length).toBe(4);
     expect(spec.spots.length).toBe(3);
     expect(spec.bars.length).toBe(2);
   });
 
   it('범위 안에 이름·선착장 두 끝·관측 지점·모래톱·카드 구역이 모두 들어온다', () => {
-    const spec = buildMapSpec(gp, BARS, 2500);
+    const spec = buildMapSpec(gp, BARS, SIZE);
     const b = spec.bounds;
     const inside = (x: number, z: number) => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1;
     for (const l of spec.labels) expect(inside(l.x, l.z), l.name).toBe(true);
@@ -64,29 +67,49 @@ describe('해도 자료 만들기', () => {
     for (const s of spec.spots) expect(inside(s.x, s.z), s.name).toBe(true);
     for (const x of spec.bars) expect(inside(x.x, x.z), x.name).toBe(true);
     for (const c of gp.cards ?? []) for (const [x, z] of c.poly) expect(inside(x, z), c.id).toBe(true);
-    // 권역(±1250 m) 안쪽이고, 가로로 긴 지도 비율
-    expect(b.x0).toBeGreaterThan(-1250 - 1);
-    expect(b.x1).toBeLessThan(1250 + 1);
+    // 권역(가운데에서 ±size/2) 안쪽이고, 가로로 긴 지도 비율
+    expect(SIZE).toBe(3000);
+    expect(b.x0).toBeGreaterThanOrEqual(-SIZE / 2 - 1);
+    expect(b.x1).toBeLessThanOrEqual(SIZE / 2 + 1);
+    expect(b.z0).toBeGreaterThanOrEqual(-SIZE / 2 - 1);
+    expect(b.z1).toBeLessThanOrEqual(SIZE / 2 + 1);
     expect(mapAspect(b)).toBeGreaterThanOrEqual(0.5);
     expect(mapAspect(b)).toBeLessThanOrEqual(1);
   });
 
   it('선착장은 뭍 쪽 끝에서 방위 방향으로 길이만큼 뻗는다(북은 −z)', () => {
-    const spec = buildMapSpec(gp, [], 2500);
-    const north = gp.piers.find((p) => p.dirDeg === 0);
-    expect(north).toBeTruthy();
-    const i = gp.piers.findIndex((p) => p.id === north?.id);
-    const p = spec.piers[i];
-    expect(p.x1).toBeCloseTo(p.x0, 6);
-    expect(p.z1).toBeCloseTo(p.z0 - (north?.len ?? 0), 6);
+    // 북쪽(0도)을 보는 선착장을 하나 끼워 넣어 방위 약속을 본다
+    const north = { id: 'north-pier', name: '북쪽 선착장', x: 100, z: 200, len: 60, dirDeg: 0 };
+    const withNorth = { ...gp, piers: [...gp.piers, north] };
+    const spec = buildMapSpec(withNorth, [], SIZE);
+    const p = spec.piers[withNorth.piers.length - 1];
+    expect(p.x0).toBeCloseTo(100, 6);
+    expect(p.z0).toBeCloseTo(200, 6);
+    expect(p.x1).toBeCloseTo(100, 6);
+    expect(p.z1).toBeCloseTo(200 - 60, 6);
+    // 동쪽(90도)은 +x
+    const east = buildMapSpec({ ...gp, piers: [{ ...north, dirDeg: 90 }] }, [], SIZE).piers[0];
+    expect(east.x1).toBeCloseTo(100 + 60, 6);
+    expect(east.z1).toBeCloseTo(200, 6);
     // 모든 선착장의 길이가 장소 파일의 길이와 같다
-    gp.piers.forEach((q, k) => expect(Math.hypot(spec.piers[k].x1 - spec.piers[k].x0, spec.piers[k].z1 - spec.piers[k].z0)).toBeCloseTo(q.len, 6));
+    const real = buildMapSpec(gp, [], SIZE);
+    gp.piers.forEach((q, k) => expect(Math.hypot(real.piers[k].x1 - real.piers[k].x0, real.piers[k].z1 - real.piers[k].z0)).toBeCloseTo(q.len, 6));
   });
 
   it('게임 좌표만 쓴다: 이름표가 실제 m(×4)가 아니라 게임 m이다', () => {
-    const spec = buildMapSpec(gp, BARS, 2500);
+    const spec = buildMapSpec(gp, BARS, SIZE);
     const pul = spec.labels.find((l) => l.name === '풀등');
-    expect(pul?.x).toBeCloseTo(-72.5);
-    expect(pul?.z).toBeCloseTo(272.5);
+    const real = ijak.labels.find((l) => l.name === '풀등')!;
+    expect(pul?.x).toBeCloseTo(real.x * 0.25);
+    expect(pul?.z).toBeCloseTo(real.z * 0.25);
+    // 지형 파일의 모래톱 자리(게임 m)와도 같다
+    const bar = BARS.find((b) => b.id === 'pul-deung')!;
+    expect(pul?.x).toBeCloseTo(bar.x, 0);
+    expect(pul?.z).toBeCloseTo(bar.z, 0);
+    // 모든 이름표가 권역(±size/2) 안이다: 실제 m 값이었다면 4배 밖으로 나간다
+    for (const l of spec.labels) {
+      expect(Math.abs(l.x), l.name).toBeLessThanOrEqual(SIZE / 2);
+      expect(Math.abs(l.z), l.name).toBeLessThanOrEqual(SIZE / 2);
+    }
   });
 });
