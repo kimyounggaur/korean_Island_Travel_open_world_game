@@ -33,7 +33,8 @@ import { aboutHtml } from './ui/about';
 import { CT, IslandCardUi } from './ui/island-card';
 import { Toaster } from './ui/toast';
 import { PlayHud } from './ui/play-hud';
-import { Guide, GUIDE_TEXT } from './play/guide';
+import { Guide, guideTextOf } from './play/guide';
+import { DEFAULT_REGION, pickTidePlaces, regionForTerrain } from './data/regions';
 import { MapSheet, buildMapSpec } from './ui/map-sheet';
 import { IncheonChart } from './ui/incheon-chart';
 import { buildItems } from './ui/incheon-view';
@@ -49,11 +50,18 @@ const tideFiles = import.meta.glob<TideFile>('./data/tide.json', { eager: true, 
 const tideFile: TideFile | undefined = Object.values(tideFiles)[0];
 const model: TideModel = tideFile?.model ?? PROTOTYPE_MODEL;
 /**
+ * 이 화면이 여는 바다: 주소의 ?terrain=<지형 이름>, 없으면 대이작도 권역.
+ * 카드 목록, 물때 장소의 역할, 안내 말풍선, 시작 물때 어긋남은 권역 설명(src/data/regions.ts)에서 읽는다.
+ * 권역 설명이 없는 지형(실험용)이면 region이 null이고, 첫 모래톱만 쓰는 기본 동작이다.
+ */
+const terrainName = new URLSearchParams(location.search).get('terrain') ?? DEFAULT_REGION.terrain;
+const region = regionForTerrain(terrainName);
+/**
  * 시작 시각 이동(시간). 놀이를 시작하고 풀등이 드러나기까지 실제 3분 안팎이 되도록 시작을 앞뒤로 옮기는 설정값이다.
- * 물때 파일을 새로 맞춘 뒤 `npm run tide:start`를 돌려 보고, 안내하는 값을 여기에 넣는다. 기본 모형은 0으로 3.0분이다.
+ * 물때 파일을 새로 맞춘 뒤 `npm run tide:start`를 돌려 보고, 안내하는 값을 권역 설명(src/data/regions.ts)의 startShiftH에 넣는다. 기본 모형은 0으로 3.0분이다.
  * 시작을 옮기면 화면 시계도 같은 만큼 옮겨진다(물때와 시각의 관계는 그대로).
  */
-const START_SHIFT_H = 0;
+const START_SHIFT_H = region?.startShiftH ?? 0;
 const START = (tideFile?.start ?? 1.13) + START_SHIFT_H;
 const clock = new GameClock(START, 60, tideFile?.clockOffset ?? 7 - 1.13);
 /** 설정(시간 압축·소리·흔들림 줄이기·성능 보기·글자 크게)은 이 기기 안에만 저장된다. 소리는 첫 누름 뒤에 켠다. */
@@ -269,7 +277,8 @@ function syncGuide(): void {
     pairDone: stamps.all().some((x) => x.id.startsWith('pair-')),
     busy,
   });
-  if (id && toaster.showIfIdle(GUIDE_TEXT[id].msg, GUIDE_TEXT[id].sec)) guide.mark(id);
+  const line = id ? guideTextOf(region?.guide, id) : null;
+  if (id && line && toaster.showIfIdle(line.msg, line.sec)) guide.mark(id);
 }
 
 /** 지금 자리에서 열 수 있는 카드를 찾아 단추를 보이고 감춘다. 처음 가까워진 카드는 한 번 알려 준다. */
@@ -576,8 +585,7 @@ function obsSpotList(gp: Places | null, hAt: (x: number, z: number) => number): 
 async function init(): Promise<void> {
   wireUi();
   const storeP = openJournalStore();
-  const name = new URLSearchParams(location.search).get('terrain') ?? 'ijak';
-  const base = `${import.meta.env.BASE_URL}terrain/${name}`;
+  const base = `${import.meta.env.BASE_URL}terrain/${terrainName}`;
   const hf = await loadHeightfield(base);
   sea.setHeightfield(hf);
   trails.setGroundGrid(hf.size, hf.n);
@@ -608,9 +616,8 @@ async function init(): Promise<void> {
   cardUi = new IslandCardUi(islands, $('cardT'), $('cardBody'), { registry, portal });
   $('aboutBody').innerHTML = aboutHtml({ tideReal: !!tideFile, tour: islands, portal: !!portal, registry: registry.islands.length > 0 });
 
-  // 물때 카드의 점선은 이름이 '풀등'인 모래톱 꼭대기를 쓴다(연습 바다는 첫 모래톱).
-  const bar = hf.meta.sandbars?.find((b) => b.name === '풀등') ?? hf.meta.sandbars?.[0];
-  const road = hf.meta.sandbars?.find((b) => b.name === '목섬 바닷길') ?? null;
+  // 물때 카드의 점선은 권역 설명이 '큰 모래톱'으로 정한 모래톱의 꼭대기를 쓴다(설명이 없는 지형은 첫 모래톱).
+  const { bar, road } = pickTidePlaces(hf.meta.sandbars, region);
   barCrest = bar?.crest ?? null;
   mapSheet = new MapSheet(
     { canvas: $<HTMLCanvasElement>('mapCv'), now: $('mapNow'), legend: $('mapLegend'), spots: $('mapSpots'), note: $('mapNote') },
@@ -791,6 +798,7 @@ async function init(): Promise<void> {
       calmState: () => ({ uCalm: sea.U.uCalm.value, actors: actors.calm }),
       boatRot: () => actors.boat.rotation.toArray(),
       road: road ?? null,
+      region: region?.id ?? null,
       startShiftH: START_SHIFT_H,
       input,
       startPose,

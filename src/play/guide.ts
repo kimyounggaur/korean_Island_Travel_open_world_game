@@ -5,10 +5,21 @@
  * 화면(DOM, three)을 모른다. 관찰값(GuideObs)을 받아 '지금 낼 안내'를 돌려주는 순수한 계산이다.
  * 돌려준 안내를 실제로 보여 줬으면 mark()로 알려야 다시 나오지 않는다(다른 알림이 떠 있어 못 보여 줬으면 다음에 다시 돌려준다).
  */
+import type { GuideId, RegionSpec } from '../data/regions';
 import { GUIDE_T } from '../ui/texts';
-export type GuideId = 'drive' | 'tideline' | 'glow' | 'emerged' | 'canLand' | 'observe' | 'rising' | 'next';
+export type { GuideId };
 
+/** 기본 안내 글(대이작도 이야기). 권역 설명이 'default'를 고르면 이 글을 그대로 쓴다 */
 export const GUIDE_TEXT: Record<GuideId, { msg: string; sec: number }> = GUIDE_T;
+
+/** 이 권역에서 낼 말풍선 글: 권역 설명이 직접 쓴 글이 있으면 그것, 없으면 기본 글 */
+export function guideTextOf(guide: RegionSpec['guide'] | undefined, id: GuideId): { msg: string; sec: number } {
+  if (guide && guide !== 'default') {
+    const own = guide[id];
+    if (own) return { msg: own.msg, sec: own.sec };
+  }
+  return GUIDE_TEXT[id];
+}
 
 /** 낼 차례의 순서(앞선 것이 먼저) */
 const ORDER: readonly GuideId[] = ['drive', 'tideline', 'glow', 'emerged', 'canLand', 'observe', 'rising', 'next'];

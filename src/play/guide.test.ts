@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { GLOW_ABOVE, GUIDE_NEAR, GUIDE_TEXT, Guide, TIDELINE_AT, type GuideId, type GuideObs } from './guide';
+import { GLOW_ABOVE, GUIDE_NEAR, GUIDE_TEXT, Guide, TIDELINE_AT, guideTextOf, type GuideId, type GuideObs } from './guide';
+import { IJAK, PRACTICE } from '../data/regions';
 
 const CREST = -2;
 const obs = (o: Partial<GuideObs> = {}): GuideObs => ({
@@ -123,5 +124,26 @@ describe('처음 10분 안내', () => {
       expect(t.msg).not.toMatch(/위도|경도|\d{4}-\d{2}-\d{2}/);
     }
     expect(GUIDE_TEXT.next.msg).toContain('다음 썰물에 목섬 바닷길이 열립니다');
+  });
+});
+
+describe('권역별 안내 글(guideTextOf)', () => {
+  const ids = Object.keys(GUIDE_TEXT) as GuideId[];
+
+  it('"default"이거나 권역 설명이 없으면 기본 글을 그대로 낸다(대이작도·연습 바다는 지금과 같다)', () => {
+    for (const id of ids) {
+      expect(guideTextOf(IJAK.guide, id), id).toEqual(GUIDE_TEXT[id]);
+      expect(guideTextOf(PRACTICE.guide, id), id).toEqual(GUIDE_TEXT[id]);
+      expect(guideTextOf(undefined, id), id).toEqual(GUIDE_TEXT[id]);
+    }
+  });
+
+  it('권역이 직접 쓴 말풍선만 바뀌고 나머지는 기본 글이다(마지막 목표 글 포함)', () => {
+    const own = { drive: { msg: '소야도 앞바다예요.', sec: 5 }, next: { msg: '다음 목표: 굴업도 쪽으로 가 보세요.', sec: 7 } };
+    expect(guideTextOf(own, 'drive')).toEqual({ msg: '소야도 앞바다예요.', sec: 5 });
+    expect(guideTextOf(own, 'next')).toEqual({ msg: '다음 목표: 굴업도 쪽으로 가 보세요.', sec: 7 });
+    for (const id of ids.filter((x) => x !== 'drive' && x !== 'next')) expect(guideTextOf(own, id), id).toEqual(GUIDE_TEXT[id]);
+    // 기본 글은 바뀌지 않는다
+    expect(GUIDE_TEXT.next.msg).toContain('목섬 바닷길');
   });
 });

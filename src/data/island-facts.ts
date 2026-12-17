@@ -4,6 +4,8 @@
  * 관광공사에서 받은 소개·볼거리·사진은 src/data/islands.json에 따로 두고, 이 파일에는 섞지 않는다.
  */
 
+import { cardsOf, type CardId } from './regions';
+
 export type Grade = 1 | 2 | 3 | 4 | 5 | 6;
 
 /** 접근 등급 ①~⑥(구상 발전안 7-1). 이 게임에서 카드가 되는 곳은 ①과 ③뿐이다. */
@@ -16,8 +18,11 @@ export const GRADE: Record<Grade, { mark: string; name: string; text: string }> 
   6: { mark: '⑥', name: '그리지 않는 것', text: '자연 지형만 두고 시설은 그리지 않습니다.' },
 };
 
-export type CardId = 'daeijak' | 'soijak' | 'seungbong' | 'pul-deung' | 'mokseom-road';
+/** 카드 번호: 권역 설명(src/data/regions.ts)의 카드 목록에서 정해진다 */
+export type { CardId };
 export type CardKind = 'island' | 'tideway';
+/** 카드에 붙는 안전·보호 문구의 키 */
+export type NoteKey = 'protect' | 'tide' | 'coast';
 
 export interface CardFacts {
   id: CardId;
@@ -27,7 +32,7 @@ export interface CardFacts {
   /** 관광공사 검색에 쓰는 낱말(받기 스크립트용). 섬 이름, 대표 지명 */
   keywords: string[];
   /** 이 카드에 붙는 안전·보호 문구의 키 */
-  notes: Array<'protect' | 'tide' | 'coast'>;
+  notes: NoteKey[];
   /**
    * 인천 섬 목록의 공식 ID(src/data/island-registry.json, src/data/island-portal.json의 키).
    * 목섬 바닷길 카드는 목섬(무인도서)의 행을 쓴다. 풀등은 섬 목록에 없는 모래톱이라 null.
@@ -35,17 +40,22 @@ export interface CardFacts {
   registryId: string | null;
 }
 
-export const CARD_IDS: readonly CardId[] = ['daeijak', 'soijak', 'seungbong', 'pul-deung', 'mokseom-road'];
+const CARD_SPECS = cardsOf();
+
+/** 게임이 아는 모든 카드의 번호(권역 설명의 카드 목록 순서) */
+export const CARD_IDS = CARD_SPECS.map((c) => c.id) as readonly CardId[];
 
 export const isCardId = (v: unknown): v is CardId => typeof v === 'string' && (CARD_IDS as readonly string[]).includes(v);
 
-export const FACTS: Record<CardId, CardFacts> = {
-  daeijak: { id: 'daeijak', name: '대이작도', kind: 'island', grade: 1, keywords: ['대이작도', '풀등'], notes: ['protect'], registryId: '287201019' },
-  soijak: { id: 'soijak', name: '소이작도', kind: 'island', grade: 1, keywords: ['소이작도'], notes: [], registryId: '287201020' },
-  seungbong: { id: 'seungbong', name: '승봉도', kind: 'island', grade: 1, keywords: ['승봉도'], notes: [], registryId: '287201021' },
-  'pul-deung': { id: 'pul-deung', name: '풀등', kind: 'tideway', grade: 3, keywords: ['풀등'], notes: ['protect', 'tide', 'coast'], registryId: null },
-  'mokseom-road': { id: 'mokseom-road', name: '목섬 바닷길', kind: 'tideway', grade: 3, keywords: ['목섬'], notes: ['tide', 'coast'], registryId: '인천-옹진-26-05' },
-};
+export const FACTS = Object.fromEntries(
+  CARD_SPECS.map((c): [string, CardFacts] => [
+    c.id,
+    { id: c.id as CardId, name: c.name, kind: c.kind, grade: c.grade, keywords: [...c.keywords], notes: [...c.notes], registryId: c.registryId },
+  ]),
+) as Record<CardId, CardFacts>;
+
+/** 카드마다 물때 문구의 종류('tide' 풀등 이야기, 'tideRoad' 목섬 바닷길 이야기). 안 적은 카드는 'tide' */
+const TIDE_NOTE_KIND = new Map<string, 'tide' | 'tideRoad'>(CARD_SPECS.map((c) => [c.id, c.tideNote ?? 'tide']));
 
 /** 안전·보호 문구(프롬프트 설계서 단계 9의 4번과 구상 발전안 5장 규칙 4의 요지) */
 export const NOTES = {
@@ -61,7 +71,7 @@ export const NOTES = {
   coastFast: '밀물은 어른의 걸음보다 훨씬 빠르게 들어옵니다.',
 } as const;
 
-export const tideNote = (id: CardId): string => (id === 'mokseom-road' ? NOTES.tideRoad : NOTES.tide);
+export const tideNote = (id: CardId): string => (TIDE_NOTE_KIND.get(id) === 'tideRoad' ? NOTES.tideRoad : NOTES.tide);
 
 /** 모든 카드에 붙는 문구 */
 export const REAL_DIFF = '게임의 섬 모양, 물때, 거리는 실제와 다릅니다. 실제 방문은 여객선 시간표, 물때표, 현장 안내를 따르세요.';

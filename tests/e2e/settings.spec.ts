@@ -390,7 +390,8 @@ test('낱말 줄바꿈 점검이 실제로 끊긴 낱말은 찾아내고, 괄호
 for (const v of SIZES) {
   test(`낱말 중간 줄바꿈 없음, 글자 크게에서도 넘치지 않음: ${v.name} ${v.width}×${v.height}`, async ({ page }, info) => {
     test.skip(info.project.name !== v.project, `${v.name} 크기는 ${v.project} 프로젝트에서만 본다`);
-    test.setTimeout(120_000);
+    // 그래픽 장치가 없는 작업 환경(소프트웨어 그리기)에서는 컴퓨터 판이 1.9분, 폰 판이 2.1~2.5분 걸려서 2분으로는 모자랐다.
+    test.setTimeout(300_000);
     await installWordCheck(page);
     await page.setViewportSize({ width: v.width, height: v.height });
     await load(page);

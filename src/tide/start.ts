@@ -1,7 +1,7 @@
 /**
  * 시작 물때 점검: 시작 시각에서 풀등 꼭대기보다 물이 낮아질 때까지(풀등이 드러날 때까지) 걸리는 시간.
  * 처음 10분 흐름의 약속(구상 발전안 6-2): 실제 3분 안팎에 풀등이 드러난다. 물때 파일을 새로 맞췄을 때
- * `npm run tide:start`로 이 값을 보고, 어긋나면 src/main.ts의 START_SHIFT_H로 시작 시각을 옮긴다.
+ * `npm run tide:start`로 이 값을 보고, 어긋나면 권역 설명(src/data/regions.ts)의 startShiftH로 시작 시각을 옮긴다.
  */
 import { level, type TideModel } from './model';
 
