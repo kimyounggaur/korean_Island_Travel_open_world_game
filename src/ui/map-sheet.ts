@@ -1,10 +1,14 @@
 /**
- * 해도 시트: 장소 파일(게임 좌표)과 지형에서 해도 자료를 만들고, 시트 안의 글(물 높이, 색 설명, 관측 지점 목록)을 채운다.
- * 그리기는 src/ui/sea-map.ts가 한다. 글은 이 파일(MAPT)에 모아 둔다.
+ * 해도 시트: 장소 파일(게임 좌표)과 지형에서 해도 자료를 만들고,
+ * 물때, 범례, 키보드 접근 가능한 장소 목록과 선택 카드 연결을 관리한다.
+ * 게임 시간이나 위치 및 항해록 원본을 직접 변경하지 않는다.
  */
 import { bearingDir, type Places } from '../world/places';
+import { FACTS, GRADE, isCardId, type CardId } from '../data/island-facts';
+import type { Journal, PhotoView } from '../journal/journal';
+import { photoKind, thresholds } from '../photo/kind';
 import { esc } from './html';
-import { CELL, SeaMapUi, cellCss, mapBounds, type Cell, type MapNow, type MapSpec, type XZ } from './sea-map';
+import { CELL, SeaMapUi, cellCss, mapBounds, type Cell, type MapNow, type MapSpec, type SeaSelection, type XZ } from './sea-map';
 import { MAP_T } from './texts';
 
 export const MAPT = {
@@ -27,15 +31,48 @@ export function fmtLevel(lv: number): string {
   return v < 0 ? `−${Math.abs(v).toFixed(1)}` : `+${v.toFixed(1)}`;
 }
 
-/** 모래톱 메타(게임 좌표)와 장소 파일(게임 좌표)로 해도 자료를 만든다. 장소 파일이 없으면 지형 가운데 일대만 보인다. */
-export function buildMapSpec(gp: Places | null, bars: { id: string; name: string; x: number; z: number }[], size: number): MapSpec {
+type Label = MapSpec['labels'][number] & { id?: string; noLanding?: boolean };
+type Spot = MapSpec['spots'][number] & { lowLevel?: number; highLevel?: number };
+type Bar = MapSpec['bars'][number] & { crest?: number };
+export interface MapSheetSpec extends MapSpec {
+  labels: Label[];
+  spots: Spot[];
+  bars: Bar[];
+}
+export interface MapRecords {
+  spots: ReadonlyMap<string, 'low' | 'high' | 'both'>;
+  visited: ReadonlySet<string>;
+  bars: ReadonlySet<string>;
+}
+const D = MAP_T.detail;
+const EMPTY_RECORDS: MapRecords = { spots: new Map(), visited: new Set(), bars: new Set() };
+const el = (id: string): HTMLElement | null => document.getElementById(id);
+const labelId = (label: Label): string => label.id ?? label.name;
+
+/**
+ * 모래톱 메타·장소 파일(게임 좌표)로 해도 자료를 만든다.
+ * 카드 ID는 이 권역의 카드와 정확한 이름 또는 명시된 검색어로만 연결한다.
+ * 이름이 같은 모래톱은 데이터의 ID를 사용하며 다른 섬으로 위치를 추측하지 않는다.
+ */
+export function buildMapSpec(gp: Places | null, bars: Bar[], size: number): MapSheetSpec {
   const pts: XZ[] = [];
-  const labels = (gp?.labels ?? []).map((l) => ({ name: l.name, x: l.x, z: l.z, kind: l.kind === 'bar' ? ('bar' as const) : ('island' as const) }));
+  const cards = [...new Set(gp?.cards?.map((v) => v.id) ?? [])].filter(isCardId).map(id => FACTS[id]);
+  const labels: Label[] = (gp?.labels ?? []).map(l => {
+    const exact = cards.find(c => c.name === l.name);
+    const possible = cards.filter(c => c.keywords.includes(l.name));
+    const card = exact ?? (possible.length === 1 ? possible[0] : undefined);
+    const bar = bars.find(b => b.name === l.name);
+    const closed = gp?.noLanding?.find(n => n.name === l.name);
+    return { name: l.name, id: card?.id ?? bar?.id ?? closed?.id ?? l.name, x: l.x, z: l.z,
+      kind: l.kind === 'bar' ? 'bar' : 'island', ...(closed ? { noLanding: true } : {}) };
+  });
   const piers = (gp?.piers ?? []).map((p) => {
     const [dx, dz] = bearingDir(p.dirDeg);
     return { x0: p.x, z0: p.z, x1: p.x + dx * p.len, z1: p.z + dz * p.len };
   });
-  const spots = (gp?.viewpoints ?? []).map((v) => ({ id: v.id, name: v.name, x: v.x, z: v.z }));
+  const spots: Spot[] = (gp?.viewpoints ?? []).map((v) => ({
+    id: v.id, name: v.name, x: v.x, z: v.z, lowLevel: v.lowLevel, highLevel: v.highLevel,
+  }));
   for (const c of gp?.cards ?? []) for (const q of c.poly) pts.push(q);
   for (const l of labels) pts.push([l.x, l.z]);
   for (const p of piers) pts.push([p.x0, p.z0], [p.x1, p.z1]);
@@ -43,10 +80,10 @@ export function buildMapSpec(gp: Places | null, bars: { id: string; name: string
   for (const b of bars) pts.push([b.x, b.z]);
   // 자료가 없으면 지형 가운데 60%를 보인다
   const raw = pts.length ? mapBounds(pts) : { x0: -size * 0.3, x1: size * 0.3, z0: -size * 0.3, z1: size * 0.3 };
-  // 지형 밖은 그릴 높이가 없으므로 권역(가운데에서 ±size/2) 안으로 자른다
   const half = size / 2;
+  const terrainBounds = { x0: -half, x1: half, z0: -half, z1: half };
   const bounds = { x0: Math.max(-half, raw.x0), x1: Math.min(half, raw.x1), z0: Math.max(-half, raw.z0), z1: Math.min(half, raw.z1) };
-  return { bounds, labels, piers, spots, bars };
+  return { bounds, terrainBounds, labels, piers, spots, bars };
 }
 
 export interface MapEls {
@@ -56,30 +93,268 @@ export interface MapEls {
   spots: HTMLElement;
   note: HTMLElement;
 }
+interface PlaceItem extends SeaSelection { name: string }
 
+/** 기록 카드의 표시는 저장된 사진만 사용하며, 지도 선택은 획득 상태를 바꾸지 않는다. */
 export class MapSheet {
-  private readonly ui: SeaMapUi;
+  readonly ui: SeaMapUi;
+  private journal: Journal | null = null;
+  private crest: number | null = null;
+  private records: MapRecords = EMPTY_RECORDS;
+  private now: MapNow | null = null;
+  private candidates: readonly SeaSelection[] | null = null;
+  onOpenCard?: (id: CardId) => void;
+  onOpenJournal?: (spotId: string) => void;
+  onBackToGame?: () => void;
+  onSelection?: (selection: SeaSelection | null) => void;
 
   constructor(
     private readonly els: MapEls,
-    readonly spec: MapSpec,
+    readonly spec: MapSheetSpec,
     heightAt: (x: number, z: number) => number,
   ) {
     this.ui = new SeaMapUi(els.canvas, spec, heightAt);
-    els.legend.innerHTML = MAPT.legend.map((l) => `<li><i style="background:${cellCss(l.cls)}"></i>${esc(l.label)}</li>`).join('');
-    els.spots.innerHTML = spec.spots.length ? spec.spots.map((s) => `<li>${esc(s.name)}</li>`).join('') : '';
-    els.spots.hidden = spec.spots.length === 0;
-    els.note.textContent = `${MAPT.hint} ${MAPT.note}`;
+    this.ui.onSelect = selection => {
+      this.candidates = null;
+      this.closeDrawers();
+      this.updateSelection();
+      this.onSelection?.(selection);
+    };
+    this.ui.onCandidates = selections => {
+      this.candidates = selections;
+      this.closeDrawers();
+      this.updateSelection();
+    };
+    el('mapIn')?.addEventListener('click', () => this.ui.zoomBy(1.8));
+    el('mapOut')?.addEventListener('click', () => this.ui.zoomBy(1 / 1.8));
+    el('mapAll')?.addEventListener('click', () => this.ui.fitAllView());
+    el('mapHere')?.addEventListener('click', () => this.ui.fitHereView());
+    el('mapSelectionClose')?.addEventListener('click', () => this.closePanel());
+    // 모바일에서 처음 카드의 지도 가림을 줄이고, 필요할 때 더 넓게 펼칠 수 있다.
+    for (const [id, expandLabel, collapseLabel] of [
+      ['mapSelectionExpand', MAP_T.chartUi.expandPlace, MAP_T.chartUi.collapsePlace],
+      ['incSelectionExpand', MAP_T.chartUi.expandIsland, MAP_T.chartUi.collapseIsland],
+    ]) {
+      const button = el(id), panel = button?.closest('.chart-detail');
+      button?.addEventListener('click', () => {
+        const expanded = panel?.classList.toggle('expanded') ?? false;
+        button.setAttribute('aria-expanded', String(expanded));
+        button.setAttribute('aria-label', expanded ? collapseLabel : expandLabel);
+      });
+    }
+
+    for (const id of ['mapSpots', 'mapPlaces', 'mapInfo']) {
+      el(id)?.addEventListener('click', e => {
+        const button = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[data-map-kind],button[data-map-action]');
+        if (!button) return;
+        const kind = button.dataset.mapKind as SeaSelection['kind'] | undefined;
+        const target = button.dataset.mapId;
+        if (kind && target) {
+          if (this.select(kind, target, button.dataset.mapFocus !== 'false')) {
+            el('mapSelectionClose')?.focus({ preventScroll: true });
+          }
+        }
+        else if (button.dataset.mapAction === 'journal' && target) this.onOpenJournal?.(target);
+        else if (button.dataset.mapAction === 'card' && isCardId(target)) this.onOpenCard?.(target);
+        else if (button.dataset.mapAction === 'game') this.onBackToGame?.();
+      });
+    }
+    // 한 탭 안의 범례·목록이 동시에 펼쳐지지 않게 하되 선택 ID와 지도 위치는 보존한다.
+    document.querySelectorAll<HTMLDetailsElement>('#seaMap .chart-drawer').forEach(details => {
+      details.addEventListener('toggle', () => {
+        if (!details.open) return;
+        document.querySelectorAll<HTMLDetailsElement>('#seaMap .chart-drawer[open]').forEach(other => {
+          if (other !== details) other.open = false;
+        });
+      });
+    });
+    els.legend.innerHTML = MAPT.legend.map((l) => `<li><i data-cell="${l.cls}" style="background-color:${cellCss(l.cls)}"></i>${esc(l.label)}</li>`).join('');
+    els.note.textContent = `${MAPT.hint} ${MAP_T.outsideTerrain}. ${MAPT.note}`;
+    this.renderLists();
+    this.updateSelection();
   }
 
-  /** 시트가 열려 있을 때 불러 그린다 */
+  /** 게임의 관측 사진 판정과 같은 현재 권역의 모래톱 꼭대기 값을 받는다. */
+  setJournal(journal: Journal, crest?: number): void {
+    this.journal = journal;
+    this.crest = typeof crest === 'number' && Number.isFinite(crest) ? crest : null;
+    this.updateSelection();
+  }
+
+  /** Journal 변경 이벤트에서 계산한 지도용 파생 상태를 한 번만 받는다. */
+  setRecordState(records: MapRecords): void {
+    this.records = records;
+    this.ui.setRecordState(records);
+    this.updateListStates();
+    this.updateSelection();
+  }
+
+  get selected(): SeaSelection | null { return this.ui.selected; }
+
+  /** 검색·접근 가능한 목록은 지도에 실제 있는 ID로 선택한다. */
+  select(kind: SeaSelection['kind'], id: string, focus = true): boolean {
+    this.candidates = null;
+    const ok = this.ui.select(kind, id, focus);
+    if (ok) {
+      this.closeDrawers();
+      this.updateSelection();
+    }
+    return ok;
+  }
+  selectSpot(id: string): boolean { return this.select('spot', id); }
+  cancelInteractions(): void { this.ui.cancelInteractions(); }
+
+  /** 펼친 내부 패널을 먼저 닫는다. 지도 탭과 뷰포트는 바뀌지 않는다. */
+  closePanel(): boolean {
+    const d = document.querySelector<HTMLDetailsElement>('#mapSeaPane .chart-drawer[open]');
+    if (d) {
+      d.open = false;
+      d.querySelector<HTMLElement>('summary')?.focus({ preventScroll: true });
+      return true;
+    }
+    if (this.candidates || this.selected) {
+      this.candidates = null;
+      this.ui.clearSelection();
+      this.updateSelection();
+      this.els.canvas.focus({ preventScroll: true });
+      return true;
+    }
+    return false;
+  }
+  private closeDrawers(): void {
+    document.querySelectorAll<HTMLDetailsElement>('#mapSeaPane .chart-drawer[open]').forEach(d => { d.open = false; });
+  }
+
+  /** 시트가 열려 있을 때 불러 그린다. 실제 물높이 변화는 카드를 다시 만들지 않고 텍스트만 갱신한다. */
   refresh(now: MapNow, rt: number): void {
-    this.els.now.textContent = MAPT.now(now.lv, rt);
+    this.now = now;
+    this.setText(this.els.now, MAPT.now(now.lv, rt));
     this.ui.render(now);
+    this.updateTideHint();
+  }
+
+  private setText(node: HTMLElement | null, text: string): void {
+    if (node && node.textContent !== text) node.textContent = text;
+  }
+
+  private item(selection: SeaSelection): PlaceItem | null {
+    const items = selection.kind === 'spot' ? this.spec.spots
+      : selection.kind === 'bar' ? this.spec.bars : this.spec.labels;
+    const found = items.find(x => ('id' in x ? x.id ?? x.name : x.name) === selection.id);
+    return found ? { ...selection, name: found.name } : null;
+  }
+
+  private renderLists(): void {
+    const spots: PlaceItem[] = this.spec.spots.map(s => ({ kind: 'spot', id: s.id, name: s.name }));
+    const bars: PlaceItem[] = this.spec.bars.map(b => ({ kind: 'bar', id: b.id, name: b.name }));
+    const labels: PlaceItem[] = this.spec.labels
+      .filter(l => !this.spec.bars.some(b => b.id === labelId(l)))
+      .map(l => ({ kind: 'label', id: labelId(l), name: l.name }));
+    const places = [...labels, ...bars];
+    const markup = (list: readonly PlaceItem[]) => list.map(item => `<li>${this.listButton(item)}</li>`).join('');
+    this.els.spots.innerHTML = markup(spots);
+    this.els.spots.hidden = !spots.length;
+    const placesEl = el('mapPlaces');
+    if (placesEl) { placesEl.innerHTML = markup(places); placesEl.hidden = !places.length; }
+    const emptySpots = el('mapEmptySpots'), emptyPlaces = el('mapEmptyPlaces');
+    if (emptySpots) emptySpots.hidden = !!spots.length;
+    if (emptyPlaces) emptyPlaces.hidden = !!places.length;
+    this.updateListStates();
+  }
+  private listButton(item: PlaceItem, focus = true): string {
+    return `<button type="button" data-map-kind="${item.kind}" data-map-id="${esc(item.id)}" data-map-focus="${focus}" aria-current="false"><span class="nm">${esc(item.name)}</span><span class="small" data-map-record></span></button>`;
+  }
+  private recordText(item: SeaSelection): string {
+    if (item.kind === 'spot') {
+      switch (this.records.spots.get(item.id)) {
+        case 'both': return D.complete;
+        case 'low': return D.lowDone;
+        case 'high': return D.highDone;
+        default: return D.unshot;
+      }
+    }
+    if (item.kind === 'bar') return this.records.bars.has(item.id) ? D.found : D.unfound;
+    if (!isCardId(item.id)) return '';
+    return this.records.visited.has(item.id) ? D.visited : D.unvisited;
+  }
+  private updateListStates(): void {
+    document.querySelectorAll<HTMLButtonElement>('#mapSpots button[data-map-kind],#mapPlaces button[data-map-kind]').forEach(b => {
+      const item = { kind: b.dataset.mapKind as SeaSelection['kind'], id: b.dataset.mapId! };
+      const current = this.selected?.id === item.id && (this.selected.kind === item.kind || (item.kind === 'bar' && this.selected.kind === 'label'));
+      b.setAttribute('aria-current', current ? 'true' : 'false');
+      this.setText(b.querySelector<HTMLElement>('[data-map-record]'), this.recordText(item));
+    });
+  }
+  private updateSelection(): void {
+    this.updateListStates();
+    const panel = el('mapSelection'), info = el('mapInfo');
+    if (!panel || !info) return;
+    if (this.candidates) {
+      const list = this.candidates.map(s => this.item(s)).filter((x): x is PlaceItem => x !== null);
+      if (list.length) {
+        info.innerHTML = `<h3>${D.candidates}</h3><p>${D.choose}</p><ol class="inclist">${list.map(item => `<li>${this.listButton(item, false)}</li>`).join('')}</ol>`;
+        panel.hidden = false;
+        return;
+      }
+    }
+    const selection = this.selected;
+    const item = selection && this.item(selection);
+    if (!item) {
+      info.textContent = D.chooseMap;
+      panel.hidden = true;
+      panel.classList.remove('expanded');
+      const button = el('mapSelectionExpand');
+      button?.setAttribute('aria-expanded', 'false');
+      button?.setAttribute('aria-label', MAP_T.chartUi.expandPlace);
+      return;
+    }
+    info.innerHTML = item.kind === 'spot' ? this.spotCard(item) : this.placeCard(item);
+    panel.hidden = false;
+    this.updateTideHint();
+  }
+
+  private photoSlot(p: PhotoView | null, slot: 'low' | 'high', state?: 'low' | 'high' | 'both'): string {
+    const name = slot === 'low' ? D.low : D.high;
+    const record = p || state === slot || state === 'both';
+    // 주소는 Journal이 만든 로컬 blob URL이며 별도로 저장하지 않는다.
+    return `<figure>${p ? `<img src="${esc(p.url)}" alt="${D.photoAlt(name)}">` :  `<div class="chart-photo-empty">${D.absent}</div>`}<figcaption><strong>${name}</strong><br>${p ? D.photoMeta(esc(p.clock), fmtLevel(p.level)) : record ? D.recorded : D.unshot}</figcaption></figure>`;
+  }
+  private spotCard(item: PlaceItem): string {
+    const n = this.spec.spots.findIndex(s => s.id === item.id) + 1;
+    const pair = this.journal?.pair(item.id);
+    const state = this.records.spots.get(item.id);
+    const status = pair?.low && pair.high ? D.complete : this.recordText(item);
+    const delta = pair?.low && pair.high ? `<p>${D.delta(Math.abs(pair.high.level - pair.low.level).toFixed(1))}</p>` : '';
+    return `<h3>${n}. ${esc(item.name)}</h3><p class="chart-record">${esc(status)}</p><div class="chart-photo-pair">${this.photoSlot(pair?.low ?? null, 'low', state)}${this.photoSlot(pair?.high ?? null, 'high', state)}</div>${delta}<p id="mapSpotTide"></p><p>${D.visit}</p><div class="chart-card-actions"><button type="button" class="btn" data-map-action="journal" data-map-id="${esc(item.id)}">${D.journal}</button> <button type="button" class="btn" data-map-action="game">${D.game}</button></div>`;
+  }
+  private placeCard(item: PlaceItem): string {
+    const fact = isCardId(item.id) ? FACTS[item.id] : null;
+    const label = this.spec.labels.find(l => labelId(l) === item.id);
+    const bar = this.spec.bars.find(b => b.id === item.id);
+    const grade = fact ? GRADE[fact.grade] : label?.noLanding ? GRADE[4] : null;
+    const status = bar ? this.recordText({ id: item.id, kind: 'bar' }) : this.recordText(item);
+    return `<h3>${esc(item.name)}</h3>${grade ? `<p><strong>${grade.mark} ${esc(grade.name)}</strong></p><p>${esc(grade.text)}</p>` : `<p>${D.unnamed}</p>`}${status ? `<p class="chart-record">${esc(status)}</p>` : ''}${bar ? '<p id="mapBarTide"></p>' : ''}<div class="chart-card-actions">${fact ? `<button type="button" class="btn" data-map-action="card" data-map-id="${esc(fact.id)}">${D.card}</button> ` : ''}<button type="button" class="btn" data-map-action="game">${D.game}</button></div>`;
+  }
+  private updateTideHint(): void {
+    if (!this.now || !this.selected || this.candidates) return;
+    const selection = this.selected;
+    if (selection.kind === 'spot') {
+      const spot = this.spec.spots.find(s => s.id === selection.id);
+      if (!spot) return;
+      if (this.crest === null) return this.setText(el('mapSpotTide'), D.unknownTide);
+      const th = thresholds(spot, this.crest);
+      const kind = photoKind(this.now.lv, th);
+      const nowText = kind === 'low' ? D.lowTide : kind === 'high' ? D.highTide : D.midTide;
+      this.setText(el('mapSpotTide'), D.tide(nowText, fmtLevel(th.low), fmtLevel(th.high)));
+    } else {
+      const bar = this.spec.bars.find(b => b.id === selection.id);
+      if (bar?.crest !== undefined) {
+        const dry = this.now.lv <= bar.crest;
+        this.setText(el('mapBarTide'), D.barTide(fmtLevel(this.now.lv), fmtLevel(bar.crest), dry));
+      }
+    }
   }
 
   /** 게임 좌표 → 캔버스 안 CSS 픽셀(시험용) */
-  toPx(x: number, z: number): XZ {
-    return this.ui.toPx(x, z);
-  }
+  toPx(x: number, z: number): XZ { return this.ui.toPx(x, z); }
 }

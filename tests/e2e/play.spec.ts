@@ -314,7 +314,10 @@ test('썰물에 풀등에 내려 걷고, 물이 돌아온다는 경고를 받고
   await page.waitForTimeout(1500);
   await shot(page, `play-bar-top-${info.project.name}`);
 
-  // 5) 물이 돌아오기 직전(바다 18분 전 = 실제 18초): 경고 띠
+  // 5) 전체화면 해도 위에서도 물이 돌아오는 경고가 묻히지 않는다.
+  await page.locator('#bMap').click();
+  await expect(page.locator('#seaMap')).toHaveClass(/open/);
+  // 물이 돌아오기 직전(바다 18분 전 = 실제 18초): 경고 띠
   const tr = await page.evaluate(() => {
     const q = window.__iiv as unknown as Iiv;
     const g = q.heightAt(q.play.pl.x, q.play.pl.z) - 0.02;
@@ -327,6 +330,7 @@ test('썰물에 풀등에 내려 걷고, 물이 돌아온다는 경고를 받고
     q.clock.comp = 60;
     q.setT(t - 0.3);
   }, tr);
+  await expect(page.locator('#seaMap')).not.toHaveClass(/open/);
   await expect(page.locator('#warn')).toBeVisible();
   await expect(page.locator('#warn')).toContainText('물이 돌아옵니다');
   await expect(page.locator('#warn')).toContainText('배로 돌아가세요');

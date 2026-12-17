@@ -257,31 +257,169 @@ html[data-big="1"] #shot,html[data-big="1"] #viewb{font-size:calc(14px*var(--rh)
 html[data-calm="1"] *,html[data-calm="1"] *::before,html[data-calm="1"] *::after{animation:none!important;transition:none!important}
 
 
-/* 해도는 게임 화면 전체에서 펼치고 지도와 목록만 안쪽에서 스크롤한다.
-   다른 항해록·설정 시트에는 영향을 주지 않는다. */
+/* 전면 해도: 지도 렌더링 영역의 크기는 패널 내용과 무관하다.
+   색 · 표지 · 구분선은 원본 자료에서 그린 종이 해도에 어울리는 먹색/동판 팔레트. */
 #seaMap.sheet{
+  --paper:#e3cfaa;--paper-light:#f6e9cb;--chart-ink:#3c2a1c;
+  --chart-sub:#65513c;--chart-rule:#a99165;--chart-accent:#245e61;
+  color-scheme:light;color:var(--chart-ink);background:var(--paper);
   inset:0;width:100%;height:100dvh;max-height:none;
-  display:grid;grid-template-rows:auto auto minmax(0,1fr);
+  display:grid;grid-template-rows:auto minmax(0,1fr);
   padding:0;border:0;border-radius:0;overflow:hidden;
   transform:translateY(105%);transition:none;
+  --chart-rail:96px;
 }
-#seaMap.sheet.open{transform:none}
+#seaMap.sheet.open{transform:none;visibility:visible}
 #seaMap.sheet>header{
-  position:relative;top:auto;margin:0;
-  padding:max(10px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left));
+  display:grid;grid-template-columns:1fr auto 1fr;gap:12px;
+  align-items:center;position:relative;top:auto;margin:0;z-index:4;
+  padding:max(8px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 8px max(12px,env(safe-area-inset-left));
+  background:linear-gradient(0deg,#d7bc8b,#f0dfb9);
+  border-bottom:1px solid var(--chart-rule);
 }
-#seaMap>.tabs{
-  margin:0;padding:0 max(16px,env(safe-area-inset-right)) 10px max(16px,env(safe-area-inset-left));
+#seaMap h2,#seaMap h3{color:var(--chart-ink)}
+#seaMap h2{font-size:25px;letter-spacing:.10em}
+#seaMap h3{margin:0 0 6px;line-height:1.2}
+#seaMap p,#seaMap li,#seaMap .small{color:var(--chart-sub)}
+#seaMap .tabs{margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+#seaMap .tabs button,#seaMap .btn,#seaMap .x,#seaMap summary{
+  border:1px solid var(--chart-rule);border-radius:7px;background:#f5e7c8;color:var(--chart-ink);
+  min-height:44px;min-width:44px;box-shadow:0 1px 2px #674b2420;
 }
-#seaMap>[role=tabpanel]:not([hidden]){
-  min-height:0;overflow-y:auto;overscroll-behavior:contain;
-  padding:0 max(16px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
+#seaMap .tabs button{padding:6px 18px;white-space:nowrap}
+#seaMap .tabs button[aria-selected=true]{background:var(--chart-accent);color:#fff5dc;border-color:#245e61;font-weight:600}
+#seaMap :is(button,summary):focus-visible{outline:3px solid #245e61;outline-offset:2px}
+#seaMap :is(.btn,.x,summary):active{background:#d2b785}
+#seaMap .btn:disabled{opacity:.55;cursor:not-allowed}
+#seaMap .chart-head-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px}
+#seaMap .chart-search{gap:6px}
+#seaMap .chart-search svg{width:20px;height:20px}
+#seaMap .chart-head-actions .x{width:44px;height:44px;flex:none}
+#seaMap .chart-pane:not([hidden]){display:grid;grid-template-rows:minmax(0,1fr) auto;min-width:0;min-height:0;padding:0;overflow:hidden}
+#seaMap .chart-work{
+  min-width:0;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) var(--chart-rail);
+  grid-template-rows:minmax(0,1fr);position:relative;
+  gap:6px;padding:6px max(8px,env(safe-area-inset-right)) 6px max(8px,env(safe-area-inset-left));
 }
-#seaMap #mapWrap,#seaMap #incWrap{width:100%}
-#seaMap #incWrap{scroll-margin-top:0}
-@media(max-height:480px){
+#seaMap .chart-viewport{
+  grid-column:1;grid-row:1;position:relative;
+  min-height:0;min-width:0;width:100%;height:100%;overflow:hidden;
+  background:#efe0b6;border:1px solid #876d49;border-radius:4px;
+  box-shadow:0 1px 5px #412f1d26;scroll-margin:0;
+}
+#seaMap #mapCv,#seaMap #incCv{
+  position:absolute;inset:0;display:block;width:100%;height:100%;max-width:none;
+  margin:0;border:0;border-radius:0;background:#ece0b9;
+  touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;
+}
+#seaMap #mapCv:active,#seaMap #incCv:active{cursor:grabbing}
+#seaMap .chart-tools{
+  grid-column:2;grid-row:1;display:grid;align-self:start;
+  grid-template-columns:minmax(0,1fr);gap:5px;margin:0;min-height:0;max-height:100%;overflow:auto;
+  overscroll-behavior:contain;
+}
+#seaMap .chart-tools button{
+  display:flex;align-items:center;justify-content:flex-start;gap:5px;
+  min-height:44px;min-width:0;text-align:left;font-size:calc(12px * var(--rt));line-height:1.2;padding:5px 6px;
+}
+#seaMap .chart-tools .chart-glyph{font-size:19px;font-weight:600;line-height:1;color:var(--chart-accent);flex:none}
+#seaMap .chart-foot{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
+  position:relative;gap:3px 8px;border-top:1px solid var(--chart-rule);
+  padding:4px max(10px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));
+  background:linear-gradient(0deg,#d8c097,#f0dfba);
+}
+#seaMap .chart-status{font-size:calc(13px * var(--rt));font-weight:600;color:#224c4b;margin:0;font-variant-numeric:tabular-nums}
+#seaMap .chart-disclaimer{grid-column:1/-1;margin:0;font-size:11px;color:var(--chart-sub);text-align:center}
+#seaMap .chart-drawers{display:flex;gap:5px;align-items:center}
+#seaMap .chart-drawer{position:static;min-width:0}
+#seaMap .chart-drawer>summary{
+  cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:center;
+  gap:5px;padding:5px 9px;line-height:1.2;white-space:nowrap;font-size:calc(12px * var(--rt));
+}
+#seaMap .chart-drawer>summary::-webkit-details-marker{display:none}
+#seaMap .chart-drawer>summary::after{content:'▴';color:#65513c}
+#seaMap .chart-drawer[open]>summary::after{content:'▾'}
+#seaMap .chart-drawer[open]>summary{background:var(--chart-accent);color:#fff5dc;border-color:var(--chart-accent)}
+#seaMap .chart-drawer[open]>summary::after{color:#fff5dc}
+#seaMap .chart-drawer-content,#seaMap .chart-detail{
+  background:var(--paper-light);color:var(--chart-ink);border:1px solid var(--chart-rule);
+  border-radius:8px;box-shadow:0 6px 25px #392a1c42;overscroll-behavior:contain;
+}
+#seaMap .chart-drawer-content{
+  display:block;position:absolute;z-index:3;right:max(10px,env(safe-area-inset-right));bottom:100%;
+  width:min(420px,calc(100vw - 20px));max-height:min(52dvh,490px);overflow:auto;padding:14px;
+}
+#seaMap .chart-drawer:not([open]) .chart-drawer-content{display:none}
+#seaMap .chart-drawer-content h3:not(:first-child){margin-top:12px}
+#seaMap .chart-drawer-content p{font-size:calc(12px * var(--rt));line-height:1.5;margin:8px 0 0}
+#seaMap .legend{margin:4px 0;gap:8px 12px}
+#seaMap .legend li{color:var(--chart-ink)}
+#seaMap .legend i{border:1px solid var(--chart-rule);border-radius:2px}
+#seaMap #mapLegend i[data-cell="2"]{background-image:repeating-linear-gradient(135deg,transparent 0 3px,#245e6177 3px 4px)}
+#seaMap #mapLegend i[data-cell="3"]{background-image:repeating-linear-gradient(0deg,transparent 0 4px,#986b3477 4px 5px)}
+#seaMap .chart-symbols .symbol-outside{background:repeating-linear-gradient(135deg,#dbd1b9 0 3px,#bdad8b 3px 4px);border:1px solid var(--chart-rule);width:16px;height:12px;display:inline-block;border-radius:2px}
+#seaMap .chart-symbols{list-style:none;display:flex;flex-wrap:wrap;gap:4px 12px;padding:8px 0 0;margin:8px 0;border-top:1px solid var(--chart-rule)}
+#seaMap .chart-symbols li{display:flex;gap:6px;align-items:center;font-size:calc(13px * var(--rt))}
+#seaMap .chart-symbols b{color:var(--chart-accent)}
+#seaMap .chart-symbols .symbol-spot{color:#80501d}
+#seaMap .inclist{margin:4px 0 0;padding:0;list-style:none;gap:4px}
+#seaMap .inclist[hidden]{display:none}
+#seaMap .inclist button{min-height:44px;background:#f9edcf;border:1px solid var(--chart-rule);color:var(--chart-ink);border-radius:6px}
+#seaMap .inclist button[aria-current=true]{background:#dce4d1;border-color:var(--chart-accent)}
+#seaMap .inclist .nm{color:var(--chart-ink)}
+#seaMap .chart-detail{
+  position:absolute;z-index:2;right:calc(var(--chart-rail) + max(8px,env(safe-area-inset-right)) + 16px);bottom:15px;
+  width:min(312px,calc(100% - var(--chart-rail) - 32px));max-height:min(420px,70%);overflow:auto;
+  padding:11px 13px;scrollbar-width:auto;scrollbar-color:#ad956b #e8dab9;
+}
+#seaMap .chart-detail[hidden]{display:none}
+#seaMap .chart-detail .chart-detail-close{
+  float:right;position:sticky;top:0;margin:0 0 5px 8px;
+  width:44px;height:44px;font-size:16px;box-shadow:none;background:#e6d3ae;
+}
+#seaMap .chart-detail-expand{display:none;float:right;position:sticky;top:0;margin:0 0 5px 4px;width:44px;height:44px;font-size:19px}
+#seaMap .chart-detail .chart-card-actions{display:flex;position:sticky;bottom:-11px;flex-wrap:wrap;gap:4px;clear:both;background:var(--paper-light);padding:4px 0;border-top:1px solid var(--chart-rule);margin-top:6px}
+#seaMap .chart-detail .chart-card-actions .btn{margin:0;flex:1 1 auto;font-size:calc(12px * var(--rt))}
+#seaMap #mapInfo,#seaMap #incInfo{margin:0;min-height:0}
+#seaMap .chart-detail h3{font-size:20px;margin:2px 0 6px}
+#seaMap .chart-detail p{margin:4px 0;font-size:calc(13px * var(--rt));line-height:1.35}
+#seaMap .chart-detail .btn{margin-top:7px;padding:5px 10px}
+#seaMap .chart-detail .chart-photo-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;clear:both}
+#seaMap .chart-photo-pair figure{margin:0;background:#faf0d4;border:1px solid var(--chart-rule);border-radius:5px;overflow:hidden}
+#seaMap .chart-photo-pair :is(img,.chart-photo-empty){display:block;width:100%;aspect-ratio:16/9;object-fit:cover}
+#seaMap .chart-photo-pair .chart-photo-empty{display:grid;place-items:center;color:var(--chart-sub);background:#e7d5b0;font-size:12px}
+#seaMap .chart-photo-pair figcaption{padding:4px 6px;color:var(--chart-ink);font-size:calc(11px * var(--rt));line-height:1.4}
+#seaMap .chart-record{font-weight:600;color:#315e43}
+@media(max-width:600px) and (orientation:portrait){
+  #seaMap.sheet>header{grid-template-columns:1fr auto;gap:6px;padding-inline:max(8px,env(safe-area-inset-left)) max(8px,env(safe-area-inset-right))}
+  #seaMap.sheet>header h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #seaMap .tabs button{padding:5px 8px;font-size:calc(13px * var(--rt))}
+  #seaMap .chart-search span{display:none}
+  #seaMap .chart-search{width:44px;padding:0}
+  #seaMap .chart-work{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:5px}
+  #seaMap .chart-viewport{grid-column:1;grid-row:1}
+  #seaMap .chart-tools{grid-column:1;grid-row:2;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;overflow:visible}
+  #seaMap #mapAllPane .chart-tools{grid-template-columns:repeat(3,minmax(0,1fr))}
+  #seaMap .chart-tools button{justify-content:center;padding:4px 5px}
+  #seaMap .chart-detail{right:max(13px,env(safe-area-inset-right));bottom:62px;width:min(330px,calc(100% - 26px));max-height:44%}
+  #seaMap #mapAllPane .chart-detail{bottom:111px}
+  #seaMap .chart-detail-expand{display:block}
+  #seaMap .chart-detail.expanded{max-height:min(60dvh,calc(100% - 74px))}
+  #seaMap #mapAllPane .chart-detail.expanded{max-height:min(60dvh,calc(100% - 123px))}
+  #seaMap .chart-foot{padding-inline:8px;gap:2px 5px}
+  #seaMap .chart-status{font-size:calc(11.5px * var(--rt))}
+  #seaMap .chart-drawer>summary{padding:4px 5px}
+}
+@media(max-height:480px) and (orientation:landscape){
+  #seaMap.sheet{--chart-rail:126px}
   #seaMap.sheet>header{padding-top:max(4px,env(safe-area-inset-top));padding-bottom:4px}
   #seaMap.sheet>header h2{font-size:22px}
-  #seaMap>.tabs{padding-bottom:6px}
-  #seaMap>.tabs button{min-height:44px}
+  #seaMap .chart-tools{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #seaMap .chart-tools button{flex-direction:column;justify-content:center;text-align:center;gap:2px;padding:3px;line-height:1.1}
+  #seaMap .chart-tools .chart-glyph{font-size:16px}
+  #seaMap .chart-detail{max-height:85%}
 }
+/* 범례/목록과 선택 카드는 겹쳐 열리지 않는다. 닫으면 이전 선택을 다시 볼 수 있다. */
+#seaMap .chart-pane:has(.chart-drawer[open]) .chart-detail{visibility:hidden}
+#jBody [data-record-id]:focus,#jBody [data-spot-id]:focus{outline:2px solid var(--sand);outline-offset:3px}

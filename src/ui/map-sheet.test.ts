@@ -113,3 +113,25 @@ describe('해도 자료 만들기', () => {
     }
   });
 });
+
+describe('리마스터 선택 자료', () => {
+  it('실제 카드와 모래톱의 안정된 ID, 제한 구역 및 관측 수위 기준을 그대로 보존한다', () => {
+    const spec = buildMapSpec(gp, BARS, SIZE);
+    const labels = spec.labels;
+    expect(labels.find(l => l.name === '대이작도')?.id).toBe('daeijak');
+    expect(labels.find(l => l.name === '풀등')?.id).toBe('pul-deung');
+    expect(labels.find(l => l.name === '목섬')?.id).toBe('mokseom-road');
+    expect(labels.find(l => l.name === '사승봉도')?.noLanding).toBe(true);
+    expect(spec.spots.find(s => s.id === 'seungbong-beach')).toMatchObject({ lowLevel: -0.9, highLevel: 1.5 });
+    expect(spec.terrainBounds).toEqual({ x0: -SIZE / 2, x1: SIZE / 2, z0: -SIZE / 2, z1: SIZE / 2 });
+  });
+  it('연습 바다에서 대이작도 카드 ID를 임의로 생성하지 않는다', () => {
+    const practice = JSON.parse(readFileSync('public/terrain/practice-sea.places.json', 'utf8')) as Places;
+    const meta = JSON.parse(readFileSync('public/terrain/practice-sea.json', 'utf8')) as { size: number; sandbars: { id: string; name: string; x: number; z: number; crest: number }[] };
+    const spec = buildMapSpec(toGamePlaces(practice, 0.25), meta.sandbars, meta.size);
+    expect(spec.spots.map(s => s.id)).toEqual(['buoy']);
+    expect(spec.labels.find(l => l.name === '연습 모래톱')?.id).toBe('practice-bar');
+    expect(spec.labels.some(l => l.id === 'daeijak')).toBe(false);
+    expect(spec.bars[0].crest).toBe(meta.sandbars[0].crest);
+  });
+});

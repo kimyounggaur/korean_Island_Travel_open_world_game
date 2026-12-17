@@ -82,33 +82,107 @@
 </aside>
 
 <aside class="sheet" id="seaMap" aria-label="해도" aria-hidden="true" inert>
-  <header><h2>해도</h2><button class="x" type="button" data-close aria-label="닫기">✕</button></header>
-  <div class="tabs" role="tablist" aria-label="해도 보기">
-    <button type="button" role="tab" id="mapTabSea" aria-selected="true" aria-controls="mapSeaPane">이 바다</button>
-    <button type="button" role="tab" id="mapTabAll" aria-selected="false" aria-controls="mapAllPane" tabindex="-1">인천 전체</button>
-  </div>
-  <div id="mapSeaPane" role="tabpanel" aria-labelledby="mapTabSea">
-    <div id="mapWrap"><canvas id="mapCv" aria-label="바다 지도(게임 속 가상의 지도)"></canvas></div>
-    <p id="mapNow" class="small"></p>
-    <ul id="mapLegend" class="legend" aria-label="색 설명"></ul>
-    <ol id="mapSpots" class="small"></ol>
-    <p id="mapNote" class="small"></p>
-  </div>
-  <div id="mapAllPane" role="tabpanel" aria-labelledby="mapTabAll" hidden>
-    <div id="incWrap"><canvas id="incCv" role="img" aria-label="인천 전체 지도(게임 속 가상의 지도)"></canvas></div>
-    <div class="zoombar">
-      <button class="btn" id="incIn" type="button">확대</button>
-      <button class="btn" id="incOut" type="button">축소</button>
-      <button class="btn" id="incAll" type="button">전체 보기</button>
-      <button class="btn" id="incHere" type="button">지금 바다로</button>
+  <header class="chart-head">
+    <h2>해도</h2>
+    <div class="tabs" role="tablist" aria-label="해도 보기">
+      <button type="button" role="tab" id="mapTabSea" aria-selected="true" aria-controls="mapSeaPane">이 바다</button>
+      <button type="button" role="tab" id="mapTabAll" aria-selected="false" aria-controls="mapAllPane" tabindex="-1">인천 전체</button>
     </div>
-    <div id="incInfo" aria-live="polite"></div>
-    <p id="incSummary" class="small"></p>
-    <ul id="incLegend" class="legend" aria-label="색 설명"></ul>
-    <p id="incNote" class="small"></p>
-    <h3 id="incListT"></h3>
-    <p id="incListNote" class="small"></p>
-    <ol id="incList" class="inclist"></ol>
+    <div class="chart-head-actions">
+      <button class="btn chart-search" id="mapSearch" type="button" aria-label="해도 통합 검색">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><span>검색</span>
+      </button>
+      <button class="x" type="button" data-close aria-label="해도 닫기">✕</button>
+    </div>
+  </header>
+  <div class="chart-pane" id="mapSeaPane" role="tabpanel" aria-labelledby="mapTabSea">
+    <div class="chart-work">
+      <div class="chart-viewport" id="mapWrap"><canvas id="mapCv" role="img" aria-label="바다 지도(게임 속 가상의 지도)"></canvas></div>
+      <div class="zoombar chart-tools" aria-label="해도 조작">
+        <button class="btn" id="mapIn" type="button" aria-label="해도 확대"><span class="chart-glyph" aria-hidden="true">＋</span><span>확대</span></button>
+        <button class="btn" id="mapOut" type="button" aria-label="해도 축소"><span class="chart-glyph" aria-hidden="true">−</span><span>축소</span></button>
+        <button class="btn" id="mapAll" type="button"><span class="chart-glyph" aria-hidden="true">▣</span><span>전체 보기</span></button>
+        <button class="btn" id="mapHere" type="button"><span class="chart-glyph" aria-hidden="true">⊙</span><span>내 위치</span></button>
+      </div>
+      <section class="chart-detail" id="mapSelection" aria-label="선택한 장소" hidden>
+        <button class="x chart-detail-close" id="mapSelectionClose" type="button" aria-label="장소 정보 닫기">✕</button>
+        <button class="x chart-detail-expand" id="mapSelectionExpand" type="button" aria-expanded="false" aria-label="장소 정보 더 보기">↕</button>
+        <div id="mapInfo" aria-live="polite"></div>
+      </section>
+    </div>
+    <footer class="chart-foot">
+      <p id="mapNow" class="chart-status" aria-live="off"></p>
+      <div class="chart-drawers">
+        <details class="chart-drawer" id="mapLegendPanel">
+          <summary>범례</summary>
+          <div class="chart-drawer-content">
+            <h3>물 깊이와 지형</h3>
+            <ul id="mapLegend" class="legend" aria-label="색 설명"></ul>
+            <ul class="chart-symbols" aria-label="기호 설명">
+              <li><b class="symbol-player" aria-hidden="true">➤</b>내 위치</li>
+              <li><b class="symbol-spot" aria-hidden="true">◉</b>관측 지점</li>
+              <li><b aria-hidden="true">◎</b>모래톱 자리</li>
+              <li><b aria-hidden="true">✓</b>항해록 기록 완료</li>
+              <li><b aria-hidden="true" class="symbol-outside"></b>자료 범위 밖(수심 자료 없음)</li>
+            </ul>
+            <p id="mapNote" class="small"></p>
+          </div>
+        </details>
+        <details class="chart-drawer" id="mapListPanel">
+          <summary>장소 목록</summary>
+          <div class="chart-drawer-content">
+            <h3>관측 지점</h3>
+            <ol id="mapSpots" class="inclist"></ol>
+            <p id="mapEmptySpots" class="small" hidden>이 바다에는 관측 지점이 없습니다.</p>
+            <h3>섬 · 모래톱</h3>
+            <ol id="mapPlaces" class="inclist"></ol>
+            <p id="mapEmptyPlaces" class="small" hidden>표시할 섬 · 모래톱이 없습니다.</p>
+          </div>
+        </details>
+      </div>
+      <p class="chart-disclaimer">게임 속 가상의 해도 · 실제 항해에 사용할 수 없습니다.</p>
+    </footer>
+  </div>
+  <div class="chart-pane" id="mapAllPane" role="tabpanel" aria-labelledby="mapTabAll" hidden>
+    <div class="chart-work">
+      <div class="chart-viewport" id="incWrap"><canvas id="incCv" role="img" aria-label="인천 전체 지도(게임 속 가상의 지도)"></canvas></div>
+      <div class="zoombar chart-tools" aria-label="인천 전체 해도 조작">
+        <button class="btn" id="incIn" type="button" aria-label="인천 전체 해도 확대"><span class="chart-glyph" aria-hidden="true">＋</span><span>확대</span></button>
+        <button class="btn" id="incOut" type="button" aria-label="인천 전체 해도 축소"><span class="chart-glyph" aria-hidden="true">−</span><span>축소</span></button>
+        <button class="btn" id="incAll" type="button"><span class="chart-glyph" aria-hidden="true">▣</span><span>전체 보기</span></button>
+        <button class="btn" id="incHere" type="button"><span class="chart-glyph" aria-hidden="true">◇</span><span>지금 바다로</span></button>
+        <button class="btn" id="incPlayer" type="button"><span class="chart-glyph" aria-hidden="true">⊙</span><span>내 위치</span></button>
+        <button class="btn" id="incLocal" type="button"><span class="chart-glyph" aria-hidden="true">↗</span><span>이 바다 열기</span></button>
+      </div>
+      <section class="chart-detail" id="incSelection" aria-label="선택한 섬" hidden>
+        <button class="x chart-detail-close" id="incSelectionClose" type="button" aria-label="섬 정보 닫기">✕</button>
+        <button class="x chart-detail-expand" id="incSelectionExpand" type="button" aria-expanded="false" aria-label="섬 정보 더 보기">↕</button>
+        <div id="incInfo" aria-live="polite"></div>
+      </section>
+    </div>
+    <footer class="chart-foot">
+      <p id="incNow" class="chart-status" aria-live="off"></p>
+      <div class="chart-drawers">
+        <details class="chart-drawer" id="incLegendPanel">
+          <summary>범례</summary>
+          <div class="chart-drawer-content">
+            <h3>섬 접근 등급</h3>
+            <ul id="incLegend" class="legend" aria-label="색 설명"></ul>
+            <p id="incNote" class="small"></p>
+            <p id="incSummary" class="small"></p>
+          </div>
+        </details>
+        <details class="chart-drawer" id="incListPanel">
+          <summary>섬 목록</summary>
+          <div class="chart-drawer-content">
+            <h3 id="incListT"></h3>
+            <p id="incListNote" class="small"></p>
+            <ol id="incList" class="inclist"></ol>
+          </div>
+        </details>
+      </div>
+      <p class="chart-disclaimer">게임 속 가상의 해도 · 실제 항해에 사용할 수 없습니다.</p>
+    </footer>
   </div>
 </aside>
 
