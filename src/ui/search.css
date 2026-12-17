@@ -1,0 +1,59 @@
+#bSearch{width:auto;min-width:76px;padding:0 10px;display:flex;align-items:center;justify-content:center;gap:6px;background:#f3ddb0;color:#263e3b;border-color:#f3ddb0;font-weight:700}
+#globalSearch{width:min(860px,calc(100vw - 32px));height:min(790px,calc(100dvh - 32px));max-width:none;max-height:none;margin:auto;padding:0;border:1px solid #c6c9b8;border-radius:22px;background:#f9f2df;color:#193e43;color-scheme:light;box-shadow:0 24px 100px #021d25a0;overflow:hidden}
+#globalSearch[open]{display:block}
+#globalSearch::backdrop{background:rgba(3,25,32,.77)}
+#globalSearch :is(button,input):focus-visible{outline:3px solid #a7492c;outline-offset:2px}
+.gs-shell{display:grid;grid-template-rows:auto minmax(0,1fr);height:100%;user-select:text;-webkit-user-select:text}
+.gs-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;background:#103b44;color:#fff6e5;padding:22px 26px 18px}
+.gs-header h2{font-size:32px;margin:0}
+.gs-header p{margin:5px 0 0;font-size:14px;color:#e0e9df}
+#searchClose{width:44px;height:44px;flex:none;border:1px solid #c1cbbe78;border-radius:12px;color:#fff6e5;font-size:18px;background:#ffffff0e}
+.gs-main{padding:20px 26px;overflow:auto;overscroll-behavior:contain}
+.gs-label{display:block;font-weight:700;font-size:14px;margin-bottom:6px}
+#searchInput{width:100%;min-height:48px;font:inherit;font-size:16px;padding:10px 13px;border:1px solid #9aafa3;border-radius:11px;background:#fffaf0;color:#193e43}
+#searchFilters{display:flex;overflow-x:auto;gap:6px;padding:12px 2px 8px;scrollbar-width:thin}
+.gs-filter{white-space:nowrap;min-height:40px;border:1px solid #b7c6b7;border-radius:999px;padding:7px 14px;color:#20434a;background:#fffaf0;font-size:14px;font-weight:600}
+.gs-filter[aria-pressed=true]{background:#1c5259;color:#fff8ea;border-color:#1c5259}
+.gs-privacy{font-size:12px;color:#4e615e;margin:4px 0}
+#searchStatus{color:#425e60;font-size:14px;margin:16px 0 10px;font-weight:600}
+#searchResults{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.gs-result{padding:14px;border:1px solid #cbd4c7;border-radius:14px;background:#fffaf0}
+.gs-result-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.gs-result h3{font-size:19px;line-height:1.3;margin:0;color:#143e48}
+.gs-kind{border-radius:999px;padding:3px 8px;font-size:12px;background:#dbe8d9;color:#1c5259;font-weight:700}
+.gs-description,.gs-excerpt{font-size:13px;line-height:1.55;color:#486266;margin:8px 0}
+.gs-action,#searchMore{min-height:42px;padding:8px 12px;border-radius:10px;border:1px solid #aebfb2;color:#173e42;background:#edf2e7;font-size:13px;font-weight:600}
+.gs-action:disabled{color:#65736a;background:#ecece2;cursor:default}
+#searchMore{width:100%;margin-top:14px}
+#searchMore[hidden]{display:none}
+@media(max-width:560px){
+ #tools #bSearch{grid-column:1 / -1;width:100%;height:44px;min-width:0}
+ #globalSearch{width:100vw;height:100dvh;margin:0;border:0;border-radius:0}
+ .gs-header{padding:max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) 12px max(14px,env(safe-area-inset-left))}
+ .gs-header h2{font-size:26px}
+ .gs-header p{font-size:12px}
+ .gs-main{padding:14px}
+ #searchResults{grid-template-columns:1fr}
+}
+@media(min-width:561px) and (max-height:480px){
+ #tools{grid-template-columns:repeat(3,46px)}
+ #tools #bSearch{grid-column:span 1;width:100%;min-width:0;padding:0}
+ #tools #bSearch span{display:none}
+ #globalSearch{width:calc(100vw - 12px);height:calc(100dvh - 12px);border-radius:13px}
+ .gs-header{padding:8px 16px}
+ .gs-header h2{font-size:24px}
+ .gs-header p{font-size:12px}
+ .gs-main{padding:10px 16px}
+}
+@media (max-width:850px){
+ #tools{display:grid;grid-template-columns:repeat(3,46px);gap:6px}
+ #tools #bSearch,#tools #bRollbook{grid-column:auto;width:46px;height:46px;min-width:0;padding:0}
+ #tools #bSearch span,#tools #bRollbook span{display:none}
+}
+@media (max-width:560px){
+ #tools{grid-template-columns:repeat(2,46px)}
+}
+@media (max-width:345px){
+ #tools{grid-template-columns:repeat(2,44px)}
+ #tools #bSearch,#tools #bRollbook{width:44px;height:44px}
+}

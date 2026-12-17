@@ -21,6 +21,7 @@
     <div class="skip"><button class="btn" id="skLow" type="button" aria-label="썰물 때까지 시간 건너뛰기"><svg viewBox="0 0 24 24"><path d="M5 6l7 6-7 6M13 6l7 6-7 6"/></svg>썰물로</button><button class="btn" id="skHigh" type="button" aria-label="밀물 때까지 시간 건너뛰기"><svg viewBox="0 0 24 24"><path d="M5 6l7 6-7 6M13 6l7 6-7 6"/></svg>밀물로</button></div>
   </section>
   <div id="tools">
+    <button class="ib" id="bSearch" type="button" aria-label="통합 검색 열기" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg><span>검색</span></button>
     <button class="ib" id="bRollbook" type="button" aria-label="롤북 열기" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6c-3-2-6-3-10-2v15c4-1 7 0 10 2 3-2 6-3 10-2V4c-4-1-7 0-10 2zM12 6v15M5 9c2 0 3 .4 4 1M15 10c1-.6 3-1 4-1"/></svg><span>롤북</span></button>
     <button class="ib" id="bCard" type="button" aria-label="섬 카드 열기" hidden><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h6M7 14h10"/></svg><b id="cDot">!</b></button>
     <button class="ib" id="bMap" type="button" aria-label="해도 열기"><svg viewBox="0 0 24 24"><path d="M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z"/><path d="M9 4v13.5M15 6.5V20"/></svg></button>
@@ -59,6 +60,7 @@
     <p id="stModel" hidden>지금의 물때는 연습용 모형입니다.</p>
     <div class="depart">
       <button id="go" type="button">출항하기<svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></button>
+      <button id="stSearch" class="link" type="button" aria-haspopup="dialog">통합 검색</button>
       <button id="stRollbook" class="link" type="button" aria-haspopup="dialog">롤북</button>
       <button id="stAbout" class="link" type="button">정보 · 자료 출처</button>
     </div>
@@ -173,6 +175,24 @@
       <span id="rbStatus" role="status" aria-live="polite"></span>
       <button id="rbNext" type="button">다음 장</button>
     </footer>
+  </div>
+</dialog>
+
+<dialog id="globalSearch" aria-labelledby="searchTitle">
+  <div class="gs-shell">
+    <header class="gs-header">
+      <div><h2 id="searchTitle">통합 검색</h2><p>섬과 해도, 롤북, 내 항해 기록을 한곳에서 찾아보세요.</p></div>
+      <button id="searchClose" type="button" aria-label="통합 검색 닫기">✕</button>
+    </header>
+    <div class="gs-main">
+      <label class="gs-label" for="searchInput">통합 검색어</label>
+      <input id="searchInput" type="search" autocomplete="off" placeholder="섬, 물때, 관측 사진 찾기">
+      <div id="searchFilters" aria-label="검색 범위"></div>
+      <p class="gs-privacy">내 항해 기록은 이 기기에서만 검색합니다.</p>
+      <p id="searchStatus" role="status" aria-live="polite"></p>
+      <div id="searchResults"></div>
+      <button id="searchMore" type="button" hidden>더 보기</button>
+    </div>
   </div>
 </dialog>
 

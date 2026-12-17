@@ -78,6 +78,14 @@ export class Rollbook {
     this.onChange();
   }
 
+  openChapter(trigger: HTMLElement, sectionId: string, cardId: string): void {
+    const i = ROLLBOOK_SECTIONS.findIndex(section => section.id === sectionId);
+    if (i >= 0) this.chapter = i;
+    this.input.value = '';
+    this.open(trigger);
+    this.content.querySelector<HTMLElement>(`img[data-filename="${cardId}.webp"]`)?.closest('article')?.scrollIntoView({ block: 'nearest' });
+  }
+
   close(): void {
     if (!this.isOpen) return;
     this.dialog.close();
