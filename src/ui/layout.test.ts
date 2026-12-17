@@ -15,6 +15,11 @@ describe('알림·경고(#msgs) 자리 계산', () => {
     return r;
   };
 
+  it('롤북 추가로 도구 모음이 더 높아지면 알림을 그 밑에 둔다', () => {
+    const r = computeMsgsLayout(360, { top: 10, right: 215, bottom: 140 }, { left: 255, bottom: 168 });
+    expect(r.top).toBe(176);
+  });
+
   it('컴퓨터(1280 px): 물때 카드와 오른쪽 위 단추 사이 가운데에 놓인다', () => {
     const r = noOverlap(1280, { top: 10, right: 254, bottom: 260 }, { left: 1054 });
     expect(r.top).toBe(10);

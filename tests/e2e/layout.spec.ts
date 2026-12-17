@@ -6,7 +6,7 @@ type Iiv = { ready: boolean; toaster: { show: (m: string, sec?: number) => void 
 type Box = { sel: string; x: number; y: number; w: number; h: number };
 
 /** 놀이 화면에서 겹치면 안 되는 것들. 지금 보이지 않는 것(섬 카드 단추, 컴퓨터에서의 조이스틱 등)은 건너뛴다 */
-const PARTS = ['#tide', '#toast', '#warn', '#bCard', '#bMap', '#bJournal', '#bSettings', '#stick', '#viewb', '#shot', '#act', '#perf'];
+const PARTS = ['#tide', '#toast', '#warn', '#bCard', '#bMap', '#bJournal', '#bRollbook', '#bSettings', '#stick', '#viewb', '#shot', '#act', '#perf'];
 
 async function boxes(page: Page): Promise<Box[]> {
   return page.evaluate((sels) => {
@@ -55,7 +55,7 @@ for (const big of [false, true]) {
     const vp = page.viewportSize()!;
     const bs = await boxes(page);
     // 물때 카드·위쪽 단추·아래쪽 단추는 늘 있어야 한다
-    for (const must of ['#tide', '#bMap', '#bJournal', '#bSettings', '#shot', '#act']) expect(bs.map((b) => b.sel), `${must}가 보임`).toContain(must);
+    for (const must of ['#tide', '#bMap', '#bJournal', '#bRollbook', '#bSettings', '#shot', '#act']) expect(bs.map((b) => b.sel), `${must}가 보임`).toContain(must);
 
     for (const b of bs) {
       expect(b.x, `${b.sel} 왼쪽`).toBeGreaterThanOrEqual(-0.5);

@@ -45,6 +45,7 @@ import { shoreDistance, waveGain } from './audio/synth';
 import { SettingsStore, deviceStore, effectiveCalm, watchReducedMotion } from './settings/settings';
 import { SET_T, SYS_T } from './ui/texts';
 import { FpsMeter } from './ui/perf-meter';
+import { Rollbook } from './ui/rollbook';
 
 /** 단계 2에서 만드는 물때 파일(src/data/tide.json). 없으면 0단계 시안의 2성분 모형을 쓴다. */
 const tideFiles = import.meta.glob<TideFile>('./data/tide.json', { eager: true, import: 'default' });
@@ -72,6 +73,8 @@ let osReduceMotion = false;
 clock.comp = settings.value.comp;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+// 롤북은 3D 렌더러 초기화 전에도 열 수 있는 독립적인 도움말이다.
+const rollbook = new Rollbook();
 const canvas = $<HTMLCanvasElement>('view');
 const sea = new SeaScene(canvas);
 const card = new TideCard(model, { crest: -2.0 });
@@ -329,8 +332,8 @@ function syncLocks(): void {
   input.sheetOpen = !!document.querySelector('.sheet.open');
   if (!play) return;
   const full = !!photo?.fullAsking;
-  play.uiLock = full || !!photo?.isOpen || input.sheetOpen;
-  input.locked = play.missedOpen || full || !started;
+  play.uiLock = full || !!photo?.isOpen || input.sheetOpen || rollbook.isOpen;
+  input.locked = play.missedOpen || full || !started || rollbook.isOpen;
 }
 
 /** 시작 화면을 닫고 놀이를 연다(지형을 다 불러오기 전에 눌렀다면 불러온 뒤에 이어서 연다) */
@@ -376,6 +379,8 @@ function skipTo(kind: 'low' | 'high'): void {
 }
 
 function wireUi(): void {
+  rollbook.beforeOpen = () => { photo?.cancelPendingJournal(); closeSheets(); };
+  rollbook.onChange = syncLocks;
   $('go').addEventListener('click', () => {
     started = true;
     meter.reset();
@@ -454,6 +459,7 @@ function wireUi(): void {
     card: toggleCard,
     map: toggleMap,
     escape: () => {
+      if (rollbook.isOpen) return; // dialog의 Esc 취소는 롤북 자체에서 처리한다
       if (photo?.fullAsking) photo.dismissFull();
       else if (photo?.isOpen) photo.close();
       else closeSheets();
@@ -514,6 +520,8 @@ function syncWaves(): void {
 }
 
 function frame(dt: number): void {
+  // 읽는 사이에 물때가 바뀌거나 배가 표류하지 않도록 게임 전체를 잠시 멈춘다.
+  if (rollbook.isOpen) return;
   if (started) {
     clock.advance(dt);
     guideT += dt;

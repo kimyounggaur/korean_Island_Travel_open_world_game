@@ -12,11 +12,11 @@ import { fileURLToPath } from 'node:url';
 const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 const out = resolve(process.argv[2] ?? '../Incheon_Island_Voyage_Offline.html');
 if (extname(out).toLowerCase() !== '.html') throw Error('저장할 HTML 파일 이름이 필요합니다.');
-const mime = { '.glb': 'model/gltf-binary', '.u16': 'application/octet-stream', '.json': 'application/json' };
+const mime = { '.glb': 'model/gltf-binary', '.u16': 'application/octet-stream', '.json': 'application/json', '.webp': 'image/webp' };
 const payload = {};
-for (const folder of ['models', 'terrain']) {
+for (const folder of ['models', 'terrain', 'rollbook']) {
   for (const name of readdirSync(resolve(dist, folder)).sort()) {
-    if (!/^[\w.-]+\.(glb|json|u16)$/.test(name)) continue;
+    if (!/^[\w.-]+\.(glb|json|u16|webp)$/.test(name)) continue;
     if (folder === 'terrain' && name.startsWith('practice-sea.')) continue;
     const key = folder + '/' + name;
     const data = readFileSync(resolve(dist, key));
@@ -34,7 +34,7 @@ function localFetch(files, nativeFetch) {
     const path = url.pathname.replace(/^\/(?:[A-Za-z]:\/)?/, '');
     const method = (init?.method ?? request?.method ?? 'GET').toUpperCase();
     if (url.origin !== location.origin || url.protocol !== location.protocol ||
-        !/^(models|terrain)\//.test(path) || method !== 'GET') {
+        !/^(models|terrain|rollbook)\//.test(path) || method !== 'GET') {
       return nativeFetch(input, init);
     }
     const signal = init?.signal ?? request?.signal;

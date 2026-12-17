@@ -5,12 +5,12 @@
 export function computeMsgsLayout(
   w: number,
   tide: { top: number; right: number; bottom: number },
-  tools: { left: number },
+  tools: { left: number; bottom?: number },
 ): { top: number; width: number } {
   const avail = 2 * (Math.min(w / 2 - tide.right, tools.left - w / 2) - 12);
   if (w < 620 || avail < 240) {
     return {
-      top: Math.round(tide.bottom + 8),
+      top: Math.round(Math.max(tide.bottom, tools.bottom ?? 0) + 8),
       width: Math.round(Math.min(460, Math.max(200, w - 24))),
     };
   }

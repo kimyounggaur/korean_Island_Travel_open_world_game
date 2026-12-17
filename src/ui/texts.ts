@@ -326,3 +326,23 @@ export const SYS_T = {
   perf: (f: { now: number; avg: number; low: number; seconds: number }, calls: number, trianglesK: number): string =>
     `fps ${f.now} · 평균 ${f.avg} · 최저 ${f.low} · ${Math.floor(f.seconds / 60)}:${String(f.seconds % 60).padStart(2, '0')} · 그리기 ${calls} · 삼각형 ${trianglesK}천`,
 } as const;
+
+/** 그림 롤북의 화면 문구. 24장의 학습 자료는 src/data/rollbook-content.ts에 둔다. */
+export const ROLLBOOK_T = {
+  title: '롤북',
+  subtitle: '그림으로 배우는 서해 항해와 물때 여행',
+  open: '롤북 열기',
+  close: '롤북 닫기',
+  toc: '롤북 목차',
+  search: '내용 검색',
+  placeholder: '풀등, 사진, 물때…',
+  clear: '검색 지우기',
+  note: '삽화는 게임 속 원리와 조작을 설명하기 위해 생성한 예시입니다. 실제 지형·항로·물때 안내로 사용할 수 없습니다.',
+  prev: '이전 장',
+  next: '다음 장',
+  imageFailed: '롤북 삽화 불러오기 실패',
+  chapter: (current: number, count: number) => `${current} / ${count}장`,
+  results: '검색 결과',
+  noResults: '검색 결과가 없습니다. 다른 단어로 찾아보세요.',
+  resultCount: (count: number) => `검색 결과 ${count}건`,
+} as const;
