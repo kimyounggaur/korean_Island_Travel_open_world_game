@@ -1,0 +1,13 @@
+{
+ "format": "iiv-heightfield",
+ "version": 1,
+ "name": "덕적도 권역",
+ "n": 512,
+ "size": 4000,
+ "realSize": 16000,
+ "scale": 0.25,
+ "hmin": -40,
+ "hmax": 210,
+ "source": "assets/terrain/deokjeok.outline.json",
+ "sandbars": []
+}

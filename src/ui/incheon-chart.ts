@@ -2,7 +2,7 @@
  * 해도의 '인천 전체' 보기(설계 05의 B-2): 섬 197곳을 점으로 그리고, 누르면 이름·등급·확인 여부를 보여 주며, 아래에 197곳 목록을 둔다.
  * 계산은 src/ui/incheon-view.ts(순수 함수, 시험함)가 하고, 이 파일은 캔버스 그리기와 마우스·손가락 처리, 글을 채우는 일을 한다.
  * 2D 그림이라 3D 그리기 횟수와는 상관없다. 좌표는 모두 게임 m이고 실제 위도·경도는 없다(AGENT_RULES 10).
- * 점은 대표점이 있는 165곳뿐이다. 나머지 32곳(유인도)은 목록에만 있다.
+ * 점은 공식 대표점이 있는 165곳과 지형 자료로 정한 제안 자리(점선 고리)뿐이다. 나머지 섬은 목록에만 있다.
  */
 import { CARD_IDS, FACTS, GRADE, type Grade } from '../data/island-facts';
 import { esc } from './html';
@@ -200,6 +200,7 @@ export class IncheonChart {
       `<li>${dot(DRAFT_CSS)}${esc(INC_T.legendDraft)}</li>`,
       `<li><i style="background:rgba(255,106,61,.3);border:2px solid ${C.area};border-radius:2px;width:14px;height:12px"></i>${esc(INC_T.legendArea)}</li>`,
       `<li>${esc(INC_T.legendBig)}</li>`,
+      ...(this.items.some((i) => i.proposed) ? [`<li>${dot('transparent', 'border:1.5px dashed currentColor;box-sizing:border-box;')}${esc(INC_T.legendProposed)}</li>`] : []),
     ].join('');
     e.note.textContent = asOf ? `${INC_T.note} ${CARD_T.registrySrc(asOf)}` : INC_T.note;
     e.listTitle.textContent = INC_T.listH(this.items.length);
@@ -207,7 +208,7 @@ export class IncheonChart {
     e.list.innerHTML = listOrder(this.items)
       .map((it) => {
         const g = GRADE[it.grade];
-        const meta = [`${g.mark} ${g.name}`, CARD_T.people[it.people], INC_T.status[it.status], ...(it.at ? [] : [INC_T.onlyList])].join(' · ');
+        const meta = [`${g.mark} ${g.name}`, CARD_T.people[it.people], INC_T.status[it.status], ...(it.at ? [] : [INC_T.onlyList]), ...(it.proposed ? [INC_T.proposedTag] : [])].join(' · ');
         return `<li><button type="button" data-id="${esc(it.id)}"><span class="nm">${dot(colorOf(it), 'flex:none;border:1px solid rgba(255,255,255,.35)')}${esc(this.nameOf(it))}</span><span class="meta small">${esc(meta)}</span></button></li>`;
       })
       .join('');
@@ -230,6 +231,7 @@ export class IncheonChart {
     h += `<p class="grade"><span class="chip"><i class="cdot" style="background:${colorOf(it)}"></i>${esc(`${g.mark} ${g.name}`)}</span><span class="chip">${esc(INC_T.status[it.status])}</span><span class="chip">${esc(CARD_T.people[it.people])}</span></p>`;
     h += `<p>${esc(g.text)}</p><p class="small">${esc(where)}</p>`;
     if (!it.at) h += `<p class="small">${esc(INC_T.noPoint)}</p>`;
+    else if (it.proposed) h += `<p class="small">${esc(INC_T.proposed)}</p>`;
     if (this.nearCount > 0) h += `<p class="small">${esc(INC_T.near(this.nearCount))}</p>`;
     this.els.info.innerHTML = h;
   }
@@ -446,6 +448,20 @@ export class IncheonChart {
         ctx.stroke();
       }
     }
+    // 제안 자리(공식 대표점이 아니라 지형 자료로 대략 정한 자리): 점선 고리
+    ctx.save();
+    ctx.setLineDash([2.5, 2.5]);
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = C.ink;
+    for (const it of this.withPoint) {
+      if (!it.proposed) continue;
+      const [x, y] = toPx(this.v, (it.at as XZ)[0], (it.at as XZ)[1]);
+      if (x < -10 || x > w + 10 || y < -10 || y > h + 10) continue;
+      ctx.beginPath();
+      ctx.arc(x, y, this.radius(it, grow) + 3, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
     // 고른 섬: 흰 테두리와 잉크 테두리의 고리
     const s = this.sel ? this.byId.get(this.sel) : undefined;
     if (s?.at) {

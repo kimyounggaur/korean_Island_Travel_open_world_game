@@ -5,6 +5,8 @@ import { SKY_FRAG, SKY_VERT, TERRAIN_FRAG, TERRAIN_VERT, WATER_FRAG, WATER_VERT 
 import type { Heightfield } from '../world/heightfield';
 import type { PierPlan, TreeSpec } from '../world/props-plan';
 import { IslandProps } from './island-props';
+import { HorizonBand } from './horizon-band';
+import type { HorizonData } from '../world/horizon-data';
 
 const TAU = Math.PI * 2;
 const sm = (x: number) => {
@@ -39,6 +41,8 @@ function makeUniforms() {
     uMoon: { value: new THREE.Vector3(0, 1, 0) },
     uMoonI: { value: 0 },
     uLin: { value: 0 },
+    /** 하늘 그림 속 가짜 먼 섬 무늬(1 켬, 0 끔). 진짜 먼 섬 띠(HorizonBand)가 있으면 끈다 */
+    uRidge: { value: 1 },
   };
 }
 export type SeaUniforms = ReturnType<typeof makeUniforms>;
@@ -56,6 +60,7 @@ export class SeaScene {
   private water: THREE.Mesh | null = null;
   private heightTex: THREE.DataTexture | null = null;
   private props: IslandProps | null = null;
+  private horizon: HorizonBand | null = null;
   private readonly sky: THREE.Mesh;
   private readonly sunL = new THREE.DirectionalLight(0xffffff, 2);
   private readonly hemi = new THREE.HemisphereLight(0xdff1fa, 0x9c9986, 1);
@@ -130,6 +135,25 @@ export class SeaScene {
     return this.props;
   }
 
+  /**
+   * 수평선의 먼 섬 띠를 놓는다(설계 05의 A-3). 높이 지형을 먼저 넣은 뒤에 부른다(권역 크기를 쓴다).
+   * data가 null이면 띠를 치우고, 하늘에 그려 둔 가짜 먼 섬 무늬로 돌아간다.
+   */
+  setHorizon(data: HorizonData | null): void {
+    this.disposeHorizon();
+    if (data) {
+      this.horizon = new HorizonBand(this.U, data, this.size);
+      this.horizon.follow(this.camera.position);
+      this.scene.add(this.horizon.group);
+    }
+    this.U.uRidge.value = data ? 0 : 1;
+  }
+
+  /** 먼 섬 띠의 층 수(= 그리기 횟수)와 삼각형 수. 띠가 없으면 null */
+  horizonStats(): { layers: number; triangles: number; radius: number } | null {
+    return this.horizon ? { layers: this.horizon.layers, triangles: this.horizon.triangles, radius: this.horizon.radius } : null;
+  }
+
   /** 흔들림 줄이기: 물결이 4배 느리게 움직인다(uCalm). 배와 부표의 출렁임은 Actors가 맡는다. */
   setCalm(on: boolean): void {
     this.U.uCalm.value = on ? 1 : 0;
@@ -200,6 +224,7 @@ export class SeaScene {
   render(dt: number): void {
     this.U.uTime.value += dt;
     this.sky.position.copy(this.camera.position);
+    this.horizon?.follow(this.camera.position);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -220,6 +245,7 @@ export class SeaScene {
     }
     const sp = this.sky.position.clone();
     this.sky.position.copy(cam.position);
+    this.horizon?.follow(cam.position);
     this.U.uLin.value = 1;
     this.renderer.setRenderTarget(this.rt);
     this.renderer.clear();
@@ -229,6 +255,7 @@ export class SeaScene {
     this.renderer.setRenderTarget(null);
     this.U.uLin.value = 0;
     this.sky.position.copy(sp);
+    this.horizon?.follow(this.camera.position);
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;
@@ -246,8 +273,16 @@ export class SeaScene {
     this.props = null;
   }
 
+  private disposeHorizon(): void {
+    if (!this.horizon) return;
+    this.scene.remove(this.horizon.group);
+    this.horizon.dispose();
+    this.horizon = null;
+  }
+
   private disposeWorld(): void {
     this.disposeProps();
+    this.setHorizon(null);
     if (this.terrain) {
       this.scene.remove(this.terrain);
       this.terrain.geometry.dispose();

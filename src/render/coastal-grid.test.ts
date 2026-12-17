@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { coastalGrid, surfaceHeight } from './coastal-grid';
 import { decodeU16, Heightfield, type HeightfieldMeta } from '../world/heightfield';
 
-it.each(['ijak','practice-sea'])('%s 지형은 바깥 테두리 이외에 열린 선이 없고 해안 격자를 보존한다', name => {
+it.each(['ijak','deokjeok','practice-sea'])('%s 지형은 바깥 테두리 이외에 열린 선이 없고 해안 격자를 보존한다', name => {
   const meta:HeightfieldMeta = JSON.parse(readFileSync('public/terrain/'+name+'.json','utf8'));
   const buf = readFileSync('public/terrain/'+name+'.u16');
   const hf = new Heightfield(meta,decodeU16(new Uint16Array(buf.buffer,buf.byteOffset,buf.length/2),meta.hmin,meta.hmax));

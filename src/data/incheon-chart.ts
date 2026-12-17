@@ -4,7 +4,8 @@
  * 지키는 것:
  *  - 실제 위도·경도와 실제 원점은 넣지 않는다. 값은 반올림한 정수 게임 m뿐이다(AGENT_RULES 10).
  *  - 좌표는 게임 안의 좌표와 같은 틀이다: 동쪽이 +x, 남쪽이 +z, '지금 바다'(지형 자료)의 한가운데가 원점.
- *  - 대표점이 없는 섬(유인도 32곳)은 자리를 두지 않고 해도의 목록에만 둔다.
+ *  - 대표점이 없는 섬은 자리를 두지 않고 해도의 목록에만 둔다. 다만 지형 자료(윤곽 파일)를 딴 섬(덕적도·소야도·문갑도)은
+ *    AI가 윤곽 안에서 대략 정한 '제안 자리'를 두고, 항목에 p: true를 붙여 공식 대표점과 구별한다(사람이 확인하기 전, 개발 계획 07의 R-3).
  */
 import type { RegistryFile } from './island-registry';
 import raw from './incheon-chart.json';
@@ -15,6 +16,11 @@ export interface ChartIsland {
   /** 게임 m(정수) */
   x: number;
   z: number;
+  /**
+   * true면 공식 대표점이 아니라 지형 자료로 AI가 대략 정한 '제안 자리'다(명부에서 대표점이 없다고 한 섬에만 둔다).
+   * 공식 대표점이면 이 항목이 없다.
+   */
+  p?: true;
 }
 
 export interface ChartFile {
@@ -28,6 +34,9 @@ export interface ChartFile {
 export const CHART_LIMIT = 100000;
 
 export const EMPTY_CHART: ChartFile = { format: 'iiv-incheon-chart', version: 1, unit: 'game-m', islands: [] };
+
+/** 공식 대표점이 아니라 지형 자료로 정한 제안 자리인가 */
+export const isProposal = (s: Pick<ChartIsland, 'p'>): boolean => s.p === true;
 
 /** 검사: 문제 문장 목록(비어 있으면 통과). 명부를 함께 주면 명부와의 짝도 본다 */
 export function validateChart(j: unknown, reg?: RegistryFile): string[] {
@@ -46,7 +55,8 @@ export function validateChart(j: unknown, reg?: RegistryFile): string[] {
       return;
     }
     const keys = Object.keys(s).sort().join(',');
-    if (keys !== 'id,x,z') e.push(`${tag}에는 id, x, z만 둡니다(지금: ${keys})`);
+    if (keys !== 'id,x,z' && keys !== 'id,p,x,z') e.push(`${tag}에는 id, x, z만 둡니다(지형 자료로 정한 제안 자리만 p를 더해 id, p, x, z). 지금: ${keys}`);
+    else if ('p' in s && s.p !== true) e.push(`${tag}.p는 true여야 합니다(제안 자리가 아니면 p를 두지 않습니다)`);
     if (typeof s.id !== 'string' || s.id.trim() === '') e.push(`${tag}.id가 비었습니다`);
     else if (ids.has(s.id)) e.push(`${tag}.id가 겹칩니다: ${s.id}`);
     else ids.add(s.id);
@@ -62,10 +72,12 @@ export function validateChart(j: unknown, reg?: RegistryFile): string[] {
   if (/\d+\.\d{4,}/.test(text)) e.push('좌표처럼 보이는 숫자(소수점 아래 4자리 이상)가 들어 있습니다');
   if (reg) {
     const byId = new Map(reg.islands.map((s) => [s.id, s]));
+    const proposed = new Set(o.islands.filter((s) => s && typeof s === 'object' && isProposal(s)).map((s) => s.id));
     for (const id of ids) {
       const s = byId.get(id);
       if (!s) e.push(`명부에 없는 섬입니다: ${id}`);
-      else if (!s.hasPoint) e.push(`명부에서 대표점이 없다고 한 섬에 자리가 있습니다: ${id}`);
+      else if (s.hasPoint && proposed.has(id)) e.push(`공식 대표점이 있는 섬에는 제안 표시(p)를 둘 수 없습니다: ${id}`);
+      else if (!s.hasPoint && !proposed.has(id)) e.push(`명부에서 대표점이 없다고 한 섬에 자리가 있습니다: ${id}(지형 자료로 정한 제안 자리라면 p: true를 붙입니다)`);
     }
     for (const s of reg.islands) if (s.hasPoint && !ids.has(s.id)) e.push(`대표점이 있는 섬의 자리가 빠졌습니다: ${s.id}`);
   }

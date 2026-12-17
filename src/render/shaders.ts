@@ -162,7 +162,7 @@ void main(){vD=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(positi
 export const SKY_FRAG = `
 precision highp float;
 uniform vec3 uSkyH,uSkyZ,uSun,uSunCol,uMoon;
-uniform float uMoonI,uLight,uTime,uCalm,uWater;
+uniform float uMoonI,uLight,uTime,uCalm,uWater,uRidge;
 varying vec3 vD;
 ${NOISE}
 ${OUTF}
@@ -200,7 +200,8 @@ void main(){
   pearl+=vec3(.3,.12,.023)*halo*dusk;
   c=mix(c,pearl,density*.94);
   // 원경의 겹섬은 수평선에서 시작한다. 방위각 대신 방향 벡터로 이음새를 없앤다.
-  if(e<.12){
+  // 진짜 먼 섬 띠(horizon-band)가 있는 권역에서는 uRidge가 0이라 이 가짜 무늬를 그리지 않는다.
+  if(uRidge>.5 && e<.12){
     vec2 ring=normalize(d.xz);
     float ridge=nz(ring*4.2)+.32*nz(ring*13.)+.08*nz(ring*57.);
     float outer=.097*(ridge-.59);
