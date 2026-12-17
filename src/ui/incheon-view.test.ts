@@ -75,6 +75,16 @@ describe('섬 목록 합치기', () => {
     expect(items.map((i) => i.at)).toEqual([[100, -50], [0, 0], null, [-7, 9]]);
   });
 
+  it('제안 자리(p: true)는 점이 있으면서 proposed로 표시되고, 공식 자리와 자리 없는 섬은 proposed가 아니다', () => {
+    const c: ChartFile = { ...chart([['A', 1, 2]]), islands: [{ id: 'A', x: 1, z: 2 }, { id: 'C', p: true, x: 30, z: -40 }] };
+    const its = buildItems(r, c);
+    expect(its.map((i) => i.at)).toEqual([[1, 2], null, [30, -40], null]);
+    expect(its.map((i) => i.proposed)).toEqual([false, false, true, false]);
+    // 제안 자리도 점이 있는 섬이라 해도 범위에 들어간다
+    const b = chartBounds(its, 1250);
+    expect(b.x1).toBeGreaterThan(1250);
+  });
+
   it('이름 없는 섬·유인도 표시와 확인 여부가 따라온다', () => {
     expect(items.map((i) => i.unnamed)).toEqual([false, true, false, false]);
     expect(items.map((i) => i.inhabited)).toEqual([false, false, true, false]);
@@ -242,9 +252,14 @@ describe('저장소의 실제 자료로 합치기', () => {
   const r = loadRegistry();
   const items = buildItems(r, loadChart(r));
 
-  it('197곳이 모두 있고, 그중 대표점이 있는 165곳에 자리가 있다', () => {
+  it('197곳이 모두 있고, 공식 대표점이 있는 165곳과 제안 자리 3곳(덕적도·소야도·문갑도)에 자리가 있다', () => {
     expect(items).toHaveLength(r.islands.length);
-    expect(items.filter((i) => i.at).length).toBe(r.islands.filter((s) => s.hasPoint).length);
+    const official = r.islands.filter((s) => s.hasPoint).length;
+    const proposed = items.filter((i) => i.proposed);
+    expect(items.filter((i) => i.at && !i.proposed).length).toBe(official);
+    expect(proposed.map((i) => i.name).sort()).toEqual(['덕적도', '문갑도', '소야도']);
+    expect(items.filter((i) => i.at).length).toBe(official + proposed.length);
+    expect(items.filter((i) => !i.at).length).toBe(r.islands.length - official - proposed.length);
   });
 
   it('전체 보기 틀에서 모든 점이 화면 안에 들어오고, 각 점을 눌러 보면 그 점이 첫째로 나온다', () => {

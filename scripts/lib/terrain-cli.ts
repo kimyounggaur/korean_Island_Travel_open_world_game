@@ -31,6 +31,9 @@ export const HELP = `지형 읽기 도구(R-2)
   --cell <m>          격자 점 간격(기본 10, 2~200)
   --level <m>         땅과 바다를 가르는 높이(기본 0.5). 이보다 높으면 땅
   --min-area <m²>     이보다 좁은 섬은 버립니다(기본 20000)
+  --max-points <수>   섬 윤곽 점 수의 위쪽 한계(기본 120). 둘레가 긴 큰 섬은 이 수만큼까지 점이 늘어납니다
+  --spacing <m>       윤곽 점 사이의 목표 간격(기본 150). 점 수 = 둘레 ÷ 간격(40 ~ 위 한계 사이)
+  --max-peaks <수>    섬마다 남길 봉우리 수(기본 6)
   --out <폴더>        결과 폴더(기본 data/geo/raw/terrain/<권역>). data/geo/raw/ 아래만 됩니다
   --no-names          섬 이름 붙이기를 건너뜁니다
   --help              이 도움말
@@ -45,13 +48,16 @@ interface Opts {
   cell: number;
   level: number;
   minArea: number;
+  maxPoints: number | null;
+  spacing: number | null;
+  maxPeaks: number | null;
   out: string | null;
   names: boolean;
   help: boolean;
 }
 
 function parseArgs(argv: string[]): Opts | string {
-  const o: Opts = { region: 'ijak', tiles: [], size: 10000, cell: 10, level: 0.5, minArea: 20000, out: null, names: true, help: false };
+  const o: Opts = { region: 'ijak', tiles: [], size: 10000, cell: 10, level: 0.5, minArea: 20000, maxPoints: null, spacing: null, maxPeaks: null, out: null, names: true, help: false };
   const num = (flag: string, v: string | undefined): number | string => {
     const x = Number(v);
     return v !== undefined && v.trim() !== '' && Number.isFinite(x) ? x : `${flag} 뒤에는 숫자가 와야 합니다`;
@@ -77,13 +83,23 @@ function parseArgs(argv: string[]): Opts | string {
       const t = take();
       if (!t) return '--out 뒤에는 폴더가 와야 합니다';
       o.out = t;
-    } else if (a === '--size' || a === '--cell' || a === '--level' || a === '--min-area') {
+    } else if (a === '--size' || a === '--cell' || a === '--level' || a === '--min-area' || a === '--max-points' || a === '--spacing' || a === '--max-peaks') {
       const x = num(a, take());
       if (typeof x === 'string') return x;
       if (a === '--size') o.size = x;
       else if (a === '--cell') o.cell = x;
       else if (a === '--level') o.level = x;
-      else o.minArea = x;
+      else if (a === '--min-area') o.minArea = x;
+      else if (a === '--max-points') {
+        if (!Number.isInteger(x) || x < 40 || x > 1000) return '--max-points는 40 ~ 1000 사이의 정수여야 합니다';
+        o.maxPoints = x;
+      } else if (a === '--spacing') {
+        if (!(x >= 20 && x <= 2000)) return '--spacing은 20 ~ 2000 m 사이여야 합니다';
+        o.spacing = x;
+      } else {
+        if (!Number.isInteger(x) || x < 1 || x > 60) return '--max-peaks는 1 ~ 60 사이의 정수여야 합니다';
+        o.maxPeaks = x;
+      }
     } else return `알 수 없는 옵션입니다: ${a}  (npm run geo:terrain -- --help)`;
   }
   return o;
@@ -93,7 +109,7 @@ const REGIONS = 'data/geo/raw/regions.json';
 const POINTS_CSV = 'data/geo/raw/인천섬_197개_자료현황.csv';
 const REGISTRY = 'src/data/island-registry.json';
 
-function findTiles(cwd: string): string[] {
+export function findTiles(cwd: string): string[] {
   const raw = join(cwd, 'data', 'geo', 'raw');
   if (!existsSync(raw)) return [];
   const out: string[] = [];
@@ -104,7 +120,7 @@ function findTiles(cwd: string): string[] {
   return out;
 }
 
-function readOrigin(cwd: string, region: string): LatLon | string {
+export function readOrigin(cwd: string, region: string): LatLon | string {
   const p = join(cwd, REGIONS);
   if (!existsSync(p)) return `${REGIONS}가 없습니다. 먼저 npm run geo:chart로 권역 원점을 만드세요(이 파일은 git에 올라가지 않습니다)`;
   let j: Record<string, { lat?: unknown; lon?: unknown } | undefined>;
@@ -185,7 +201,13 @@ export function runCli(argv: string[], io: CliIo): number {
       regionId: opts.region,
       size: opts.size,
       cell: opts.cell,
-      coast: { level: opts.level, minArea: opts.minArea },
+      coast: {
+        level: opts.level,
+        minArea: opts.minArea,
+        ...(opts.maxPoints !== null ? { maxPoints: opts.maxPoints } : {}),
+        ...(opts.spacing !== null ? { spacing: opts.spacing } : {}),
+      },
+      ...(opts.maxPeaks !== null ? { peaks: { maxPeaks: opts.maxPeaks } } : {}),
       named,
       sourceLabel: 'DEM 타일(Copernicus DEM 등 공개 지형 자료, 출처는 docs/자료출처장부.md)',
     });

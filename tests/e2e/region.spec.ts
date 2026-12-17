@@ -67,6 +67,97 @@ test('?terrain=practice-sea 는 연습 바다 권역: 연습 모래톱만, 카�
   expect(errors).toEqual([]);
 });
 
+// 설계 07의 R-3: 덕적도 권역은 아직 권역 설명(regions.ts)과 장소 파일이 없다(R-4·R-6에서 더한다). 주소에 ?terrain=deokjeok 을 붙이면 윤곽·높이 지형만으로 열린다.
+// 권역·모래톱·바닷길·카드 구역·선착장·이름표·수평선 띠는 없고, 시작 자리는 깊은 바다이며, 그리기 150번·삼각형 30만 개 안이다.
+type DeokProbe = {
+  startPose: { x: number; z: number; h: number };
+  play: { depthAt: (x: number, z: number) => number };
+  places: unknown;
+  pierCount: number;
+  labelCount: number;
+  sea: { horizonStats: () => unknown };
+};
+
+test('?terrain=deokjeok 은 윤곽·지형만으로 오류 없이 열리고, 깊은 바다에서 시작하며 성능 목표 안이다', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/?terrain=deokjeok');
+  await page.waitForFunction(() => (window.__iiv as Probe | undefined)?.ready === true);
+  const p = await probe(page);
+  expect(p.region).toBeNull();
+  expect(p.bar).toBeNull();
+  expect(p.road).toBeNull();
+  expect(p.zones).toEqual([]);
+  expect(p.calls).toBeLessThanOrEqual(150);
+  expect(p.tri).toBeLessThanOrEqual(300_000);
+  const q = await page.evaluate(() => {
+    const w = window.__iiv as unknown as DeokProbe;
+    return { places: w.places ?? null, piers: w.pierCount, labels: w.labelCount, horizon: w.sea.horizonStats() ?? null, depth: w.play.depthAt(w.startPose.x, w.startPose.z) };
+  });
+  expect(q.places).toBeNull();
+  expect(q.piers).toBe(0);
+  expect(q.labels).toBe(0);
+  expect(q.horizon).toBeNull();
+  expect(q.depth).toBeGreaterThan(2); // 배가 뜨고도 남는 깊이(배 흘수 0.7 m)
+  expect(errors).toEqual([]);
+});
+
+// 설계 05의 A-3: 대이작도 권역은 수평선에 '먼 섬 띠'가 두 겹으로 있다(그리기 2번, 삼각형 1만 개 안). 연습 바다에는 띠 파일이 없어 띠 없이 열리고
+// 하늘에 그려 둔 가짜 먼 섬 무늬(uRidge)가 남는다. 띠를 껐다 켠 같은 장면의 차이로 '더해진 양'을 잰다(한 번의 계산 안에서 하므로 중간에 다른 그림이 끼지 않는다).
+type HorizonProbe = {
+  sea: {
+    horizonStats: () => { layers: number; triangles: number; radius: number } | null;
+    setHorizon: (d: unknown) => void;
+    render: (dt: number) => void;
+    info: () => { calls: number; triangles: number };
+    U: { uRidge: { value: number } };
+  };
+};
+
+test('대이작도 권역에는 수평선의 먼 섬 띠가 두 겹으로 있고(그리기 2번·삼각형 1만 개 안), 연습 바다에는 없다', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/');
+  await page.waitForFunction(() => (window.__iiv as Probe | undefined)?.ready === true);
+  const a = await page.evaluate(async () => {
+    const q = window.__iiv as unknown as HorizonProbe;
+    const stats = q.sea.horizonStats();
+    const ridgeOn = q.sea.U.uRidge.value;
+    const data: unknown = await (await fetch('/terrain/ijak.horizon.json')).json();
+    q.sea.render(0);
+    const withBand = q.sea.info();
+    q.sea.setHorizon(null);
+    q.sea.render(0);
+    const without = q.sea.info();
+    const ridgeBack = q.sea.U.uRidge.value;
+    q.sea.setHorizon(data);
+    q.sea.render(0);
+    const again = q.sea.info();
+    return { stats, ridgeOn, withBand, without, ridgeBack, again };
+  });
+  expect(a.stats).not.toBeNull();
+  expect(a.stats!.layers).toBe(2);
+  expect(a.stats!.triangles).toBeLessThanOrEqual(10_000);
+  expect(a.ridgeOn).toBe(0); // 진짜 띠가 있으면 하늘의 가짜 무늬는 끈다
+  expect(a.withBand.calls - a.without.calls).toBe(2);
+  expect(a.withBand.triangles - a.without.triangles).toBe(a.stats!.triangles);
+  expect(a.ridgeBack).toBe(1); // 띠를 치우면 가짜 무늬로 돌아간다
+  expect(a.again.calls).toBe(a.withBand.calls); // 다시 놓으면 그대로
+  expect(a.withBand.calls).toBeLessThanOrEqual(150);
+  expect(a.withBand.triangles).toBeLessThanOrEqual(300_000);
+  expect(errors).toEqual([]);
+
+  const b = await (async () => {
+    await page.goto('/?terrain=practice-sea');
+    await page.waitForFunction(() => (window.__iiv as Probe | undefined)?.ready === true);
+    return page.evaluate(() => {
+      const q = window.__iiv as unknown as HorizonProbe;
+      return { stats: q.sea.horizonStats(), ridge: q.sea.U.uRidge.value };
+    });
+  })();
+  expect(b.stats).toBeNull();
+  expect(b.ridge).toBe(1);
+  expect(errors).toEqual([]);
+});
+
 // 설계 05의 A-2: 바다에서 보는 섬(사승봉도·상공경도·금도·하공경도·벌안(벌도))은 장소 파일의 '내리지 않는 구역'이라 [내리기]가 나오지 않는다.
 // 가장 낮은 썰물 때 섬 둘레에서 배가 뜨는 자리를 훑는다. 구역을 끄면 내릴 수 있는 자리가 있고(시험이 헛돌지 않는다는 뜻),
 // 구역을 켠 채 [내리기]가 나오는 자리는 내릴 마른 땅이 '내릴 수 있는 곳'(섬 카드 구역: 큰 세 섬·목섬·풀등·바닷길)의 것일 때만이어야 한다.

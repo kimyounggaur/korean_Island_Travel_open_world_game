@@ -24,7 +24,9 @@
     "geo:registry": "tsx scripts/geo-registry.ts",
     "geo:chart": "tsx scripts/geo-chart.ts",
     "geo:terrain": "tsx scripts/geo-terrain.ts",
-    "geo:outline": "tsx scripts/geo-outline.ts"
+    "geo:outline": "tsx scripts/geo-outline.ts",
+    "geo:horizon": "tsx scripts/geo-horizon.ts",
+    "geo:region": "tsx scripts/geo-region.ts"
   },
   "dependencies": {
     "three": "0.180.0"

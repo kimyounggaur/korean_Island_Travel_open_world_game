@@ -1,6 +1,7 @@
 import './styles.css';
 import { SeaScene } from './render/sea-scene';
 import { loadHeightfield } from './world/heightfield';
+import { loadHorizon } from './world/horizon-data';
 import { PROTOTYPE_MODEL, level, maxOver, nextExtreme, nextSpringNeap, type TideModel } from './tide';
 import { GameClock } from './play/clock';
 import { TideCard, compText } from './ui/tide-card';
@@ -613,8 +614,10 @@ async function init(): Promise<void> {
   wireUi();
   const storeP = openJournalStore();
   const base = `${import.meta.env.BASE_URL}terrain/${terrainName}`;
-  const hf = await loadHeightfield(base);
+  // 수평선의 먼 섬 파일(.horizon.json)은 없어도 된다(없으면 먼 섬 띠 없이 열린다). 높이 지형과 함께 받는다.
+  const [hf, horizon] = await Promise.all([loadHeightfield(base), loadHorizon(base)]);
   sea.setHeightfield(hf);
+  sea.setHorizon(horizon);
   trails.setGroundGrid(hf.size, hf.n);
   const hAt = (x: number, z: number) => hf.heightAt(x, z);
   heightAtFn = hAt;

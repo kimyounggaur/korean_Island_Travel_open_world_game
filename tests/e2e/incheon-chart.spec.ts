@@ -128,11 +128,12 @@ test('해도에 두 탭이 있고, 인천 전체를 누르면 지도와 목록�
   await expect(page.locator('#incCv')).toBeVisible();
   await page.waitForFunction(() => ((window.__iiv as unknown as Iiv).incheon.size.w ?? 0) > 100);
 
-  // 글: 요약, 범례(등급 6 + 확인 전 + 지금 바다 + 큰 점), 안내
+  // 글: 요약, 범례(등급 6 + 확인 전 + 지금 바다 + 큰 점 + 제안 자리의 점선 고리), 안내
   await expect(page.locator('#incSummary')).toContainText('섬 197곳 중 4곳은 등급을 정했고');
-  await expect(page.locator('#incLegend li')).toHaveCount(9);
+  await expect(page.locator('#incLegend li')).toHaveCount(10);
   await expect(page.locator('#incLegend')).toContainText('확인 전인 섬');
   await expect(page.locator('#incLegend')).toContainText('지금 바다');
+  await expect(page.locator('#incLegend')).toContainText('점선 고리');
   await expect(page.locator('#incNote')).toContainText('실제와 다르고');
   await expect(page.locator('#incNote')).toContainText('섬 목록: 인천 섬포털 · 공공누리 제1유형 · 2026년 12월 확인');
   await expect(page.locator('#incInfo')).toContainText('점을 누르면');
@@ -145,7 +146,7 @@ test('해도에 두 탭이 있고, 인천 전체를 누르면 지도와 목록�
   expect(box.x + box.width).toBeLessThanOrEqual(vp.width + 0.5);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(vp.width);
 
-  // 목록: 197곳 모두, 이름순, 이름 없는 섬은 맨 뒤, 점이 없는 32곳에는 '목록에만'
+  // 목록: 197곳 모두, 이름순, 이름 없는 섬은 맨 뒤, 자리가 없는 29곳에는 '목록에만', 제안 자리 3곳에는 '자리는 제안'
   await expect(page.locator('#incListT')).toHaveText('섬 목록 197곳');
   await expect(page.locator('#incList li')).toHaveCount(197);
   const names = await page.locator('#incList .nm').allTextContents();
@@ -155,7 +156,8 @@ test('해도에 두 탭이 있고, 인천 전체를 누르면 지도와 목록�
   const named = names.slice(0, 170);
   const sorted = [...named].sort((a, b) => a.localeCompare(b, 'ko'));
   expect(named).toEqual(sorted);
-  await expect(page.locator('#incList .meta', { hasText: '목록에만' })).toHaveCount(32);
+  await expect(page.locator('#incList .meta', { hasText: '목록에만' })).toHaveCount(29);
+  await expect(page.locator('#incList .meta', { hasText: '자리는 제안' })).toHaveCount(3);
   expect(new Set(await page.locator('#incList button').evaluateAll((bs) => bs.map((b) => (b as HTMLElement).dataset.id))).size).toBe(197);
 
   await shot(page, `incheon-all-${info.project.name}`);
@@ -211,6 +213,39 @@ test('점을 누르면 이름·등급·확인 여부가 보이고, 목록에서 
   expect((await view(page)).k).toBeGreaterThan(v0.k * 0.2); // 목록에서 고르면 한 번에 가까이 간다
 
   await shot(page, `incheon-pick-${info.project.name}`);
+  expect(errors).toEqual([]);
+});
+
+test('덕적도·소야도·문갑도는 지형 자료로 대략 정한 제안 자리로 나오고, 설명에 제안이라고 적힌다', async ({ page }, info) => {
+  const errors = watchErrors(page);
+  await openAll(page);
+  const ids = { 덕적도: '287201008', 소야도: '287201009', 문갑도: '287201010' };
+
+  // 세 섬 모두 점(자리)이 있고, 목록에는 '자리는 제안'이 적힌다('목록에만'은 없다)
+  for (const [name, id] of Object.entries(ids)) {
+    const btn = page.locator(`#incList button[data-id="${id}"]`);
+    await expect(btn).toContainText(name);
+    await expect(btn.locator('.meta')).toContainText('자리는 제안');
+    await expect(btn.locator('.meta')).not.toContainText('목록에만');
+    expect(await page.evaluate((i) => (window.__iiv as unknown as Iiv).incheon.at(i), id), name).not.toBeNull();
+  }
+
+  // 덕적도를 목록에서 고르면 그 점이 가운데로 오고, 설명에 제안 자리라고 적힌다
+  await page.locator(`#incList button[data-id="${ids.덕적도}"]`).click();
+  expect(await selected(page)).toBe(ids.덕적도);
+  await expect(page.locator('#incInfo')).toContainText('덕적도');
+  await expect(page.locator('#incInfo')).toContainText('지형 자료로 대략 정한 자리');
+  await expect(page.locator('#incInfo')).not.toContainText('목록에만');
+  const [px, pz] = await pxOf(page, ids.덕적도);
+  const size = await page.evaluate(() => (window.__iiv as unknown as Iiv).incheon.size);
+  expect(Math.abs(px - size.w / 2)).toBeLessThan(2);
+  expect(Math.abs(pz - size.h / 2)).toBeLessThan(2);
+  await shot(page, `incheon-proposed-${info.project.name}`);
+
+  // 공식 대표점이 있는 섬(대이작도)의 설명에는 제안 문구가 없다
+  await page.locator(`#incList button[data-id="${DAEIJAK}"]`).click();
+  expect(await selected(page)).toBe(DAEIJAK);
+  await expect(page.locator('#incInfo')).not.toContainText('지형 자료로 대략 정한 자리');
   expect(errors).toEqual([]);
 });
 
@@ -294,6 +329,8 @@ test('확대·축소·전체 보기·끌기·마우스 휠·두 손가락 벌리
 });
 
 test('화면 크기에 맞게 들어가고(가로 넘침 없음), 단추와 목록 칸은 손가락으로 누를 수 있는 크기이며, 이 바다 보기는 그대로다', async ({ page }, info) => {
+  // 화면 사진을 여러 번 찍는 느린 시험이다. 소프트웨어로 그리는 크롬에서는 혼자 돌려도 90초 가까이 걸려, 전체 시험(168개)에서 제한을 넘긴 적이 있어 제한을 늘렸다.
+  test.setTimeout(180_000);
   await openAll(page);
   const vp = page.viewportSize()!;
 

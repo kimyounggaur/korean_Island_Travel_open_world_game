@@ -1,10 +1,10 @@
 /**
  * 해도의 '인천 전체' 보기(설계 05의 B-2): 계산은 모두 이 파일의 순수 함수로 두어 시험한다.
- *  - 명부(197곳)와 해도 자리(165곳)를 합친 목록, 등급·확인 여부에 따른 색
+ *  - 명부(197곳)와 해도 자리(공식 대표점 165곳과 지형 자료로 정한 제안 자리)를 합친 목록, 등급·확인 여부에 따른 색
  *  - 확대·이동의 한계, 손가락 두 개로 벌리고 모으기, 누른 자리에서 가까운 섬 찾기, 겹치지 않게 이름표 놓기
  * 그리기와 손가락·마우스 처리는 src/ui/incheon-chart.ts가 한다. 좌표는 모두 게임 m다(실제 좌표 없음, AGENT_RULES 10).
  */
-import type { ChartFile } from '../data/incheon-chart';
+import type { ChartFile, ChartIsland } from '../data/incheon-chart';
 import type { Grade } from '../data/island-facts';
 import { isInhabited, isUnnamed, type People, type RegistryFile, type RegistryIsland } from '../data/island-registry';
 import { mapBounds, type Bounds, type XZ } from './sea-map';
@@ -41,26 +41,32 @@ export interface ChartItem {
   sigungu: string;
   eupmyeon: string | null;
   mgmt: string | null;
-  /** 해도 자리(게임 m). 대표점이 없으면 null: 목록에만 있다 */
+  /** 해도 자리(게임 m). 자리가 없으면 null: 목록에만 있다 */
   at: XZ | null;
+  /** 자리가 공식 대표점이 아니라 지형 자료로 AI가 대략 정한 제안 자리인가(사람이 확인하기 전) */
+  proposed: boolean;
 }
 
 /** 명부의 모든 섬(명부 순서)에 해도 자리를 붙인다. 자리 파일에 있는데 명부에 없는 섬은 버린다. */
 export function buildItems(reg: RegistryFile, chart: ChartFile): ChartItem[] {
-  const at = new Map<string, XZ>(chart.islands.map((c) => [c.id, [c.x, c.z]]));
-  return reg.islands.map((s) => ({
-    id: s.id,
-    name: s.name,
-    unnamed: isUnnamed(s),
-    inhabited: isInhabited(s),
-    people: s.people,
-    grade: s.grade,
-    status: statusOf(s),
-    sigungu: s.sigungu,
-    eupmyeon: s.eupmyeon,
-    mgmt: s.mgmt,
-    at: at.get(s.id) ?? null,
-  }));
+  const spot = new Map<string, ChartIsland>(chart.islands.map((c) => [c.id, c]));
+  return reg.islands.map((s) => {
+    const c = spot.get(s.id);
+    return {
+      id: s.id,
+      name: s.name,
+      unnamed: isUnnamed(s),
+      inhabited: isInhabited(s),
+      people: s.people,
+      grade: s.grade,
+      status: statusOf(s),
+      sigungu: s.sigungu,
+      eupmyeon: s.eupmyeon,
+      mgmt: s.mgmt,
+      at: c ? ([c.x, c.z] as XZ) : null,
+      proposed: c?.p === true,
+    };
+  });
 }
 
 /** 점의 색: 확인 전은 회색, 그 밖은 등급 색 */

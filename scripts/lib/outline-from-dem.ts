@@ -62,8 +62,8 @@ export const MOKSEOM = { registryId: '인천-옹진-26-05', id: 'mokseom', name:
 /** 큰 모래톱(풀등)을 놓을 때 사이에 두는 섬 */
 export const PUL_DEUNG_BETWEEN: readonly [string, string] = ['daeijakdo', 'saseungbongdo'];
 
-const round1 = (v: number) => Math.round(v * 10) / 10;
-const toVec = (p: readonly number[]): Vec2 => [round1(p[0]), round1(p[1])];
+export const round1 = (v: number) => Math.round(v * 10) / 10;
+export const toVec = (p: readonly number[]): Vec2 => [round1(p[0]), round1(p[1])];
 
 // ───────────────────────── 기하 도우미 ─────────────────────────
 
@@ -327,23 +327,31 @@ export interface BuildResult {
   };
 }
 
-/** 윤곽 파일에 적는 출처·설명. '사람이 다듬음' 문구는 설계 05 A-2의 끝나면 되는 것과 같다 */
-export const OUTLINE_NOTES =
-  '섬 윤곽과 봉우리는 코페르니쿠스 지형에서 따서 사람이 다듬음(produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. 이 자료를 가공해 만들었다). ' +
+/** 윤곽 파일에 적는 출처·설명의 앞부분: 출처와 저작권 표시. '사람이 다듬음' 문구는 설계 05 A-2의 끝나면 되는 것과 같다 */
+export const NOTES_CREDIT =
+  '섬 윤곽과 봉우리는 코페르니쿠스 지형에서 따서 사람이 다듬음(produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. 이 자료를 가공해 만들었다). ';
+/** 다듬기 전이라는 말과 땅 높이({level}) 자리, 봉우리 높이 규칙 */
+export const NOTES_PENDING =
   '단, 지금 파일은 땅 높이 {level} m로 자동으로 딴 첫 윤곽이라 사람이 편집기에서 다듬기 전이다(다듬은 뒤 이 문장을 지운다). ' +
-  '봉우리 높이는 실제에서 나무 높이 약 12 m를 뺀 값의 약 1/3이다. ' +
+  '봉우리 높이는 실제에서 나무 높이 약 12 m를 뺀 값의 약 1/3이다. ';
+/** 윤곽 파일에 적는 출처·설명(대이작도 권역) */
+export const OUTLINE_NOTES =
+  NOTES_CREDIT +
+  NOTES_PENDING +
   '목섬·목섬 바닷길·풀등은 지형 자료에 없거나 너무 작아서 AI가 규칙으로 놓은 모형이고, 바다 밑 깊이도 모형 값이다. 측량 좌표와 지도 그림은 쓰지 않았다.';
 
 /** 다듬기 전 표지: 이 글이 notes에 있으면 geo:outline이 새로 만들어 덮어써도 된다 */
 export const PENDING_MARK = '다듬기 전이다';
 
-const pk = (c: CandidatesFile['islands'][number]['peaks'][number]): Peak => ({
+/** 후보의 봉우리 → 윤곽 파일의 봉우리(게임 높이는 (실제 − 나무 12 m) ÷ 3, 낮아도 3 m는 남김). 덕적도 권역 등 다른 권역의 윤곽도 같은 규칙을 쓴다 */
+export const peakOf = (c: CandidatesFile['islands'][number]['peaks'][number]): Peak => ({
   x: round1(c.x),
   z: round1(c.z),
   height: round1(Math.max(PEAK_MIN_HEIGHT, (c.elevation - PEAK_CANOPY_M) / PEAK_RATIO)),
   radius: Math.round(c.radius),
   power: c.power,
 });
+const pk = peakOf;
 
 export class OutlineBuildError extends Error {}
 

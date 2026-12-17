@@ -20,7 +20,12 @@ const terrain = (x: number, z: number): number => {
   return Math.max(ramp(1200 - r1) + 120 * Math.max(0, 1 - r1 / 500), ramp(500 - r2));
 };
 
-function tileBytes(origin: LatLon, opts: { projected?: boolean } = {}): Uint8Array {
+/** 큰 섬 위에 봉우리가 셋(가운데 130 m, 동북쪽 약 100 m, 서남쪽 약 70 m)인 시험 지형 */
+const bump = (x: number, z: number, cx: number, cz: number, h: number): number => h * Math.max(0, 1 - Math.hypot(x - cx, z - cz) / 260);
+const terrain3 = (x: number, z: number): number => terrain(x, z) + bump(x, z, 700, -500, 90) + bump(x, z, -650, 400, 60);
+
+function tileBytes(origin: LatLon, opts: { projected?: boolean; fn?: (x: number, z: number) => number } = {}): Uint8Array {
+  const f = opts.fn ?? terrain;
   const cell = 0.00025;
   const half = 240; // 칸 수: 원점이 가운데 칸에 오고, 한 변이 약 13 km
   const N = half * 2 + 1;
@@ -28,7 +33,7 @@ function tileBytes(origin: LatLon, opts: { projected?: boolean } = {}): Uint8Arr
   for (let j = 0; j < N; j++) {
     for (let i = 0; i < N; i++) {
       const q = project({ lat: origin.lat + (half - j) * cell, lon: origin.lon + (i - half) * cell }, origin);
-      values[j * N + i] = terrain(q.x, q.z);
+      values[j * N + i] = f(q.x, q.z);
     }
   }
   const geo = opts.projected
@@ -57,6 +62,9 @@ beforeAll(() => {
   mkdirSync(join(root, 'src', 'data'), { recursive: true });
   writeFileSync(join(root, 'data', 'geo', 'raw', 'regions.json'), JSON.stringify({ ijak: { lat: O.lat, lon: O.lon } }));
   writeFileSync(join(root, 'data', 'geo', 'raw', 'dem-test', 'synthetic.tif'), tileBytes(O));
+  // 봉우리 셋인 타일은 dem-* 폴더 밖에 두어 자동 찾기에 섞이지 않게 하고 --tile로만 쓴다
+  mkdirSync(join(root, 'data', 'geo', 'raw', 'extra'), { recursive: true });
+  writeFileSync(join(root, 'data', 'geo', 'raw', 'extra', 'three-peaks.tif'), tileBytes(O, { fn: terrain3 }));
   // 대표점: A1 큰 섬 안, A2 작은 섬 둘레 가까이(바깥 150 m쯤), A3 상자 밖, A4 상자 안이지만 섬에서 먼 곳
   const rows = [
     ['A1', ...Object.values(project1(100, 100))],
@@ -156,6 +164,53 @@ describe('npm run geo:terrain (runCli) — 가짜 타일로 처음부터 끝까�
     expect(logs.join('\n')).not.toContain('이름 붙이기');
   });
 
+  it('--spacing·--max-points는 윤곽 점 수를, --max-peaks는 섬마다 남길 봉우리 수를 바꾼다', () => {
+    const run = (extra: string[], out: string): CandidatesFile => {
+      reset();
+      const code = runCli(['--tile', 'data/geo/raw/extra/three-peaks.tif', '--size', '10000', '--cell', '20', '--no-names', '--out', `data/geo/raw/terrain/${out}`, ...extra], io());
+      expect(errs).toEqual([]);
+      expect(code).toBe(0);
+      return JSON.parse(readFileSync(join(root, 'data', 'geo', 'raw', 'terrain', out, 'candidates.json'), 'utf8')) as CandidatesFile;
+    };
+    const big = (c: CandidatesFile) => c.islands[0];
+
+    // 기본: 간격 150 m → 둘레 약 7.5 km ÷ 150 = 약 50점, 봉우리는 셋 다 찾는다
+    const base = run([], 'opt-base');
+    expect(big(base).outline.length).toBeGreaterThanOrEqual(40);
+    expect(big(base).outline.length).toBeLessThanOrEqual(60);
+    expect(big(base).peaks).toHaveLength(3);
+    const el = big(base).peaks.map((p) => p.elevation);
+    expect(el[0]).toBeGreaterThan(115); // 가운데 봉우리(약 130 m)
+    expect(el[0]).toBeLessThan(135);
+    expect(el[1]).toBeGreaterThan(80); // 동북쪽(약 100 m, 평활화로 조금 낮아진다)
+    expect(el[1]).toBeLessThan(105);
+    expect(el[2]).toBeGreaterThan(55); // 서남쪽(약 70 m)
+    expect(el[2]).toBeLessThan(80);
+
+    // 간격을 좁히고 점 수 한계를 풀면 점이 늘고(약 7.5 km ÷ 60 m = 약 125점), 120점 한계 밑에서는 120점에서 멈춘다
+    const dense = run(['--spacing', '60', '--max-points', '300'], 'opt-dense');
+    expect(big(dense).outline.length).toBeGreaterThan(120);
+    expect(big(dense).outline.length).toBeLessThanOrEqual(300);
+    const capped = run(['--spacing', '60'], 'opt-capped');
+    expect(big(capped).outline.length).toBe(120);
+
+    // 점 수 한계를 낮추면 한계에서 멈춘다(간격으로는 더 필요해도)
+    const few = run(['--max-points', '45', '--spacing', '60'], 'opt-few');
+    expect(big(few).outline.length).toBe(45);
+
+    // 봉우리 수: 높은 것부터 남긴다
+    const two = run(['--max-peaks', '2'], 'opt-peaks2');
+    expect(big(two).peaks.map((p) => p.elevation)).toEqual(el.slice(0, 2));
+    const one = run(['--max-peaks', '1'], 'opt-peaks1');
+    expect(big(one).peaks).toHaveLength(1);
+    expect(big(one).peaks[0].elevation).toBeGreaterThan(125);
+
+    // 옵션이 도움말에도 있다
+    expect(HELP).toContain('--max-points');
+    expect(HELP).toContain('--spacing');
+    expect(HELP).toContain('--max-peaks');
+  });
+
   it('--help는 도움말을 보이고 0으로 끝난다', () => {
     reset();
     expect(runCli(['--help'], io())).toBe(0);
@@ -190,6 +245,18 @@ describe('npm run geo:terrain — 실패는 쉬운 말로 알리고 1로 끝난�
   it('상자 크기·간격이 범위 밖', () => {
     fails(['--size', '100'], /500/);
     fails(['--cell', '1'], /2 ~ 200/);
+  });
+
+  it('윤곽 점 수·점 간격·봉우리 수가 범위 밖이거나 정수가 아님', () => {
+    fails(['--max-points', '39'], /--max-points.*40 ~ 1000/);
+    fails(['--max-points', '1001'], /--max-points.*40 ~ 1000/);
+    fails(['--max-points', '80.5'], /--max-points.*정수/);
+    fails(['--spacing', '19'], /--spacing.*20 ~ 2000/);
+    fails(['--spacing', '2001'], /--spacing.*20 ~ 2000/);
+    fails(['--max-peaks', '0'], /--max-peaks.*1 ~ 60/);
+    fails(['--max-peaks', '61'], /--max-peaks.*1 ~ 60/);
+    fails(['--max-peaks', '2.5'], /--max-peaks.*정수/);
+    fails(['--max-points'], /숫자/);
   });
 
   it('타일이 없거나 권역을 덮지 않는다', () => {
