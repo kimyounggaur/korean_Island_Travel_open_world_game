@@ -10,6 +10,9 @@ import { BOAT, DRAFT, MSG as BOAT_MSG, findDeep, findDry, nearWater, newBoat, st
 import { MSG as WALK_MSG, WALK, isMissed, moveVector, skipBlocked, stepWalk, warnHtml, warnInfo, type Walker } from './walk';
 import { ACT_T, HUD_T, STAMP_T } from '../ui/texts';
 
+/** 배는 권역 가운데에서 한 변의 이 비율까지만 간다(작은 해도의 점선 끝도 이 값을 쓴다) */
+export const BOAT_LIMIT_FRAC = 0.47;
+
 export type Mode = 'boat' | 'walk';
 export type ActKind = 'land' | 'board' | 'push';
 
@@ -28,7 +31,7 @@ export interface PlayConfig {
   clock: GameClock;
   /** 게임 좌표의 땅 높이 */
   heightAt: (x: number, z: number) => number;
-  /** 권역 한 변(게임 m). 배는 가운데에서 이 길이의 0.47배까지만 간다 */
+  /** 권역 한 변(게임 m). 배는 가운데에서 이 길이의 BOAT_LIMIT_FRAC배까지만 간다 */
   size: number;
   /** 풀등: 가운데 자리와 꼭대기 높이. 없으면 발견 도장도 없다 */
   bar: { x: number; z: number; crest: number } | null;
@@ -79,7 +82,7 @@ export class PlaySession {
   /** 지금 물 높이에서 (x, z) 자리의 물 깊이(m). 음수면 물 밖 */
   readonly depthAt: DepthFn = (x, z) => this.lv - this.cfg.heightAt(x, z);
 
-  private readonly limit = (): number => this.cfg.size * 0.47;
+  private readonly limit = (): number => this.cfg.size * BOAT_LIMIT_FRAC;
 
   private readonly inBoundsDepth: DepthFn = (x, z) =>
     Math.abs(x) <= this.limit() && Math.abs(z) <= this.limit() ? this.depthAt(x, z) : -99;

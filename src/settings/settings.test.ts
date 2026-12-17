@@ -37,26 +37,37 @@ describe('설정 읽기', () => {
     expect(parseSettings('7')).toEqual(DEFAULT_SETTINGS);
   });
 
-  it('기본값: 시간 60배, 소리 켬, 나머지 꺼짐', () => {
-    expect(DEFAULT_SETTINGS).toEqual({ comp: 60, sound: true, calm: false, perf: false, bigText: false });
+  it('기본값: 시간 60배, 소리 켬, 작은 해도 켬, 나머지 꺼짐', () => {
+    expect(DEFAULT_SETTINGS).toEqual({ comp: 60, sound: true, calm: false, perf: false, bigText: false, miniMap: true });
     expect(COMP_CHOICES).toEqual([30, 60, 120]);
   });
 
   it('칸마다 따로 검사: 잘못된 칸만 기본값으로', () => {
     const s = parseSettings(JSON.stringify({ comp: 45, sound: 'no', calm: true, perf: 1, bigText: true, extra: 9 }));
-    expect(s).toEqual({ comp: 60, sound: true, calm: true, perf: false, bigText: true });
+    expect(s).toEqual({ comp: 60, sound: true, calm: true, perf: false, bigText: true, miniMap: true });
     expect(parseSettings(JSON.stringify({ comp: 120 })).comp).toBe(120);
     expect(parseSettings(JSON.stringify({ comp: '120' })).comp).toBe(60);
   });
 
+  it('작은 해도 보기: 다섯 칸짜리 옛 저장 글은 켬으로 읽고, 글자·숫자가 들어 있으면 켬으로 돌린다', () => {
+    // 이 칸이 생기기 전에 저장된 글(다섯 칸)도 그대로 읽혀야 한다
+    const old = parseSettings(JSON.stringify({ comp: 30, sound: false, calm: true, perf: true, bigText: true }));
+    expect(old).toEqual({ comp: 30, sound: false, calm: true, perf: true, bigText: true, miniMap: true });
+    expect(parseSettings(JSON.stringify({ miniMap: false })).miniMap).toBe(false);
+    expect(parseSettings(JSON.stringify({ miniMap: true })).miniMap).toBe(true);
+    expect(parseSettings(JSON.stringify({ miniMap: 'no' })).miniMap).toBe(true);
+    expect(parseSettings(JSON.stringify({ miniMap: 0 })).miniMap).toBe(true);
+    expect(parseSettings(JSON.stringify({ miniMap: null })).miniMap).toBe(true);
+  });
+
   it('저장하고 읽으면 같다', () => {
-    const s = { comp: 30, sound: false, calm: true, perf: true, bigText: true };
+    const s = { comp: 30, sound: false, calm: true, perf: true, bigText: true, miniMap: false };
     expect(parseSettings(serializeSettings(s))).toEqual(s);
   });
 
-  it('저장 글에는 설정 다섯 칸만 들어간다(다른 정보 없음)', () => {
+  it('저장 글에는 설정 여섯 칸만 들어간다(다른 정보 없음)', () => {
     const raw = serializeSettings({ ...DEFAULT_SETTINGS });
-    expect(Object.keys(JSON.parse(raw)).sort()).toEqual(['bigText', 'calm', 'comp', 'perf', 'sound']);
+    expect(Object.keys(JSON.parse(raw)).sort()).toEqual(['bigText', 'calm', 'comp', 'miniMap', 'perf', 'sound']);
   });
 });
 
@@ -144,6 +155,22 @@ describe('설정 보관함', () => {
     expect(got).toEqual([['sound', 'calm']]);
     expect(m.writes).toBe(1);
     expect(loadSettings(m)).toMatchObject({ comp: 120, sound: false, calm: true, bigText: true });
+  });
+
+  it('작은 해도 보기를 끄면 저장하고 알리며, 다시 읽어도 꺼져 있다', () => {
+    const m = memStore();
+    const st = new SettingsStore(m);
+    expect(st.value.miniMap).toBe(true);
+    const got: string[][] = [];
+    st.onChange((_s, ch) => got.push([...ch]));
+    st.set({ miniMap: false });
+    expect(got).toEqual([['miniMap']]);
+    expect(m.writes).toBe(1);
+    expect(JSON.parse(m.data[SETTINGS_KEY]).miniMap).toBe(false);
+    expect(new SettingsStore(m).value.miniMap).toBe(false);
+    st.set({ miniMap: true });
+    expect(got).toEqual([['miniMap'], ['miniMap']]);
+    expect(loadSettings(m).miniMap).toBe(true);
   });
 
   it('달라지지 않았으면 저장도 알림도 없다', () => {

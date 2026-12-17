@@ -175,7 +175,8 @@ export function paintCells(cls: Uint8Array, cw: number, ch: number): Uint8Clampe
   return px;
 }
 
-const C = {
+/** 해도의 색(작은 해도와 같은 색을 쓰도록 내보냄) */
+export const C = {
   ink: '#3b2a0b',
   halo: 'rgba(244,234,208,.92)',
   boat: '#ff6a3d',
@@ -185,7 +186,7 @@ const C = {
   edge: '#6b4a1f',
 } as const;
 
-const FONT = '"Do Hyeon","IBM Plex Sans KR",sans-serif';
+export const FONT = '"Do Hyeon","IBM Plex Sans KR",sans-serif';
 /** 칸 한 개의 화면 크기(CSS px). 칸을 크게 잡아 부드럽게 늘리면 손으로 그린 듯한 둥근 해안선이 된다 */
 const CELL_PX = 2;
 

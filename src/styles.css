@@ -219,6 +219,15 @@ body.finding .hud,body.finding #labels{visibility:hidden}
 /* 폰 세로: 오른쪽 위 단추는 2×2로 모아 물때 카드(폭 206 px)와 겹치지 않게 한다 */
 @media (max-width:560px){#tools{display:grid;grid-template-columns:repeat(2,46px)}}
 
+/* 작은 해도(미니맵, 구상 08): 오른쪽 위 단추들 바로 아래. 세로 자리(top)는 layout.ts가 단추 줄의 높이에 맞춰 다시 정한다 */
+#miniMap{position:absolute;right:max(10px,env(safe-area-inset-right));top:calc(max(10px,env(safe-area-inset-top)) + 54px);width:160px;height:160px;padding:0;overflow:hidden;border-radius:14px;border:1px solid var(--line);background:#f4ead0;box-shadow:0 4px 14px rgba(0,0,0,.28);z-index:5}
+#miniMap[hidden]{display:none}
+#miniCv{display:block;width:100%;height:100%}
+/* 시트(해도·항해록·설정·카드)가 열려 있는 동안은 가린다. 시트가 오른쪽에서 나올 때 겹쳐 보이지 않게 */
+body:has(.sheet.open) #miniMap{visibility:hidden}
+@media (max-width:560px){#miniMap{width:100px;height:100px;top:calc(max(10px,env(safe-area-inset-top)) + 108px)}}
+@media (max-height:480px){#miniMap{width:104px;height:104px}}
+
 /* ===== 11단계: 설정 화면, 시작 화면 정리, 글자 크게, 흔들림 줄이기 ===== */
 .pad{padding:22px}
 #pfMsg{color:var(--ink);font-size:16px;margin:0 0 16px}

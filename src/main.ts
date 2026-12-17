@@ -15,7 +15,7 @@ import { coastalPlan } from './world/coastal-plan';
 import { CoastalBatches } from './render/coastal-batches';
 import { surfaceHeight } from './render/coastal-grid';
 import { Trails } from './render/trails';
-import { PlaySession, type Start } from './play/session';
+import { BOAT_LIMIT_FRAC, PlaySession, type Start } from './play/session';
 import { PlayInput } from './play/input';
 import { CameraRig, camFloor, followPose } from './play/camera';
 import { findDeep } from './play/boat';
@@ -39,6 +39,8 @@ import { MapSheet, buildMapSpec } from './ui/map-sheet';
 import { IncheonChart } from './ui/incheon-chart';
 import { buildItems } from './ui/incheon-view';
 import { MapTabs } from './ui/map-tabs';
+import { MiniMapUi } from './ui/mini-map';
+import { MINI } from './ui/mini-map-view';
 import { GameAudio, onFirstGesture } from './audio/audio';
 import { shoreDistance, waveGain } from './audio/synth';
 import { SettingsStore, deviceStore, effectiveCalm, watchReducedMotion } from './settings/settings';
@@ -108,6 +110,9 @@ let barCrest: number | null = null;
 let mapSheet: MapSheet | null = null;
 let incheon: IncheonChart | null = null;
 let mapTabs: MapTabs | null = null;
+/** 작은 해도(구상 08): 놀이 화면 오른쪽 위의 작은 지도와, 다시 그리는 때를 재는 시계 */
+let miniUi: MiniMapUi | null = null;
+let miniT = 0;
 /** 시작 화면이 떠 있는 동안 생긴 안내(저장소를 못 쓸 때): 놀이를 시작하면 한 번 보여 준다 */
 let pendingNotice: string | null = null;
 let startPose: Start = { x: 0, z: 0, h: 0 };
@@ -143,6 +148,7 @@ function closeSheets(): void {
   const wasOpen = !!document.querySelector('.sheet.open');
   shutSheets();
   syncLocks();
+  refreshMini();
   if (wasOpen) sheetOpener?.focus({ preventScroll: true });
   sheetOpener = null;
 }
@@ -170,6 +176,7 @@ function syncSettings(): void {
   $('tgCalm').setAttribute('aria-checked', String(v.calm || osReduceMotion));
   ($('tgCalm') as HTMLButtonElement).disabled = osReduceMotion;
   $('tgBig').setAttribute('aria-checked', String(v.bigText));
+  $('tgMini').setAttribute('aria-checked', String(v.miniMap));
   $('tgPerf').setAttribute('aria-checked', String(showPerf));
   $('perf').classList.toggle('on', showPerf);
   $('calmNote').textContent = osReduceMotion ? SET_T.calmNoteOs : SET_T.calmNote;
@@ -188,8 +195,10 @@ function applySettings(syncComp = false): void {
   document.documentElement.dataset.big = v.bigText ? '1' : '0';
   if (v.perf && !showPerf) meter.reset();
   showPerf = v.perf;
+  $('miniMap').hidden = !v.miniMap;
   syncSettings();
   layoutMsgs();
+  refreshMini();
 }
 
 /** 항해록을 연다. 열면 새 기록 표시가 사라진다 */
@@ -232,6 +241,17 @@ function refreshMap(): void {
     return;
   }
   mapSheet.refresh({ x: at.x, z: at.z, h: play.boat.h, lv: play.lv, walking: play.mode === 'walk' }, play.rt);
+}
+
+/**
+ * 작은 해도를 한 번 그린다. 보이지 않을 때(시작 화면, 설정에서 끔, 시트가 열림, 관측 사진기)는 그리지 않는다.
+ * 지금 놀고 있는 몸(배 또는 사람)이 그림 가운데에 온다.
+ */
+function refreshMini(): void {
+  const p = play;
+  if (!miniUi || !p || !started || !settings.value.miniMap || input.sheetOpen || photo?.isOpen) return;
+  const at = p.at;
+  miniUi.render({ x: at.x, z: at.z, h: p.boat.h, lv: p.lv, walking: p.mode === 'walk' });
 }
 
 /** 단추와 M키: 열려 있으면 닫고, 닫혀 있으면 연다 */
@@ -387,6 +407,7 @@ function wireUi(): void {
   $('bJournal').addEventListener('click', toggleJournal);
   $('bCard').addEventListener('click', toggleCard);
   $('bMap').addEventListener('click', toggleMap);
+  $('miniMap').addEventListener('click', toggleMap);
   $('bAbout').addEventListener('click', () => openSheet('about'));
   $('stAbout').addEventListener('click', () => openSheet('about'));
   $('stModel').hidden = !!tideFile; // 실제 예측 물때를 아직 반영하지 않았으면 시작 화면에도 밝힌다
@@ -404,6 +425,7 @@ function wireUi(): void {
     syncSettings();
   });
   $('tgBig').addEventListener('click', () => settings.set({ bigText: !settings.value.bigText }));
+  $('tgMini').addEventListener('click', () => settings.set({ miniMap: !settings.value.miniMap }));
   const jumpSpringNeap = (kind: 'spring' | 'neap') => {
     if (photo?.isOpen || photo?.fullAsking) return;
     const t = nextSpringNeap(model, clock.t, kind);
@@ -528,6 +550,11 @@ function frame(dt: number): void {
   coast?.update(sea.camera.position);
   sea.render(dt);
   labels.update(sea.camera, innerWidth, innerHeight);
+  miniT -= dt;
+  if (miniT <= 0) {
+    miniT = MINI.interval;
+    refreshMini();
+  }
   uiT -= dt;
   if (uiT <= 0) {
     uiT = 0.25;
@@ -624,6 +651,8 @@ async function init(): Promise<void> {
     buildMapSpec(gp, hf.meta.sandbars ?? [], hf.size),
     hAt,
   );
+  // 작은 해도: 큰 해도와 같은 자료·같은 색칠. 점선은 배가 갈 수 있는 끝
+  miniUi = new MiniMapUi($<HTMLCanvasElement>('miniCv'), mapSheet.spec, hAt, hf.size * BOAT_LIMIT_FRAC);
   // 인천 전체 해도: 명부 197곳과 해도 자리 165곳을 합쳐 점과 목록을 만든다(좌표는 게임 m, 지금 바다 가운데가 원점)
   incheon = new IncheonChart(
     {
@@ -791,6 +820,11 @@ async function init(): Promise<void> {
         guideT = sec;
       },
       mapSheet,
+      mini: miniUi,
+      miniRefresh: () => {
+        play?.refresh();
+        refreshMini();
+      },
       incheon,
       mapTabs,
       audio,
