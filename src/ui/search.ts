@@ -1,0 +1,99 @@
+import { SEARCH_T as T } from './texts';
+import { buildSearchIndex, searchEntries, type SearchEntry, type SearchKind } from '../data/search-index';
+import type { RegistryFile } from '../data/island-registry';
+import type { ChartFile } from '../data/incheon-chart';
+import type { IslandsFile } from '../data/islands';
+import type { Journal } from '../journal/journal';
+import type { ObsSpot } from '../photo/flow';
+import type { PortalFile } from '../data/island-portal';
+import './search.css';
+
+const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+const node = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
+  const n = document.createElement(tag); if(cls) n.className=cls; if(text) n.textContent=text; return n;
+};
+type Filter = 'all' | SearchKind;
+const filters: readonly Filter[] = ['all','rollbook','island','card','observation','journal'];
+
+export class UnifiedSearch {
+  readonly dialog = $<HTMLDialogElement>('globalSearch');
+  private readonly input = $<HTMLInputElement>('searchInput');
+  private readonly results = $<HTMLElement>('searchResults');
+  private readonly status = $<HTMLElement>('searchStatus');
+  private readonly filters = $<HTMLElement>('searchFilters');
+  private readonly more = $<HTMLButtonElement>('searchMore');
+  private kind: Filter = 'all';
+  private visible = 30;
+  private entries: SearchEntry[] = [];
+  private opener: HTMLElement | null = null;
+  private composing = false;
+  private buttons = new Map<Filter, HTMLButtonElement>();
+  beforeOpen = () => {};
+  onChange = () => {};
+  onSelect: (entry: SearchEntry) => void = () => {};
+  getData: () => {registry: RegistryFile;chart: ChartFile;islands: IslandsFile;journal: Journal | null;spots: readonly ObsSpot[];portal?: PortalFile | null} = () => { throw new Error('missing data'); };
+  canSelect: (entry: SearchEntry) => boolean = () => true;
+
+  constructor() {
+    for(const id of ['bSearch','stSearch']) { const b=$<HTMLButtonElement>(id);b.addEventListener('click',()=>this.open(b)); }
+    $<HTMLButtonElement>('searchClose').addEventListener('click',()=>this.close());
+    this.dialog.addEventListener('cancel', e=>{e.preventDefault();this.close()});
+    this.dialog.addEventListener('keydown',e=>{
+      e.stopPropagation();
+      if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); this.close(); }
+    });
+    this.input.addEventListener('compositionstart',()=>this.composing=true);
+    this.input.addEventListener('compositionend',()=>{this.composing=false;this.visible=30;this.render()});
+    this.input.addEventListener('input',()=>{if(!this.composing){this.visible=30;this.render()}});
+    this.more.addEventListener('click',()=>{this.visible+=30;this.render()});
+    for(const f of filters) {
+      const b=node('button','gs-filter',T[f]); b.type='button'; b.addEventListener('click',()=>{this.kind=f;this.visible=30;this.render()});
+      this.buttons.set(f,b);this.filters.append(b);
+    }
+  }
+  get isOpen(): boolean {return this.dialog.open}
+  open(trigger: HTMLElement): void {
+    if(this.isOpen) return;
+    this.beforeOpen();
+    this.opener=trigger;
+    const data=this.getData();
+    this.entries=buildSearchIndex(data.registry,data.chart,data.islands,data.journal,data.spots,data.portal);
+    this.dialog.showModal();
+    this.render();
+    this.input.focus({preventScroll:true});
+    this.onChange();
+  }
+  close(restoreFocus = true): void {
+    if(!this.isOpen) return;
+    const opener = this.opener;
+    this.opener = null;
+    this.dialog.close();
+    this.onChange();
+    if (restoreFocus) opener?.focus({preventScroll:true});
+  }
+  private render(): void {
+    for(const [f,b] of this.buttons) b.setAttribute('aria-pressed',String(f===this.kind));
+    const query=this.input.value.trim();
+    const found=searchEntries(this.entries,query,this.kind);
+    this.status.textContent=!query ? T.empty : found.length ? T.count(found.length) : T.none;
+    this.results.replaceChildren();
+    this.more.hidden=found.length<=this.visible;
+    for(const entry of found.slice(0,this.visible)) {
+      const card=node('article','gs-result');
+      const top=node('div','gs-result-head');
+      top.append(node('span','gs-kind',T[entry.kind]),node('h3','',entry.title));
+      card.append(top,node('p','gs-description',entry.description));
+      if(entry.kind==='rollbook') {
+        const excerpt=entry.text.split(' ').slice(-24).join(' ');
+        card.append(node('p','gs-excerpt',excerpt));
+      }
+      const button=node('button','gs-action');
+      button.type='button'; button.dataset.kind=entry.kind;button.dataset.id=entry.id;
+      const ready=this.canSelect(entry);
+      const label=entry.kind==='rollbook'?T.book:entry.kind==='island'?(entry.hasPoint?T.map:T.listOnly):entry.kind==='card'?T.cardOpen:entry.kind==='journal'?T.journalOpen:T.localMap;
+      button.textContent=ready?label:T.beforeStart;button.disabled=!ready;
+      button.addEventListener('click',()=>{if(!this.canSelect(entry))return;this.close(false);this.onSelect(entry)});
+      card.append(button);this.results.append(card);
+    }
+  }
+}

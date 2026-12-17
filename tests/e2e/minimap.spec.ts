@@ -36,6 +36,9 @@ type Iiv = {
 /** 화면마다 작은 해도의 바깥 한 변(CSS px): 컴퓨터 160, 폰 세로 100, 폰 가로 104(테두리 포함) */
 const OUTER: Record<string, number> = { desktop: 160, phone: 100, 'phone-landscape': 104 };
 
+/** 화면 높이 480 px 이하(가로 폰)에서는 작은 해도가 숨는다(styles.css). 보이는 것을 재는 시험은 그 화면에서 건너뛴다 */
+const isShort = (page: Page): boolean => (page.viewportSize()?.height ?? 0) <= 480;
+
 function watchErrors(page: Page): string[] {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -175,6 +178,7 @@ async function sandAround(page: Page, x: number, z: number, r: number): Promise<
 
 test.describe('작은 해도', () => {
   test('시작 화면에서는 없고, 출항하면 오른쪽 위 단추 아래에 화면에 맞는 크기로 그려진다', async ({ page }, info) => {
+    test.skip(isShort(page), '가로 폰: 작은 해도가 숨는다');
     test.setTimeout(120_000);
     const errors = watchErrors(page);
     await page.goto('/');
@@ -228,7 +232,25 @@ test.describe('작은 해도', () => {
     expect(errors).toEqual([]);
   });
 
+  test('가로 폰처럼 화면이 짧으면(높이 480 px 이하) 출항해도 작은 해도는 숨고, 사진 단추를 가리지 않는다', async ({ page }) => {
+    test.setTimeout(120_000);
+    test.skip(!isShort(page), '화면이 짧은 가로 폰에서만 본다');
+    const errors = watchErrors(page);
+    await openGame(page);
+    await expect(page.locator('#miniMap')).toBeHidden();
+    await expect(page.locator('#shot')).toBeVisible();
+    // 사진 단추의 가운데에 다른 것이 있으면(작은 해도 등) 누를 수 없다
+    const reachable = await page.locator('#shot').evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      const e = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+      return e === el || el.contains(e);
+    });
+    expect(reachable, '사진 단추의 가운데가 가려지지 않았다').toBe(true);
+    expect(errors).toEqual([]);
+  });
+
   test('가운데가 배를 따라가고, 쐐기가 배가 향한 쪽을 가리킨다', async ({ page }, info) => {
+    test.skip(isShort(page), '가로 폰: 작은 해도가 숨는다');
     test.setTimeout(120_000);
     const errors = watchErrors(page);
     await openGame(page);
@@ -287,6 +309,7 @@ test.describe('작은 해도', () => {
   });
 
   test('걷는 중에는 점으로 그려진다(모양이 방향 없이 둥글다)', async ({ page }) => {
+    test.skip(isShort(page), '가로 폰: 작은 해도가 숨는다');
     test.setTimeout(120_000);
     await openGame(page);
     await waitDrawn(page);
@@ -329,6 +352,7 @@ test.describe('작은 해도', () => {
   });
 
   test('배가 움직이는 동안 가운데가 배를 따라온다(키를 누르고 가기)', async ({ page }) => {
+    test.skip(isShort(page), '가로 폰: 작은 해도가 숨는다');
     test.setTimeout(120_000);
     await openGame(page);
     await waitDrawn(page);
@@ -351,6 +375,7 @@ test.describe('작은 해도', () => {
   });
 
   test('물이 빠지면 모래톱이 나타나고 물이 차면 사라진다(큰 해도와 같은 색)', async ({ page }, info) => {
+    test.skip(isShort(page), '가로 폰: 작은 해도가 숨는다');
     test.setTimeout(150_000);
     const errors = watchErrors(page);
     await openGame(page);
@@ -400,6 +425,7 @@ test.describe('작은 해도', () => {
   });
 
   test('작은 해도를 누르면 해도가 열리고, 해도 단추와 M 키는 그대로 된다', async ({ page }, info) => {
+    test.skip(isShort(page), '가로 폰: 작은 해도가 숨는다');
     test.setTimeout(120_000);
     const errors = watchErrors(page);
     await openGame(page);
@@ -430,6 +456,7 @@ test.describe('작은 해도', () => {
   });
 
   test('열린 시트가 있는 동안과 관측 사진기가 열린 동안에는 보이지 않고, 닫으면 다시 보인다', async ({ page }) => {
+    test.skip(isShort(page), '가로 폰: 작은 해도가 숨는다');
     test.setTimeout(150_000);
     const errors = watchErrors(page);
     await openGame(page);
@@ -471,6 +498,7 @@ test.describe('작은 해도', () => {
   });
 
   test('설정에서 끄면 감춰지고 알림 자리가 예전으로 돌아가며, 다시 열어도 기억하고, 다시 켤 수 있다', async ({ page }, info) => {
+    test.skip(isShort(page), '가로 폰: 작은 해도가 숨는다');
     test.setTimeout(150_000);
     const errors = watchErrors(page);
     await openGame(page);
@@ -526,10 +554,15 @@ test.describe('작은 해도', () => {
     test.setTimeout(120_000);
     const errors = watchErrors(page);
     await openGame(page, '/?terrain=practice-sea');
-    await expect(page.locator('#miniMap')).toBeVisible();
-    await waitDrawn(page);
-    const o = await orangeExtent(page);
-    expect(o, '주황 배 모양').not.toBeNull();
+    // 가로 폰(높이 480 px 이하)에서는 작은 해도가 숨으므로 숨어 있는지만 본다(그리는 모습은 다른 화면에서 본다)
+    if (isShort(page)) {
+      await expect(page.locator('#miniMap')).toBeHidden();
+    } else {
+      await expect(page.locator('#miniMap')).toBeVisible();
+      await waitDrawn(page);
+      const o = await orangeExtent(page);
+      expect(o, '주황 배 모양').not.toBeNull();
+    }
     const i = await page.evaluate(() => (window.__iiv as unknown as Iiv).info());
     expect(i.calls).toBeLessThanOrEqual(150);
     expect(i.triangles).toBeLessThanOrEqual(300_000);
@@ -540,7 +573,8 @@ test.describe('작은 해도', () => {
   test('작은 해도를 켜고 꺼도 그리기 횟수와 삼각형 수가 같다(3D 장면에 일을 더하지 않는다)', async ({ page }) => {
     test.setTimeout(150_000);
     await openGame(page);
-    await waitDrawn(page);
+    // 가로 폰(높이 480 px 이하)에서는 작은 해도가 늘 숨어 있어 켜고 끄는 비교가 의미가 없다. 그 화면에서는 성능 목표만 본다
+    if (!isShort(page)) await waitDrawn(page);
     // 나무·소품 모델이 다 올라온 뒤에 잰다(올라오는 도중에는 그리기 수가 늘어난다)
     await page.evaluate(() => (window.__iiv as unknown as { assetsReady: Promise<unknown> }).assetsReady);
     await page.evaluate(() => {
@@ -560,6 +594,11 @@ test.describe('작은 해도', () => {
       return { calls, triangles };
     };
     const on = await measure();
+    if (isShort(page)) {
+      expect(on.calls).toBeLessThanOrEqual(150);
+      expect(on.triangles).toBeLessThanOrEqual(300_000);
+      return;
+    }
     await page.locator('#bSettings').click();
     await page.locator('#tgMini').click();
     await page.locator('#settings [data-close]').click();

@@ -199,6 +199,17 @@ export function outsideLabelLayout(x: number, y: number, w: number, h: number): 
 }
 
 /** 캔버스에 해도를 그린다. 물높이가 0.05 m 이상 바뀔 때만 바탕(지형 색칠)을 다시 만든다. */
+/**
+ * 전체 화면 해도에서 사용할 캔버스 크기. 게임 HUD가 아니라 해도 헤더·탭 아래 높이를 기준으로 한다.
+ * 지도 좌표의 가로세로 비율은 fitView에서 유지하므로, 넓은 화면의 여유 공간도 자연스럽게 쓴다.
+ */
+export function mapCanvasSize(avail: number, viewportHeight: number, tabsBottom: number, controlsSpace = 24): { w: number; h: number } {
+  const w = Math.max(0, Math.floor(Math.min(avail, 1920)));
+  const usable = Math.max(160, Math.floor(viewportHeight - Math.max(0, tabsBottom) - controlsSpace));
+  const h = Math.max(1, Math.min(usable, Math.round(w * 0.9)));
+  return { w, h };
+}
+
 export class SeaMapUi {
   private base: HTMLCanvasElement | null = null;
   private baseKey = '';
@@ -227,13 +238,11 @@ export class SeaMapUi {
   /** 시트가 열려 있어 크기가 있을 때 그린다. 크기가 0이면 아무것도 하지 않는다. */
   render(now: MapNow | null): void {
     const cv = this.canvas;
-    // 쓸 수 있는 너비는 감싼 상자의 너비. 화면이 낮으면(폰 가로) 높이가 화면의 절반쯤을 넘지 않게 너비를 줄인다.
+    // 전체 화면 안쪽 여백과 탭 아래 공간을 제외한 크기로 그린다.
     const avail = Math.floor(cv.parentElement?.clientWidth ?? cv.clientWidth);
     if (avail < 40) return;
-    const aspect = mapAspect(this.spec.bounds);
-    const maxH = Math.max(160, Math.floor(window.innerHeight * 0.52));
-    const w = Math.min(avail, Math.floor(maxH / aspect));
-    const h = Math.round(w * aspect);
+    const tabsBottom = document.querySelector('#seaMap .tabs')?.getBoundingClientRect().bottom ?? 0;
+    const { w, h } = mapCanvasSize(avail, window.innerHeight, tabsBottom);
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     if (w !== this.css.w || h !== this.css.h || cv.width !== Math.round(w * dpr)) {
       this.css = { w, h };
@@ -359,12 +368,18 @@ export class SeaMapUi {
     // 이름: 종이색 테두리를 둘러 읽기 쉽게
     for (const l of this.spec.labels) {
       const [x, y] = P(l.x, l.z);
-      ctx.font = `${l.kind === 'bar' ? 13 : 16}px ${FONT}`;
+      const fontSize = l.kind === 'bar' ? 13 : 16;
+      ctx.font = `${fontSize}px ${FONT}`;
+      // 캔버스가 좁아도 가장자리의 섬 이름이 잘리지 않도록 글자 폭과 높이를 반영한다.
+      const maxWidth = Math.max(1, w - 12);
+      const halfText = Math.min(maxWidth, ctx.measureText(l.name).width) / 2;
+      const labelX = Math.min(w - 6 - halfText, Math.max(6 + halfText, x));
+      const labelY = Math.min(h - fontSize / 2 - 4, Math.max(fontSize / 2 + 4, y));
       ctx.lineWidth = 4;
       ctx.strokeStyle = C.halo;
-      ctx.strokeText(l.name, x, y);
+      ctx.strokeText(l.name, labelX, labelY, maxWidth);
       ctx.fillStyle = C.ink;
-      ctx.fillText(l.name, x, y);
+      ctx.fillText(l.name, labelX, labelY, maxWidth);
     }
 
     // 지금 자리(배 또는 걷는 사람): 가장자리 밖이면 가장자리에 붙인다

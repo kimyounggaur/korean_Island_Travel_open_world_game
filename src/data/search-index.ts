@@ -1,0 +1,80 @@
+import { ROLLBOOK_SECTIONS } from './rollbook-content';
+import { CARD_IDS, FACTS, GRADE, NOTES, tideNote } from './island-facts';
+import { isUnnamed, type RegistryFile } from './island-registry';
+import type { IslandsFile } from './islands';
+import type { ChartFile } from './incheon-chart';
+import type { Stamp } from '../journal/stamps';
+import type { Journal } from '../journal/journal';
+import type { ObsSpot } from '../photo/flow';
+import type { PortalFile } from './island-portal';
+
+export type SearchKind = 'rollbook' | 'island' | 'card' | 'journal' | 'observation';
+export interface SearchEntry {
+  kind: SearchKind;
+  id: string;
+  title: string;
+  description: string;
+  text: string;
+  /** 롤북 장 ID */
+  section?: string;
+  /** 지도 좌표 여부. 공식·제안 점 모두 포함 */
+  hasPoint?: boolean;
+}
+export const normalizeSearch = (s: string): string => s.normalize('NFKC').toLocaleLowerCase('ko').replace(/\s+/g, ' ').trim();
+const compact = (s: string) => normalizeSearch(s).replace(/\s/g, '');
+
+/** 최신 게임 내 자료를 읽어 메모리에만 색인한다. 검색어, 사진, 도장은 서버로 전송하지 않는다. */
+export function buildSearchIndex(registry: RegistryFile, chart: ChartFile, islands: IslandsFile, journal: Journal | null, spots: readonly ObsSpot[] = [], portal: PortalFile | null = null): SearchEntry[] {
+  const out: SearchEntry[] = [];
+  for (const s of ROLLBOOK_SECTIONS) for (const c of s.cards) {
+    out.push({kind:'rollbook',id:c.id,section:s.id,title:c.title,description:s.title,text:[s.title,s.summary,c.title,c.caption,c.body,c.alt].join(' ')});
+  }
+  const chartIds = new Set(chart.islands.map(x => x.id));
+  for (const s of registry.islands) {
+    const name = isUnnamed(s) ? `이름 없는 섬 (${s.id})` : s.name;
+    const g = GRADE[s.grade];
+    const location = [s.sigungu,s.eupmyeon,s.people, g.name, s.reviewed ? '확인' : '확인 전',chartIds.has(s.id) ? '해도 표시' : '목록에만 표시'].filter(Boolean).join(' · ');
+    const facts = portal?.islands[s.id];
+    const portalText = facts ? [
+      facts.areaKm2 === null ? '' : `면적 ${facts.areaKm2}㎢`,
+      facts.population === null ? '' : `인구 ${facts.population.count}명`,
+      facts.bridge ?? '',
+    ] : [];
+    const related = CARD_IDS.filter(id => FACTS[id].registryId === s.id).flatMap(id => { const d = islands.islands[id]; return [...(d?.intro ?? []), ...(d?.sights.map(v=>v.name) ?? [])]; });
+    out.push({kind:'island',id:s.id,title:name,description:location,text:[name,s.id,location,s.mgmt,s.linked,s.ferry,s.region,g.text,...portalText,...related].filter(Boolean).join(' '),hasPoint:chartIds.has(s.id)});
+  }
+  for (const id of CARD_IDS) {
+    const f = FACTS[id], d = islands.islands[id], g = GRADE[f.grade];
+    const notes = f.notes.flatMap(n => n === 'protect' ? [NOTES.protect] : n === 'tide' ? [tideNote(id)] : [...NOTES.coast,NOTES.coastFast]);
+    const description = `섬 카드 · ${g.name}`;
+    out.push({kind:'card',id,title:f.name,description,text:[f.name,description,g.text,...f.keywords,...notes,...(d?.intro ?? []), ...(d?.sights.map(x => x.name) ?? [])].join(' ')});
+  }
+  for (const s of spots) out.push({kind:'observation',id:s.id,title:s.name,description:'관측 사진 지점 · 현재 바다',text:[s.name,'관측 사진 물때 사진기'].join(' ')});
+  if (journal) {
+    for (const stamp of journal.stamps.all()) out.push(stampEntry(stamp));
+    for (const vp of journal.pairedIds) {
+      const pair = journal.pair(vp); const spot = spots.find(s=>s.id===vp);
+      for (const slot of ['low','high'] as const) {
+        const p=pair[slot]; if (!p) continue;
+        const title=`${spot?.name ?? '관측 지점'} · ${slot === 'low' ? '썰물 사진' : '밀물 사진'}`;
+        out.push({kind:'journal',id:p.id,title,description:`항해록 사진 · 게임 시각 ${p.clock}`,text:`${title} 항해록 사진 ${p.clock}`});
+      }
+    }
+    for (const p of journal.album) out.push({kind:'journal',id:p.id,title:'앨범 사진',description:`항해록 · 게임 시각 ${p.clock}`,text:`앨범 사진 항해록 ${p.clock}`});
+  }
+  return out;
+}
+function stampEntry(s: Stamp): SearchEntry { return {kind:'journal',id:s.id,title:s.title,description:`발견 도장 · 게임 시각 ${s.clock}`,text:`${s.title} 항해록 발견 도장 ${s.clock}`}; }
+
+/** 모든 검색어가 포함된 항목을 제목 우선, 원래 순서대로 반환한다. 초성이나 형태소 추론은 하지 않는다. */
+export function searchEntries(entries: readonly SearchEntry[], query: string, kind: SearchKind | 'all' = 'all'): SearchEntry[] {
+  const q=normalizeSearch(query); if (!q) return [];
+  const words=q.split(' ').filter(Boolean);
+  const cq=compact(q);
+  return entries.map((entry, order) => {
+    const text=normalizeSearch(entry.text), title=normalizeSearch(entry.title);
+    const matches=words.every(w=>text.includes(w)) || compact(text).includes(cq);
+    const score=title===q?3:compact(title).includes(cq)?2:1;
+    return {entry,order,matches,score};
+  }).filter(x=>x.matches && (kind==='all'||x.entry.kind===kind)).sort((a,b)=>b.score-a.score||a.order-b.order).map(x=>x.entry);
+}

@@ -28,7 +28,7 @@ import {
   type Limits,
   type View,
 } from './incheon-view';
-import { fitView, mapAspect, scaleBar, type Bounds, type XZ } from './sea-map';
+import { fitView, mapCanvasSize, scaleBar, type Bounds, type XZ } from './sea-map';
 import { CARD_T, INC_T, MAP_T } from './texts';
 
 export interface IncheonEls {
@@ -358,10 +358,10 @@ export class IncheonChart {
     const cv = this.els.canvas;
     const avail = Math.floor(this.els.wrap.clientWidth);
     if (avail < 40) return false;
-    const aspect = mapAspect(this.bounds, 0.5, 0.9);
-    const maxH = Math.max(160, Math.floor(window.innerHeight * 0.52));
-    const w = Math.min(avail, Math.floor(maxH / aspect));
-    const h = Math.round(w * aspect);
+    const tabsBottom = document.querySelector('#seaMap .tabs')?.getBoundingClientRect().bottom ?? 0;
+    // 확대·축소 단추가 첫 화면에 들어가도록 아래 여백을 남긴다. 가로 폰은 단추가 오른쪽에 있다.
+    const controlsSpace = window.innerHeight <= 480 && window.innerWidth >= 600 ? 24 : window.innerWidth <= 440 ? 110 : 76;
+    const { w, h } = mapCanvasSize(avail, window.innerHeight, tabsBottom, controlsSpace);
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     if (w === this.css.w && h === this.css.h && cv.width === Math.round(w * dpr)) return true;
     // 보던 가운데와 '전체 보기의 몇 배인가'를 적어 두었다가 새 크기에서 되살린다

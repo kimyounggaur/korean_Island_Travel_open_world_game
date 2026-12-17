@@ -6,7 +6,7 @@ type Iiv = { ready: boolean; toaster: { show: (m: string, sec?: number) => void 
 type Box = { sel: string; x: number; y: number; w: number; h: number };
 
 /** 놀이 화면에서 겹치면 안 되는 것들. 지금 보이지 않는 것(섬 카드 단추, 컴퓨터에서의 조이스틱 등)은 건너뛴다 */
-const PARTS = ['#tide', '#toast', '#warn', '#bCard', '#bMap', '#bJournal', '#bSettings', '#miniMap', '#stick', '#viewb', '#shot', '#act', '#perf'];
+const PARTS = ['#tide', '#toast', '#warn', '#bCard', '#bMap', '#bJournal', '#bRollbook', '#bSearch', '#bSettings', '#miniMap', '#stick', '#viewb', '#shot', '#act', '#perf'];
 
 async function boxes(page: Page): Promise<Box[]> {
   return page.evaluate((sels) => {
@@ -55,7 +55,10 @@ for (const big of [false, true]) {
     const vp = page.viewportSize()!;
     const bs = await boxes(page);
     // 물때 카드·위쪽 단추·아래쪽 단추는 늘 있어야 한다
-    for (const must of ['#tide', '#bMap', '#bJournal', '#bSettings', '#miniMap', '#shot', '#act']) expect(bs.map((b) => b.sel), `${must}가 보임`).toContain(must);
+    for (const must of ['#tide', '#bMap', '#bJournal', '#bRollbook', '#bSearch', '#bSettings', '#shot', '#act']) expect(bs.map((b) => b.sel), `${must}가 보임`).toContain(must);
+    // 화면 높이 480 px 이하(가로 폰)에서는 작은 해도가 숨는다(styles.css)
+    if (vp.height <= 480) expect(bs.map((b) => b.sel), '짧은 화면에서는 작은 해도가 숨는다').not.toContain('#miniMap');
+    else expect(bs.map((b) => b.sel), '작은 해도가 보임').toContain('#miniMap');
 
     for (const b of bs) {
       expect(b.x, `${b.sel} 왼쪽`).toBeGreaterThanOrEqual(-0.5);

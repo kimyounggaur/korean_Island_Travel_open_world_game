@@ -330,3 +330,55 @@ export const SYS_T = {
   perf: (f: { now: number; avg: number; low: number; seconds: number }, calls: number, trianglesK: number): string =>
     `fps ${f.now} · 평균 ${f.avg} · 최저 ${f.low} · ${Math.floor(f.seconds / 60)}:${String(f.seconds % 60).padStart(2, '0')} · 그리기 ${calls} · 삼각형 ${trianglesK}천`,
 } as const;
+
+/** 그림 롤북의 화면 문구. 24장의 학습 자료는 src/data/rollbook-content.ts에 둔다. */
+export const ROLLBOOK_T = {
+  title: '롤북',
+  subtitle: '그림으로 배우는 서해 항해와 물때 여행',
+  open: '롤북 열기',
+  close: '롤북 닫기',
+  toc: '롤북 목차',
+  search: '내용 검색',
+  placeholder: '풀등, 사진, 물때…',
+  clear: '검색 지우기',
+  note: '삽화는 게임 속 원리와 조작을 설명하기 위해 생성한 예시입니다. 실제 지형·항로·물때 안내로 사용할 수 없습니다.',
+  prev: '이전 장',
+  next: '다음 장',
+  imageFailed: '롤북 삽화 불러오기 실패',
+  chapter: (current: number, count: number) => `${current} / ${count}장`,
+  results: '검색 결과',
+  noResults: '검색 결과가 없습니다. 다른 단어로 찾아보세요.',
+  resultCount: (count: number) => `검색 결과 ${count}건`,
+} as const;
+
+/** 통합 검색의 조작과 결과 안내 */
+export const SEARCH_T = {
+  open: '통합 검색 열기',
+  label: '검색',
+  start: '통합 검색',
+  title: '통합 검색',
+  placeholder: '섬, 물때, 관측 사진 찾기',
+  searchLabel: '통합 검색어',
+  close: '통합 검색 닫기',
+  desc: '섬과 해도, 롤북, 내 항해 기록을 한곳에서 찾아보세요.',
+  privacy: '내 항해 기록은 이 기기에서만 검색합니다.',
+  all: '전체',
+  rollbook: '롤북',
+  island: '섬 명부',
+  card: '섬 카드',
+  journal: '내 항해록',
+  observation: '관측 지점',
+  empty: '검색어를 입력해 주세요.',
+  none: '검색 결과가 없습니다. 다른 단어로 찾아보세요.',
+  count: (n: number) => `검색 결과 ${n}건`,
+  more: '더 보기',
+  beforeStart: '출항 후 열 수 있습니다.',
+  loadWait: '게임 자료를 불러오는 중입니다.',
+  listOnly: '해도 목록에서 보기',
+  map: '인천 전체 해도에서 보기',
+  book: '롤북에서 보기',
+  journalOpen: '항해록에서 보기',
+  cardOpen: '섬 카드에서 보기',
+  localMap: '이 바다 해도에서 보기',
+  filter: '검색 범위',
+} as const;

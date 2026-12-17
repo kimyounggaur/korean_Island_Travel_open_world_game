@@ -1,7 +1,7 @@
 /**
  * 알림·경고 묶음(#msgs)의 자리, 그리고 작은 해도(#miniMap)의 세로 자리.
  * #msgs는 물때 카드(#tide)와 오른쪽 위 단추(#tools) 사이가 240 px 이상일 때만 위쪽 가운데에 두고,
- * 그보다 좁으면(폰 세로, 좁은 태블릿·창, 가로 폰 등) 물때 카드 바로 아래로 내린다.
+ * 그보다 좁으면(폰 세로, 좁은 태블릿·창, 가로 폰 등) 물때 카드와 단추 줄 중 더 아래쪽 바로 아래로 내린다.
  * 작은 해도가 켜져 있으면 #msgs는 작은 해도와도 겹치지 않는다: 위쪽 가운데에서는 작은 해도의 왼쪽 가장자리를 넘지 않고,
  * 물때 카드 아래로 내릴 때 작은 해도와 가로로 겹치면 작은 해도 바로 아래로 더 내린다. 작은 해도가 없으면 예전과 똑같다.
  */
@@ -17,14 +17,14 @@ export interface Box {
 export function computeMsgsLayout(
   w: number,
   tide: { top: number; right: number; bottom: number },
-  tools: { left: number },
+  tools: { left: number; bottom?: number },
   mini: Box | null = null,
 ): { top: number; width: number } {
   const stop = mini ? Math.min(tools.left, mini.left) : tools.left;
   const avail = 2 * (Math.min(w / 2 - tide.right, stop - w / 2) - 12);
   if (w < 620 || avail < 240) {
     const width = Math.round(Math.min(460, Math.max(200, w - 24)));
-    let top = Math.round(tide.bottom + 8);
+    let top = Math.round(Math.max(tide.bottom, tools.bottom ?? 0) + 8);
     if (mini) {
       const left = w / 2 - width / 2;
       const right = w / 2 + width / 2;
