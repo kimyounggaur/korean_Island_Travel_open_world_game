@@ -151,6 +151,18 @@ export function paintCells(cls: Uint8Array, cw: number, ch: number): Uint8Clampe
   return px;
 }
 
+/** 작은 해도 전용 색(M-1에서 승인된 값 그대로). 큰 해도 색과 따로 둔다 */
+export const MINI_C = {
+  ink: '#3b2a0b',
+  halo: 'rgba(244,234,208,.92)',
+  boat: '#ff6a3d',
+  spot: '#b8860b',
+  ring: 'rgba(47,122,140,.9)',
+  hatch: 'rgba(60,110,125,.20)',
+  edge: '#6b4a1f',
+} as const;
+/** 작은 해도 전용 글꼴(M-1에서 승인된 값 그대로) */
+export const MINI_FONT = '"Do Hyeon","IBM Plex Sans KR",sans-serif';
 const C = {
   ink: '#3b2a0b', halo: '#f9edcf', spot: '#14515b', ring: '#14515b',
   selected: '#a33d24', stamp: '#8d4730', paper: '#f9ebcb',

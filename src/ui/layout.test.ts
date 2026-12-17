@@ -44,3 +44,98 @@ describe('알림·경고(#msgs) 자리 계산', () => {
     expect(wideLand.width).toBe(395);
   });
 });
+
+/* ===== 작은 해도(#miniMap, 구상 08 M-1)와 겹치지 않기 ===== */
+
+describe('알림·경고(#msgs) 자리: 작은 해도가 있을 때', () => {
+  const box = (right: number, top: number, size: number) => ({ left: right - size, top, right, bottom: top + size });
+
+  it('작은 해도가 없으면(null) 예전과 똑같이 계산한다', () => {
+    const cases: Array<[number, { top: number; right: number; bottom: number }, { left: number }]> = [
+      [1280, { top: 10, right: 254, bottom: 260 }, { left: 1054 }],
+      [680, { top: 10, right: 254, bottom: 260 }, { left: 460 }],
+      [667, { top: 10, right: 222, bottom: 185 }, { left: 447 }],
+      [412, { top: 10, right: 216, bottom: 240 }, { left: 296 }],
+      [863, { top: 10, right: 222, bottom: 185 }, { left: 643 }],
+    ];
+    for (const [w, tide, tools] of cases) expect(computeMsgsLayout(w, tide, tools, null)).toEqual(computeMsgsLayout(w, tide, tools));
+  });
+
+  it('컴퓨터(1280 px): 작은 해도(160 px)가 있어도 위쪽 가운데, 너비 460 그대로', () => {
+    const r = computeMsgsLayout(1280, { top: 10, right: 254, bottom: 260 }, { left: 1054 }, box(1270, 64, 160));
+    expect(r).toEqual({ top: 10, width: 460 });
+  });
+
+  it('가로 폰(863 px, 작은 해도 104 px): 예전 자리 그대로', () => {
+    const r = computeMsgsLayout(863, { top: 10, right: 222, bottom: 185 }, { left: 643 }, box(853, 64, 104));
+    expect(r).toEqual({ top: 10, width: 395 });
+  });
+
+  it('폰 세로(412 px): 물때 카드 아래 띠가 작은 해도와 겹치면 작은 해도 바로 아래(8 px)로 내려간다', () => {
+    // 물때 카드 아래 끝 200 → 예전 자리는 208인데, 작은 해도(위 118, 아래 218)와 가로로 겹친다
+    const tide = { top: 10, right: 216, bottom: 200 };
+    const tools = { left: 302 };
+    expect(computeMsgsLayout(412, tide, tools).top).toBe(208);
+    const r = computeMsgsLayout(412, tide, tools, { left: 302, top: 118, right: 402, bottom: 218 });
+    expect(r.top).toBe(226);
+    expect(r.width).toBe(388);
+  });
+
+  it('글자 크게(물때 카드 아래 끝 228): 이미 작은 해도 아래라서 자리가 그대로', () => {
+    const r = computeMsgsLayout(412, { top: 10, right: 216, bottom: 228 }, { left: 302 }, { left: 302, top: 118, right: 402, bottom: 218 });
+    expect(r.top).toBe(236);
+  });
+
+  it('작은 해도와 가로로 겹치지 않는 폭이면 내려가지 않는다', () => {
+    // 좁은 띠(폭 200)가 왼쪽에만 있을 수는 없지만(가운데 정렬), 계산식은 가로 겹침을 따로 본다
+    const tide = { top: 10, right: 100, bottom: 100 };
+    const r = computeMsgsLayout(300, tide, { left: 200 }, { left: 290, top: 20, right: 300, bottom: 200 });
+    expect(r.top).toBe(108); // 띠는 [50, 250]이고 작은 해도는 [290, 300]이라 겹치지 않음
+  });
+
+  it('중간 너비(667·680 px)에서도 작은 해도와 겹치지 않거나, 겹치면 그 아래', () => {
+    const tab = computeMsgsLayout(680, { top: 10, right: 254, bottom: 260 }, { left: 460 }, box(670, 64, 160));
+    expect(tab.top).toBe(268); // 작은 해도 아래 끝 224 + 8 = 232 < 268
+    const land = computeMsgsLayout(667, { top: 10, right: 222, bottom: 185 }, { left: 447 }, box(657, 64, 104));
+    expect(land.top).toBe(193); // 작은 해도 아래 끝 168 + 8 = 176 < 193
+  });
+
+  /** 실제 화면의 단추 줄·작은 해도 자리를 흉내 낸 값(CSS와 같은 수치) */
+  function geometry(w: number, miniSize: number, tideBottom: number, cardBtn: boolean) {
+    const right = w - 10;
+    const twoByTwo = w <= 560;
+    const btns = cardBtn ? 4 : 3;
+    const toolsLeft = twoByTwo ? right - 100 : right - (btns * 46 + (btns - 1) * 8);
+    const toolsBottom = twoByTwo ? 110 : 56;
+    const mini = { left: right - miniSize, top: toolsBottom + 8, right, bottom: toolsBottom + 8 + miniSize };
+    const tideRight = (twoByTwo ? 206 : 244) + 10;
+    return { tide: { top: 10, right: tideRight, bottom: tideBottom }, tools: { left: toolsLeft }, mini };
+  }
+
+  it('너비 320~1920 px, 물때 카드 높이와 작은 해도 크기를 바꿔 보아도 작은 해도·물때 카드·단추와 겹치지 않는다', () => {
+    const bad: string[] = [];
+    for (let w = 320; w <= 1920; w += 3) {
+      for (const miniSize of [100, 104, 160]) {
+        for (const tideBottom of [185, 200, 228, 240, 260]) {
+          for (const cardBtn of [false, true]) {
+            const g = geometry(w, miniSize, tideBottom, cardBtn);
+            const r = computeMsgsLayout(w, g.tide, g.tools, g.mini);
+            const left = w / 2 - r.width / 2;
+            const right = w / 2 + r.width / 2;
+            const tag = `w=${w} mini=${miniSize} tide=${tideBottom} card=${cardBtn} → ${JSON.stringify(r)}`;
+            // 물때 카드: 아래로 내렸거나 가로로 떨어져 있다
+            if (!(r.top >= g.tide.bottom + 8 || left >= g.tide.right)) bad.push(`카드 ${tag}`);
+            // 오른쪽 위 단추: 가로로 떨어져 있거나(위쪽 가운데), 단추 줄 아래다
+            if (!(right <= g.tools.left || r.top >= g.mini.top - 8)) bad.push(`단추 ${tag}`);
+            // 작은 해도: 가로로 떨어져 있거나 그 아래 8 px 이상이다
+            if (!(right <= g.mini.left || left >= g.mini.right || r.top >= g.mini.bottom + 8)) bad.push(`작은 해도 ${tag}`);
+            // 띠가 화면 밖으로 나가지 않는다
+            if (left < 0 || right > w) bad.push(`화면 밖 ${tag}`);
+          }
+        }
+      }
+    }
+    expect(bad.slice(0, 5)).toEqual([]);
+    expect(bad).toHaveLength(0);
+  });
+});

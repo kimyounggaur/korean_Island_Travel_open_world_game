@@ -28,6 +28,7 @@
     <button class="ib" id="bJournal" type="button" aria-label="항해록 열기"><svg viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/></svg><b id="jBadge">0</b></button>
     <button class="ib" id="bSettings" type="button" aria-label="설정 열기"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </div>
+  <button id="miniMap" type="button" aria-label="작은 해도. 누르면 해도가 열려요"><canvas id="miniCv" aria-hidden="true"></canvas></button>
   <div id="msgs"><div id="toast" class="card" role="status" aria-live="polite"></div><div id="warn" role="alert"></div></div>
   <div id="perf" class="card"></div>
   <div id="stick" aria-hidden="true"><div id="knob"></div></div>
@@ -211,6 +212,8 @@
   <p id="calmNote" class="small"></p>
   <div class="row"><span>글자 크게</span><button class="tg" id="tgBig" type="button" role="switch" aria-checked="false" aria-label="글자 크게"></button></div>
   <p class="small">안내, 설정, 항해록의 글자를 크게 보여 줘요.</p>
+  <div class="row"><span>작은 해도 보기</span><button class="tg" id="tgMini" type="button" role="switch" aria-checked="true" aria-label="작은 해도 보기"></button></div>
+  <p class="small">놀이 화면 오른쪽 위에 작은 지도를 띄워요. 지금 있는 자리가 늘 가운데에 오고, 북쪽이 위예요.</p>
   <div class="row"><span>성능 보기</span><button class="tg" id="tgPerf" type="button" role="switch" aria-checked="false" aria-label="성능 보기"></button></div>
   <p id="saveNote" class="small"></p>
   <h3>다시 하기</h3>

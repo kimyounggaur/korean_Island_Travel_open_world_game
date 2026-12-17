@@ -160,6 +160,13 @@ describe('설계 원칙(AGENT_RULES)과 맞는지 스스로 점검', () => {
     expect(ALL.SET_T.calmNote).toContain('동작 줄이기');
   });
 
+  it('설정에서 작은 해도 보기를 고를 수 있고, 작은 해도 단추에는 누르면 해도가 열린다는 이름이 있다', () => {
+    expect(html).toContain('id="tgMini"');
+    expect(html).toContain('id="miniMap"');
+    expect(ALL.SET_T.mini).toBe('작은 해도 보기');
+    expect(ALL.HUD_T.openMini).toContain('누르면 해도가 열려요');
+  });
+
   it('섬 카드와 시작 화면에 "실제와 다름"이 있고 해도 안내도 실제 항해용이 아니라고 밝힌다', () => {
     expect(ALL.MAP_T.note).toContain('실제 해도가 아니라서');
     expect(ALL.MAP_T.note).toContain('쓸 수 없고');
