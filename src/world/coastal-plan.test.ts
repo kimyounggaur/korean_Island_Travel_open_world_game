@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { coastalPlan } from './coastal-plan';
+import { coastalPlan, harborPlacements, HARBOR_MODEL_SIZE, LIGHT_LIFT, type Placement } from './coastal-plan';
+import { HARBOR } from './harbor';
+import { HARBOR_MODEL_IDS, harborModelsNeeded, harborModelsSkipped, planHarbor } from './harbor-plan';
 import { decodeU16, Heightfield, type HeightfieldMeta } from './heightfield';
-import { distToPoly, toGamePlaces, type Places } from './places';
+import { distToPoly, toGamePlaces, type Breakwater, type Places } from './places';
 import { planPier, planTrees, TREE_MAX } from './props-plan';
 
 const meta: HeightfieldMeta = JSON.parse(readFileSync('public/terrain/ijak.json', 'utf8'));
@@ -21,7 +23,11 @@ const all = Object.values(plan).flat();
 describe('대이작도 권역의 해안 모형 배치', () => {
   it('같은 지형에서 배치가 재현되고 목섬의 세 해송도 나무 예산에 포함된다', () => {
     expect(coastalPlan(trees, piers, places, ground)).toEqual(plan);
-    for (const group of Object.values(plan)) expect(group.length).toBeGreaterThan(0);
+    // 항구 모델 네 종류는 항구 배치를 넘길 때만 놓인다(아래 '항구 모델의 배치')
+    for (const [id, group] of Object.entries(plan)) {
+      if ((HARBOR_MODEL_IDS as readonly string[]).includes(id)) expect(group).toEqual([]);
+      else expect(group.length).toBeGreaterThan(0);
+    }
     expect(plan.pine_round.length + plan.pine_windswept.length).toBeLessThanOrEqual(TREE_MAX);
     const island = places.labels.find(p => p.name === '목섬')!;
     const crown = plan.pine_windswept.filter(p => Math.hypot(p.x - island.x, p.z - island.z) < 10);
@@ -80,5 +86,140 @@ describe('대이작도 권역의 해안 모형 배치', () => {
       return along >= 0 && along <= Math.min(45, length) && across < 3;
     });
     expect(inFrame).toEqual([]);
+  });
+});
+
+// ---- 항구 모델의 배치(F-3) ----------------------------------------------------------------
+
+/** 모델 안의 점을 놓은 자리(Placement)에 따라 게임 좌표로 옮긴다. three.js의 rotation.y = yaw와 같은 식이다. */
+function toWorld(p: Placement, [lx, ly, lz]: [number, number, number]): [number, number, number] {
+  const c = Math.cos(p.yaw), s = Math.sin(p.yaw);
+  return [p.x + c * lx * p.sx + s * lz * p.sz, p.y + ly * p.sy, p.z - s * lx * p.sx + c * lz * p.sz];
+}
+
+/** 북쪽(−z)으로 28 m, 오른쪽으로 꺾어 둘째 구간. 뿌리는 (0, 0). 등대가 있고 오른쪽에 테트라포드가 있다 */
+const PTS: [number, number][] = [[0, 0], [0, -28], [8, -42]];
+const seaFloor = (x: number, z: number): number => (z > -2 ? 6 : -5) + 0 * x;
+const bw0: Breakwater = { id: 'bw-a', name: 'bw-a', pts: PTS, armor: 'right', light: { color: 'green', sec: 5 } };
+const harborPlaces: Places = {
+  format: 'iiv-places', version: 1, start: { x: 0, z: 0, heading: 0 }, piers: [], viewpoints: [], labels: [],
+  breakwaters: [bw0],
+  shelters: [{ id: 'sh', name: '대합실', x: 40, z: 40, dirDeg: 90 }],
+};
+const hPlan = planHarbor(harborPlaces, (x, z) => (z > 30 ? 6 : seaFloor(x, z)));
+const hp = harborPlacements(hPlan);
+
+describe('항구 모델의 배치(F-3)', () => {
+  it('항구 배치가 없으면 네 종류 모두 비어 있고, 넘기면 놓을 자리 수가 배치와 같다', () => {
+    for (const id of HARBOR_MODEL_IDS) expect(harborPlacements(null)[id]).toEqual([]);
+    expect(hPlan.caps.length).toBeGreaterThan(5);
+    expect(hPlan.armor.length).toBeGreaterThan(10);
+    expect(hp.breakwater_cap).toHaveLength(hPlan.caps.length);
+    expect(hp.breakwater_armor).toHaveLength(hPlan.armor.length);
+    expect(hp.harbor_light).toHaveLength(1);
+    expect(hp.waiting_shelter).toHaveLength(1);
+    const withPlan = coastalPlan(trees, piers, places, ground, hPlan);
+    for (const id of HARBOR_MODEL_IDS) expect(withPlan[id]).toEqual(hp[id]);
+    // 해안 모형 여덟 종류는 항구 배치와 상관없이 같다
+    for (const id of ['shore_rock', 'pebble_patch', 'pine_round', 'pine_windswept', 'pier_deck', 'pier_pile', 'rope_rail', 'mooring_bollard'] as const) {
+      expect(withPlan[id]).toEqual(plan[id]);
+    }
+  });
+
+  it('윗길 판: 윗면 가운데에 놓고 길이만 늘이며 높이와 너비는 그대로다', () => {
+    hp.breakwater_cap.forEach((p, i) => {
+      const c = hPlan.caps[i];
+      expect([p.x, p.y, p.z, p.yaw]).toEqual([c.cx, c.y, c.cz, c.yaw]);
+      expect(p.sx).toBeCloseTo(c.wid / HARBOR_MODEL_SIZE.cap.w, 9);
+      expect(p.sy).toBe(1);
+      expect(p.sz).toBeCloseTo(c.len / HARBOR_MODEL_SIZE.cap.l, 9);
+      // 판의 윗면 가운데(0, 0, 0)가 계획의 윗면 가운데, 길이 끝(0, 0, 1.5)은 길이의 절반만큼 앞에 있다
+      const end = toWorld(p, [0, 0, HARBOR_MODEL_SIZE.cap.l / 2]);
+      expect(Math.hypot(end[0] - c.cx, end[2] - c.cz)).toBeCloseTo(c.len / 2, 6);
+    });
+  });
+
+  it('테트라포드 더미: 안쪽 윗면이 쐐기 안쪽에, 바깥 끝이 쐐기 바깥에 닿고 비탈이 1.5 : 1로 남는다', () => {
+    hp.breakwater_armor.forEach((p, i) => {
+      const a = hPlan.armor[i];
+      const inner = toWorld(p, [0, 0, 0]);
+      expect(inner[0]).toBeCloseTo(a.cx - a.nx * a.wid / 2, 6);
+      expect(inner[2]).toBeCloseTo(a.cz - a.nz * a.wid / 2, 6);
+      expect(inner[1]).toBeCloseTo(a.yIn, 9);
+      // 모델 바깥 끝 아래(비탈의 끝: x = 2.4, y = −3.6)는 쐐기 바깥 끝에 있다
+      const out = toWorld(p, [HARBOR_MODEL_SIZE.armor.w, -HARBOR_MODEL_SIZE.armor.h, 0]);
+      expect(out[0]).toBeCloseTo(a.cx + a.nx * a.wid / 2, 6);
+      expect(out[2]).toBeCloseTo(a.cz + a.nz * a.wid / 2, 6);
+      expect((inner[1] - out[1]) / a.wid).toBeCloseTo(HARBOR.ARMOR_SLOPE, 9);
+      // 길이 쪽(+Z)이 방파제를 따라 놓인다
+      const along = toWorld(p, [0, 0, 1]);
+      expect((along[0] - inner[0]) * -a.nz + (along[2] - inner[2]) * a.nx).toBeCloseTo(p.sz, 6);
+      expect(p.sz).toBeCloseTo(a.len / HARBOR_MODEL_SIZE.armor.l, 9);
+      expect(p.sx).toBe(p.sy);
+    });
+    // 비탈이 한 방향이라 180도 돌리지 않는다. 대신 밝기를 두 가지로 흔든다.
+    expect(new Set(hp.breakwater_armor.map(p => p.shade)).size).toBe(2);
+    for (const p of hp.breakwater_armor) expect(p.shade).toBeGreaterThan(0.9);
+  });
+
+  it('등대: 머리 가운데에 윗길 높이보다 0.02 m 올려 놓고 문(+Z)이 뿌리 쪽을 본다', () => {
+    const p = hp.harbor_light[0];
+    const l = hPlan.lights[0];
+    expect([p.x, p.z, p.yaw]).toEqual([l.x, l.z, l.yaw]);
+    expect(p.y).toBeCloseTo(l.y + LIGHT_LIFT, 9);
+    // 받침 윗면이 몸통 윗면(윗길 높이)과 겹쳐 깜박이지 않도록 조금 올리되, 눈에 띄게 뜨지는 않는다
+    expect(p.y - l.y).toBeGreaterThan(0);
+    expect(p.y - l.y).toBeLessThanOrEqual(0.05);
+    expect([p.sx, p.sy, p.sz]).toEqual([1, 1, 1]);
+    const door = toWorld(p, [0, 0, 1]);
+    expect(door[0] - p.x).toBeCloseTo(Math.sin(l.yaw), 9);
+    expect(door[2] - p.z).toBeCloseTo(Math.cos(l.yaw), 9);
+  });
+
+  it('대합실: 바닥 가운데에 놓고 열린 앞면(+Z)이 yaw 방향(동쪽)을 본다', () => {
+    const p = hp.waiting_shelter[0];
+    const s = hPlan.shelters[0];
+    expect([p.x, p.y, p.z, p.yaw]).toEqual([s.x, s.floorY, s.z, s.yaw]);
+    const front = toWorld(p, [0, 0, 1]);
+    expect(front[0] - p.x).toBeCloseTo(1, 9);
+    expect(front[2] - p.z).toBeCloseTo(0, 9);
+  });
+
+  it('모든 자리의 값이 유한하고 배율이 양수다(뒤집힌 모델이 없다)', () => {
+    for (const id of HARBOR_MODEL_IDS) for (const p of hp[id]) {
+      expect(Object.values(p).every(Number.isFinite)).toBe(true);
+      expect(p.sx).toBeGreaterThan(0); expect(p.sy).toBeGreaterThan(0); expect(p.sz).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('항구 모델 받는 규칙(7-4)', () => {
+  it('방파제도 대합실도 없으면 네 모델 모두 받지 않는다', () => {
+    expect(harborModelsNeeded(null).size).toBe(0);
+    expect(harborModelsSkipped(null)).toEqual([...HARBOR_MODEL_IDS]);
+    const none = planHarbor({ ...harborPlaces, breakwaters: [], shelters: [] }, seaFloor);
+    expect(harborModelsNeeded(none).size).toBe(0);
+    expect(harborModelsSkipped(none)).toEqual([...HARBOR_MODEL_IDS]);
+  });
+
+  it('방파제가 있으면 윗길 판과 테트라포드 더미를 받고, 등대와 대합실은 있을 때만 받는다', () => {
+    const bwOnly = planHarbor({ ...harborPlaces, breakwaters: [{ ...bw0, light: undefined }], shelters: [] }, seaFloor);
+    expect([...harborModelsNeeded(bwOnly)].sort()).toEqual(['breakwater_armor', 'breakwater_cap']);
+    expect(harborModelsSkipped(bwOnly)).toEqual(['harbor_light', 'waiting_shelter']);
+    expect([...harborModelsNeeded(hPlan)].sort()).toEqual([...HARBOR_MODEL_IDS].sort());
+    expect(harborModelsSkipped(hPlan)).toEqual([]);
+    // 테트라포드가 없는 방파제는 더미 모델을 받지 않는다
+    const noArmor = planHarbor({ ...harborPlaces, breakwaters: [{ ...bw0, armor: 'none' }], shelters: [] }, seaFloor);
+    expect(harborModelsNeeded(noArmor).has('breakwater_armor')).toBe(false);
+    expect(harborModelsNeeded(noArmor).has('breakwater_cap')).toBe(true);
+    // 대합실만 있으면 대합실 모델만 받는다
+    const shOnly = planHarbor({ ...harborPlaces, breakwaters: [] }, () => 6);
+    expect([...harborModelsNeeded(shOnly)]).toEqual(['waiting_shelter']);
+  });
+
+  it('지금 대이작도 권역의 자료에는 방파제도 대합실도 없어 항구 모델을 받지 않는다', () => {
+    expect(places.breakwaters ?? []).toEqual([]);
+    expect(places.shelters ?? []).toEqual([]);
+    expect(harborModelsSkipped(planHarbor(places, ground))).toEqual([...HARBOR_MODEL_IDS]);
   });
 });

@@ -525,9 +525,11 @@ const frames = (page: Page, n = 3) =>
     n,
   );
 
-test('F-2-3-1. 시험 항구의 단순 도형 5가지가 장면에 있고 화면에 그려지며, 그리기와 삼각형이 목표 안이다', async ({ page }, info) => {
+test('F-2-3-1. 시험 항구의 단순 도형 5가지가 장면에 있고 화면에 그려지며, 그리기와 삼각형이 목표 안이다(항구 모델 파일 없이)', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', '그리기 수는 컴퓨터 화면 기준으로 잰다');
   const errors = watchErrors(page);
+  // F-3부터 항구 모델 4종이 오면 단순 도형 넷은 감춰진다. 단순 도형 자체를 확인하려고 모델 파일 받기를 끊는다(F-3-2가 같은 길을 본다).
+  await page.route(/\/models\/(breakwater_cap|breakwater_armor|harbor_light|waiting_shelter)\.glb/, (r) => r.abort());
   await openHarbor(page);
   await freeze(page, 'low');
   // 방파제 가운데 구간 옆 22 m, 대합실과 방파제가 함께 보이는 자리에서 방파제를 바라보게 선다(걸어서)

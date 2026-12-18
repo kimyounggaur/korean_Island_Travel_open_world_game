@@ -22,7 +22,7 @@ test.beforeEach(async ({page}) => {
   await page.route(/fonts\.(googleapis|gstatic)\.com/, r=>r.abort());
 });
 
-test('12종 로딩, 거리별 선체, 관측 사진과 항해록',async({page},info)=>{
+test('기본 권역은 12종 로딩(항구 모델 4종은 받지 않음), 거리별 선체, 관측 사진과 항해록',async({page},info)=>{
   test.setTimeout(180_000);
   const errors:string[]=[];
   page.on('pageerror', e=>errors.push(e.message));

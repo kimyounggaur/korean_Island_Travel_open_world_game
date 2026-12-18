@@ -12,6 +12,19 @@ const limits: Record<PropId,[number,number,number,number,number]> = {
   pier_pile: [36,110,600,24,32],
   mooring_bollard: [20,58,180,4,6],
   rope_rail: [29,100,450,18,26],
+  // 항구 모델 네 종류(항구 상세 설계서 6-3)
+  breakwater_cap: [34,106,700,14,22],
+  breakwater_armor: [30,110,700,14,40],
+  harbor_light: [60,220,1400,1,2],
+  waiting_shelter: [40,140,600,2,3],
+};
+
+/** 모델이 오면 감추는 단순 도형 그룹(F-2-3의 `harbor-shapes`). 몸통(`harbor-solid`)은 그대로 둔다. */
+const SIMPLE_SHAPE: Partial<Record<PropId, string>> = {
+  breakwater_cap: 'breakwater-caps',
+  breakwater_armor: 'breakwater-armor',
+  harbor_light: 'harbor-lights',
+  waiting_shelter: 'shelters',
 };
 
 class Batch {
@@ -88,6 +101,9 @@ export class CoastalBatches {
       if (!model || !plan[id].length || (id.startsWith('pine_') && !hasForest)) continue;
       if(!models.pier_deck && (id==='mooring_bollard' || id==='rope_rail')) continue;
       this.batches.push(new Batch(id,model.scene,plan[id],this.group));
+      // 항구 모델은 자기 단순 도형만 감춘다. 모델 파일이 오지 않았으면 단순 도형이 그대로 보인다.
+      const simple=SIMPLE_SHAPE[id];
+      if(simple) replace(simple);
     }
   }
 

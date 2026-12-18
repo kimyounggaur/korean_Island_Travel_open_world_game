@@ -1,6 +1,7 @@
 import { DECK_Y, type PierPlan, type TreeSpec } from './props-plan';
 import type { Places } from './places';
 import type { ModelId } from '../render/model-library';
+import type { HarborModelId, HarborPlan } from './harbor-plan';
 
 export type PropId = Exclude<ModelId,'traveler'|'coastal_boat'|'observation_buoy'|'observation_post'>;
 export interface Placement {
@@ -8,6 +9,52 @@ export interface Placement {
 }
 export type Scenery = Record<PropId, Placement[]>;
 export type Ground = (x:number,z:number) => number;
+
+/** 모델 파일의 크기(항구 상세 설계서 7-2). 놓을 때의 배율은 이 값을 기준으로 한다. */
+export const HARBOR_MODEL_SIZE = {
+  /** 윗길 판: 가로, 두께, 길이 */
+  cap: { w: 3.0, h: 0.35, l: 3.0 },
+  /** 테트라포드 더미: 바깥쪽 너비(+X), 높이, 길이(+Z). 윗면의 비탈은 너비 2.4 m에 3.6 m(1.5 : 1)다 */
+  armor: { w: 2.4, h: 3.6, l: 3.0 },
+} as const;
+/** 등대 받침 윗면이 몸통 윗면과 겹쳐 깜박이지 않게 모델을 올려놓는 높이 */
+export const LIGHT_LIFT = 0.02;
+/** 같은 모양이 줄지어 보이지 않게 방향 대신 밝기를 흔든다(비탈이 한 방향이라 180도 돌릴 수 없다) */
+const ARMOR_SHADES = [1.0, 0.93] as const;
+
+/**
+ * 항구 배치(HarborPlan)를 항구 모델의 놓을 자리로 바꾼다. 순수 계산이다.
+ * - 윗길 판: 윗면 가운데에 놓고 길이만 늘이고 줄인다.
+ * - 테트라포드 더미: 원점이 안쪽 가장자리 가운데의 윗면이고 바깥이 +X다. 너비와 높이를 같은 비율로 줄여(비탈 1.5 : 1을 지킨다) 길이는 따로 맞춘다.
+ * - 등대: 머리 가운데, 문(+Z)이 뿌리를 본다. 대합실: 바닥 가운데, 열린 앞면(+Z)이 yaw 방향을 본다.
+ */
+export function harborPlacements(plan: HarborPlan | null | undefined): Record<HarborModelId, Placement[]> {
+  const out: Record<HarborModelId, Placement[]> = { breakwater_cap: [], breakwater_armor: [], harbor_light: [], waiting_shelter: [] };
+  if (!plan) return out;
+  for (const c of plan.caps) {
+    out.breakwater_cap.push({ x: c.cx, y: c.y, z: c.cz, yaw: c.yaw, sx: c.wid / HARBOR_MODEL_SIZE.cap.w, sy: 1, sz: c.len / HARBOR_MODEL_SIZE.cap.l, shade: 1 });
+  }
+  for (const a of plan.armor) {
+    const s = a.wid / HARBOR_MODEL_SIZE.armor.w;
+    out.breakwater_armor.push({
+      x: a.cx - a.nx * a.wid / 2,
+      y: a.yIn,
+      z: a.cz - a.nz * a.wid / 2,
+      yaw: Math.atan2(-a.nz, a.nx),
+      sx: s,
+      sy: s,
+      sz: a.len / HARBOR_MODEL_SIZE.armor.l,
+      shade: ARMOR_SHADES[a.flip],
+    });
+  }
+  for (const l of plan.lights) {
+    out.harbor_light.push({ x: l.x, y: l.y + LIGHT_LIFT, z: l.z, yaw: l.yaw, sx: 1, sy: 1, sz: 1, shade: 1 });
+  }
+  for (const sh of plan.shelters) {
+    out.waiting_shelter.push({ x: sh.x, y: sh.floorY, z: sh.z, yaw: sh.yaw, sx: 1, sy: 1, sz: 1, shade: 1 });
+  }
+  return out;
+}
 
 /**
  * 난수 줄기는 둘이다. 선착장(판자 밝기, 기둥 밝기)은 1701에서, 해안(바위, 자갈, 나무)은 323011156에서 시작한다.
@@ -22,10 +69,11 @@ const stream = (start: number) => {
 };
 
 /** 좌표는 장소 파일에서 이미 게임 m로 바뀌었다. GLB에 지리 좌표를 넣지 않는다. */
-export function coastalPlan(trees: TreeSpec[], piers: PierPlan[], places: Places|null, ground: Ground): Scenery {
+export function coastalPlan(trees: TreeSpec[], piers: PierPlan[], places: Places|null, ground: Ground, harbor?: HarborPlan|null): Scenery {
   const plan: Scenery = {
     pine_round:[], pine_windswept:[], shore_rock:[], pebble_patch:[],
     pier_deck:[], pier_pile:[], rope_rail:[], mooring_bollard:[],
+    ...harborPlacements(harbor),
   };
   const pierRandom = stream(PIER_SEED);
   const shoreRandom = stream(SHORE_SEED);

@@ -14,7 +14,7 @@ import { Actors, type MarkerSpec } from './render/actors';
 import { loadModels, type ModelId } from './render/model-library';
 import { coastalPlan } from './world/coastal-plan';
 import { makeHarbor } from './world/harbor';
-import { planHarbor } from './world/harbor-plan';
+import { harborModelsSkipped, planHarbor } from './world/harbor-plan';
 import { CoastalBatches } from './render/coastal-batches';
 import { surfaceHeight } from './render/coastal-grid';
 import { Trails } from './render/trails';
@@ -770,11 +770,12 @@ async function init(): Promise<void> {
   labels.set(labelSpecs(gp, hAt));
   actors.setMarkers(markerSpecs(gp, hAt), hAt);
   obsSpots = obsSpotList(gp, hAt);
-  const scenery = coastalPlan(trees, piers, gp, terrainSurface);
+  const scenery = coastalPlan(trees, piers, gp, terrainSurface, harborPlan);
+  // 방파제·등대·대합실이 없는 바다는 항구 모델 파일을 받지 않는다(항구 상세 설계서 7-4의 '받는 규칙')
   const assetsReady = loadModels(sea.U, (id, model) => {
     actors.attach(id, model);
     loadedModels.push(id);
-  }).then(models => {
+  }, new Set<ModelId>(harborModelsSkipped(harborPlan))).then(models => {
     coast = new CoastalBatches(scenery, models, fallback.group);
     coast.update(sea.camera.position);
     sea.scene.add(coast.group);
