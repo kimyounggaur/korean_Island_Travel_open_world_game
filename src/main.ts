@@ -14,6 +14,7 @@ import { Actors, type MarkerSpec } from './render/actors';
 import { loadModels, type ModelId } from './render/model-library';
 import { coastalPlan } from './world/coastal-plan';
 import { makeHarbor } from './world/harbor';
+import { planHarbor } from './world/harbor-plan';
 import { CoastalBatches } from './render/coastal-batches';
 import { surfaceHeight } from './render/coastal-grid';
 import { Trails } from './render/trails';
@@ -792,7 +793,8 @@ async function init(): Promise<void> {
   surfaceAt = (x, z) => Math.max(terrainSurface(x, z), harbor.raisedAt(x, z));
   const trees = planTrees(hAt, { size: hf.size, scale: hf.meta.scale });
   const piers = (gp?.piers ?? []).map((p) => planPier(p, hAt));
-  const fallback = sea.setProps(trees, piers);
+  const harborPlan = planHarbor(harborPlaces, hAt);
+  const fallback = sea.setProps(trees, piers, harborPlan);
   labels.set(labelSpecs(gp, hAt));
   actors.setMarkers(markerSpecs(gp, hAt), hAt);
   obsSpots = obsSpotList(gp, hAt);
@@ -815,7 +817,7 @@ async function init(): Promise<void> {
   barCrest = bar?.crest ?? null;
   mapSheet = new MapSheet(
     { canvas: $<HTMLCanvasElement>('mapCv'), now: $('mapNow'), legend: $('mapLegend'), spots: $('mapSpots'), note: $('mapNote') },
-    buildMapSpec(gp, hf.meta.sandbars ?? [], hf.size),
+    buildMapSpec(harborPlaces, hf.meta.sandbars ?? [], hf.size),
     hAt,
   );
   mapSheet.onOpenCard = openChartCard;

@@ -78,12 +78,30 @@ export function buildMapSpec(gp: Places | null, bars: Bar[], size: number): MapS
   for (const p of piers) pts.push([p.x0, p.z0], [p.x1, p.z1]);
   for (const s of spots) pts.push([s.x, s.z]);
   for (const b of bars) pts.push([b.x, b.z]);
+  // 방파제·대합실: 시설이 하나라도 있을 때만 harbor 항목을 만든다(없으면 항목 자체가 없다).
+  const bws = (gp?.breakwaters ?? []).map((b) => ({ pts: b.pts.map(([x, z]): XZ => [x, z]), light: !!b.light, p: b.p === true }));
+  const shs = (gp?.shelters ?? []).map((v) => ({ x: v.x, z: v.z, p: v.p === true }));
+  for (const b of bws) for (const q of b.pts) pts.push(q);
+  for (const v of shs) pts.push([v.x, v.z]);
+  const harbor = bws.length || shs.length ? { breakwaters: bws, shelters: shs } : undefined;
   // 자료가 없으면 지형 가운데 60%를 보인다
   const raw = pts.length ? mapBounds(pts) : { x0: -size * 0.3, x1: size * 0.3, z0: -size * 0.3, z1: size * 0.3 };
   const half = size / 2;
   const terrainBounds = { x0: -half, x1: half, z0: -half, z1: half };
   const bounds = { x0: Math.max(-half, raw.x0), x1: Math.min(half, raw.x1), z0: Math.max(-half, raw.z0), z1: Math.min(half, raw.z1) };
-  return { bounds, terrainBounds, labels, piers, spots, bars };
+  return { bounds, terrainBounds, labels, piers, spots, bars, ...(harbor ? { harbor } : {}) };
+}
+
+/** 기호 설명에 어떤 시설 줄을 보일지: 이 바다에 있는 시설만(없으면 모두 숨김). 4번째 줄은 점선 시설이 있을 때만. */
+export function harborSymbols(h: MapSpec['harbor']): { breakwater: boolean; light: boolean; shelter: boolean; proposed: boolean } {
+  const bw = h?.breakwaters ?? [];
+  const sh = h?.shelters ?? [];
+  return {
+    breakwater: bw.length > 0,
+    light: bw.some((b) => b.light),
+    shelter: sh.length > 0,
+    proposed: bw.some((b) => b.p) || sh.some((v) => v.p),
+  };
 }
 
 export interface MapEls {
@@ -170,6 +188,11 @@ export class MapSheet {
     });
     els.legend.innerHTML = MAPT.legend.map((l) => `<li><i data-cell="${l.cls}" style="background-color:${cellCss(l.cls)}"></i>${esc(l.label)}</li>`).join('');
     els.note.textContent = `${MAPT.hint} ${MAP_T.outsideTerrain}. ${MAPT.note}`;
+    const shown = harborSymbols(spec.harbor);
+    for (const [id, on] of [['symBreakwater', shown.breakwater], ['symLight', shown.light], ['symShelter', shown.shelter], ['symProposed', shown.proposed]] as const) {
+      const li = el(id);
+      if (li) li.hidden = !on;
+    }
     this.renderLists();
     this.updateSelection();
   }

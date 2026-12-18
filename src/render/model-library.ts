@@ -18,7 +18,7 @@ export function levels(root: THREE.Object3D): Levels {
 }
 
 /** 물에서 방금 나온 암반과 목재의 표면도 모래와 같은 수위를 읽는다. */
-function tideMaterial(m: THREE.Material, sea: SeaUniforms) {
+export function tideMaterial(m: THREE.Material, sea: SeaUniforms) {
   m.onBeforeCompile = s => {
     s.uniforms.iivWater = sea.uWater;
     s.uniforms.iivWetTop = sea.uWet;

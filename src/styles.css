@@ -372,7 +372,11 @@ html[data-calm="1"] *,html[data-calm="1"] *::before,html[data-calm="1"] *::after
 #seaMap .chart-symbols .symbol-outside{background:repeating-linear-gradient(135deg,#dbd1b9 0 3px,#bdad8b 3px 4px);border:1px solid var(--chart-rule);width:16px;height:12px;display:inline-block;border-radius:2px}
 #seaMap .chart-symbols{list-style:none;display:flex;flex-wrap:wrap;gap:4px 12px;padding:8px 0 0;margin:8px 0;border-top:1px solid var(--chart-rule)}
 #seaMap .chart-symbols li{display:flex;gap:6px;align-items:center;font-size:calc(13px * var(--rt))}
+#seaMap .chart-symbols li[hidden]{display:none}
 #seaMap .chart-symbols b{color:var(--chart-accent)}
+#seaMap .chart-symbols .symbol-breakwater{width:20px;height:5px;display:inline-block;background:#6f6a5f;border:1px solid #f9ebcb;box-shadow:0 0 0 1px var(--chart-rule)}
+#seaMap .chart-symbols .symbol-light{width:9px;height:9px;display:inline-block;border-radius:50%;background:#2f7d3b;border:1.5px solid #f9ebcb;box-shadow:0 0 0 1px var(--chart-rule)}
+#seaMap .chart-symbols .symbol-shelter{width:9px;height:9px;display:inline-block;background:#f9ebcb;border:1.5px solid #7a4a24}
 #seaMap .chart-symbols .symbol-spot{color:#80501d}
 #seaMap .inclist{margin:4px 0 0;padding:0;list-style:none;gap:4px}
 #seaMap .inclist[hidden]{display:none}

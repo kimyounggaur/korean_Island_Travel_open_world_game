@@ -1,22 +1,33 @@
 import * as THREE from 'three';
 import type { PierPlan, TreeSpec } from '../world/props-plan';
 import { DECK_W, DECK_Y } from '../world/props-plan';
+import { isEmptyPlan, type HarborPlan } from '../world/harbor-plan';
+import { makeHarborShapes, type HarborShapes } from './harbor-shapes';
+import type { SeaUniforms } from './sea-scene';
 
 const lam = (c: number) => new THREE.MeshLambertMaterial({ color: c });
 
 /**
  * 섬 위의 꾸밈 묶음: 나무(그리기 1번), 선착장 널판(1번), 선착장 기둥(1번).
  * 선착장이 몇 개든 그리기 횟수는 늘지 않는다(InstancedMesh).
+ * 항구 시설(방파제, 등대, 대합실)이 있으면 단순 도형 다섯 덩어리를 더한다(`harbor-shapes.ts`, 그리기 5번).
  */
 export class IslandProps {
   readonly group = new THREE.Group();
   treeCount = 0;
   pierCount = 0;
+  /** 항구 시설의 단순 도형. 방파제도 대합실도 없으면 null */
+  harbor: HarborShapes | null = null;
 
-  constructor(trees: TreeSpec[], piers: PierPlan[]) {
+  /** harbor는 항구 배치(없거나 비어 있으면 아무것도 더하지 않는다), tide는 물에 젖는 띠에 쓰는 수위 값 */
+  constructor(trees: TreeSpec[], piers: PierPlan[], harbor?: HarborPlan | null, tide?: SeaUniforms) {
     this.group.name = 'island-props';
     if (trees.length) this.group.add(this.makeTrees(trees));
     if (piers.length) this.makePiers(piers);
+    if (harbor && !isEmptyPlan(harbor)) {
+      this.harbor = makeHarborShapes(harbor, tide);
+      this.group.add(this.harbor.group);
+    }
   }
 
   private makeTrees(specs: TreeSpec[]): THREE.InstancedMesh {
@@ -77,8 +88,12 @@ export class IslandProps {
         o.geometry.dispose();
         (o.material as THREE.Material).dispose();
         o.dispose();
+      } else if (o instanceof THREE.Mesh) {
+        o.geometry.dispose();
+        (o.material as THREE.Material).dispose();
       }
     });
     this.group.clear();
+    this.harbor = null;
   }
 }

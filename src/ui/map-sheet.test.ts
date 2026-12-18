@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { toGamePlaces, type Places } from '../world/places';
-import { MAPT, buildMapSpec, fmtLevel } from './map-sheet';
+import { MAPT, buildMapSpec, fmtLevel, harborSymbols } from './map-sheet';
 import { CELL, mapAspect } from './sea-map';
 
 const ijak = JSON.parse(readFileSync('assets/terrain/ijak.places.json', 'utf8')) as Places;
@@ -133,5 +133,50 @@ describe('리마스터 선택 자료', () => {
     expect(spec.labels.find(l => l.name === '연습 모래톱')?.id).toBe('practice-bar');
     expect(spec.labels.some(l => l.id === 'daeijak')).toBe(false);
     expect(spec.bars[0].crest).toBe(meta.sandbars[0].crest);
+  });
+});
+
+describe('해도의 방파제·대합실 자료', () => {
+  const bw = { id: 'bw-a', name: 'bw-a', pts: [[300, 400], [330, 400], [350, 420]] as [number, number][], armor: 'right' as const, light: { color: 'green' as const, sec: 5 } };
+  const bw2 = { id: 'bw-b', name: 'bw-b', pts: [[-100, -120], [-90, -100]] as [number, number][], armor: 'none' as const, p: true };
+  const sh = { id: 'sh-a', name: '대합실', x: 280, z: 390, dirDeg: 90 };
+
+  it('시설이 없으면 harbor 항목 자체가 없다(기존 장소 파일·연습 바다)', () => {
+    const spec = buildMapSpec(gp, BARS, SIZE);
+    expect('harbor' in spec).toBe(false);
+    expect('harbor' in buildMapSpec(null, [], SIZE)).toBe(false);
+    expect('harbor' in buildMapSpec({ ...gp, breakwaters: [], shelters: [] }, BARS, SIZE)).toBe(false);
+  });
+
+  it('방파제는 점 목록·등대 여부·p를, 대합실은 자리와 p를 그대로 싣는다', () => {
+    const spec = buildMapSpec({ ...gp, breakwaters: [bw, bw2], shelters: [sh] }, BARS, SIZE);
+    expect(spec.harbor?.breakwaters).toEqual([
+      { pts: [[300, 400], [330, 400], [350, 420]], light: true, p: false },
+      { pts: [[-100, -120], [-90, -100]], light: false, p: true },
+    ]);
+    expect(spec.harbor?.shelters).toEqual([{ x: 280, z: 390, p: false }]);
+  });
+
+  it('해도 범위에 방파제의 모든 점과 대합실이 들어온다(다른 표시가 없을 때는 시설이 범위를 정한다)', () => {
+    const far = { ...bw, pts: [[1100, 1000], [1140, 1000], [1160, 1030]] as [number, number][] };
+    const bare = { ...gp, cards: [], labels: [], piers: [], viewpoints: [], noLanding: [] };
+    const none = buildMapSpec(bare, [], SIZE).bounds;
+    expect(none.x1 - none.x0).toBeCloseTo(SIZE * 0.6); // 아무것도 없으면 기본 범위
+    const spec = buildMapSpec({ ...bare, breakwaters: [far], shelters: [{ ...sh, x: 1090, z: 990 }] }, [], SIZE);
+    const b = spec.bounds;
+    const inside = (x: number, z: number) => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1;
+    for (const [x, z] of far.pts) expect(inside(x, z)).toBe(true);
+    expect(inside(1090, 990)).toBe(true);
+    expect(b.x1 - b.x0).toBeLessThan(SIZE * 0.6); // 기본 범위가 아니라 시설 둘레
+  });
+
+  it('기호 설명 줄: 있는 시설만 보이고, 점선 줄은 p가 있을 때만', () => {
+    expect(harborSymbols(undefined)).toEqual({ breakwater: false, light: false, shelter: false, proposed: false });
+    const only = buildMapSpec({ ...gp, breakwaters: [{ ...bw, light: undefined }], shelters: [] }, BARS, SIZE).harbor;
+    expect(harborSymbols(only)).toEqual({ breakwater: true, light: false, shelter: false, proposed: false });
+    const all = buildMapSpec({ ...gp, breakwaters: [bw], shelters: [sh] }, BARS, SIZE).harbor;
+    expect(harborSymbols(all)).toEqual({ breakwater: true, light: true, shelter: true, proposed: false });
+    const draft = buildMapSpec({ ...gp, breakwaters: [bw, bw2], shelters: [sh] }, BARS, SIZE).harbor;
+    expect(harborSymbols(draft)).toEqual({ breakwater: true, light: true, shelter: true, proposed: true });
   });
 });
