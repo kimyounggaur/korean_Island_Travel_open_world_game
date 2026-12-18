@@ -794,7 +794,213 @@ test('F-4-1-2. 대이작도 권역의 해도에 방파제 선과 기호 설명�
   await page.locator('#mapLegendPanel summary').click();
   await expect(page.locator('#symBreakwater')).toBeVisible();
   await expect(page.locator('#symLight')).toBeVisible();
-  await expect(page.locator('#symShelter')).toBeHidden(); // 대합실은 아직 없다
+  await expect(page.locator('#symShelter')).toBeVisible(); // 대합실은 F-4-3부터 있다
   await expect(page.locator('#symProposed')).toBeVisible(); // 자리는 제안이다
+  expect(errors).toEqual([]);
+});
+
+// ===== F-4-3: 대합실 셋, 이름표, 안내 알림, 정보 화면 글 =====
+
+type Shelter = { id: string; name: string; x: number; z: number; dirDeg: number; p?: boolean };
+type Iiv3 = Iiv & {
+  labelCount: number;
+  placeLabelCount: number;
+  noticedShelters: Set<string>;
+  nearCard: () => string | null;
+  toaster: { clear: () => void };
+  places: { shelters?: Shelter[] };
+  harbor: Iiv['harbor'] & { shelterNear: (x: number, z: number, r: number) => { id: string } | null };
+};
+
+
+test('F-4-3-1. 대이작도 권역에는 대합실 셋이 있고, 장소 이름표(.placeLabel) 셋이 섬 이름표(.islandLabel) 열 개와 따로 있다', async ({ page }) => {
+  const errors = watchErrors(page);
+  await openHarbor(page, '');
+  const r = await page.evaluate(() => {
+    const q = window.__iiv as unknown as Iiv3;
+    return {
+      ids: q.places.shelters!.map((x) => x.id),
+      names: q.places.shelters!.map((x) => x.name),
+      p: q.places.shelters!.map((x) => !!x.p),
+      count: q.labelCount,
+      placeCount: q.placeLabelCount,
+      scenery: q.scenery.waiting_shelter.length,
+    };
+  });
+  expect(r.ids).toEqual(['daeijak-sh', 'seungbong-sh', 'soijak-sh']);
+  expect(r.names).toEqual(['대합실', '대합실', '대합실']);
+  expect(r.p).toEqual([true, true, true]);
+  expect(r.scenery).toBe(3);
+  const start = await page.evaluate(() => (window.__iiv as unknown as Iiv).info());
+  console.log(`F-4-3 시작 화면: 그리기 ${start.calls}번, 삼각형 ${start.triangles}개`);
+  expect(r.count, '섬 이름표는 그대로 열 개').toBe(10);
+  expect(r.placeCount, '장소 이름표는 대합실 수와 같다').toBe(3);
+  await expect(page.locator('#labels .islandLabel')).toHaveCount(10);
+  await expect(page.locator('#labels .placeLabel')).toHaveCount(3);
+  await expect(page.locator('#labels .placeLabel').first()).toHaveText('대합실');
+  expect(errors).toEqual([]);
+});
+
+test('F-4-3-2. 대합실 이름표는 멀리서는 보이지 않고, 가까이(9~60 m)서 지붕 위에 뜨며, 그리기 횟수와 삼각형이 목표 안이다', async ({ page }) => {
+  const errors = watchErrors(page);
+  await openHarbor(page, '');
+  // 출발 자리에서는 세 대합실이 모두 90 m(게임 m) 밖이라 이름표가 없다
+  await page.waitForTimeout(600);
+  const far = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('#labels .placeLabel')].map((e) => Number(e.style.opacity || 0)));
+  expect(far).toEqual([0, 0, 0]);
+  const names: Record<string, string> = { 'daeijak-sh': '대이작항', 'seungbong-sh': '승봉리항', 'soijak-sh': '소이작 선착장' };
+  for (const id of Object.keys(names)) {
+    const info = await page.evaluate((sid) => {
+      const q = window.__iiv as unknown as Iiv3;
+      const sh = q.places.shelters!.find((x) => x.id === sid)!;
+      const d = 20;
+      const fx = Math.sin((sh.dirDeg * Math.PI) / 180);
+      const fz = -Math.cos((sh.dirDeg * Math.PI) / 180);
+      q.clock.comp = 0;
+      q.setT(q.nextExtreme(1.13, 'low') ?? q.clock.t);
+      q.play.refresh();
+      q.play.mode = 'walk';
+      q.play.pl.x = sh.x + fx * d;
+      q.play.pl.z = sh.z + fz * d;
+      q.play.pl.yaw = Math.atan2(sh.x - q.play.pl.x, sh.z - q.play.pl.z);
+      q.play.refresh();
+      return { sid };
+    }, id);
+    expect(info.sid).toBe(id);
+    await page.waitForTimeout(1800);
+    const seen = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('#labels .placeLabel')].map((e) => Number(e.style.opacity || 0)));
+    expect(Math.max(...seen), `${names[id]}: 20 m 앞에서 이름표 하나는 또렷하다(${seen.join(', ')})`).toBeGreaterThan(0.5);
+    expect(seen.filter((o) => o > 0.05).length, `${names[id]}: 가까운 하나만 보인다`).toBe(1);
+    const perf = await page.evaluate(() => (window.__iiv as unknown as Iiv).info());
+    console.log(`F-4-3 ${names[id]} 대합실 앞 20 m: 그리기 ${perf.calls}번, 삼각형 ${perf.triangles}개`);
+    expect(perf.calls, `${names[id]} 앞 그리기 횟수`).toBeLessThan(150);
+    expect(perf.triangles, `${names[id]} 앞 삼각형 수`).toBeLessThan(300000);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('F-4-3-3. 걸어서 대합실 12 m 안에 오면 안내가 한 번 뜨고(대합실마다), 배를 탄 채로는 뜨지 않는다', async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors = watchErrors(page);
+  await openHarbor(page, '');
+  // 거두어진 알림은 글자가 남아 있어도 보이지 않는다: 떠 있을 때(on)의 글만 읽는다
+  const shown = () => page.evaluate(() => (document.querySelector('#toast')?.classList.contains('on') ? document.querySelector('#toast')!.textContent ?? '' : ''));
+  const place = (sid: string, mode: 'walk' | 'boat', d: number) =>
+    page.evaluate(
+      ([id, m, dist]) => {
+        const q = window.__iiv as unknown as Iiv3;
+        const sh = q.places.shelters!.find((x) => x.id === id)!;
+        const fx = Math.sin((sh.dirDeg * Math.PI) / 180);
+        const fz = -Math.cos((sh.dirDeg * Math.PI) / 180);
+        const x = sh.x + fx * (dist as number);
+        const z = sh.z + fz * (dist as number);
+        q.clock.comp = 0;
+        q.setT(q.nextExtreme(1.13, 'low') ?? q.clock.t);
+        q.play.refresh();
+        if (m === 'walk') {
+          q.play.mode = 'walk';
+          q.play.pl.x = x;
+          q.play.pl.z = z;
+        } else {
+          q.play.mode = 'boat';
+          q.play.boat.x = x;
+          q.play.boat.z = z;
+          q.play.boat.v = 0;
+        }
+        q.toaster.clear();
+        q.play.refresh();
+        return { near: q.harbor.shelterNear(x, z, 12)?.id ?? null };
+      },
+      [sid, mode, d] as const,
+    );
+  const noticed = () => page.evaluate(() => [...(window.__iiv as unknown as Iiv3).noticedShelters].sort());
+
+  // 1) 배를 탄 채로 12 m 안에 와도 안내는 없다
+  expect((await place('daeijak-sh', 'boat', 8)).near).toBe('daeijak-sh');
+  // 다른 알림(길잡이 말풍선 등)이 5초쯤 떠 있다가 거두어진 뒤에도 안내가 없어야 시험이 뜻이 있다: 섬 카드 단추는 떠 있고(카드 가까이), 9초를 기다린다
+  expect(await page.evaluate(() => (window.__iiv as unknown as Iiv3).nearCard()), '배를 탄 자리에서도 섬 카드 단추는 떠 있다').not.toBeNull();
+  await page.waitForTimeout(9000);
+  expect(await noticed()).toEqual([]);
+  expect(await shown()).not.toContain('대합실 안내판');
+
+  // 2) 걸어서 오면 한 번 뜬다. 처음 가까워진 섬 카드 알림이 먼저 5초쯤 뜰 수 있어 기다린다
+  expect((await place('daeijak-sh', 'walk', 8)).near).toBe('daeijak-sh');
+  await expect.poll(shown, { timeout: 20_000 }).toContain('대합실 안내판이에요');
+  const card = await page.evaluate(() => (window.__iiv as unknown as Iiv3).nearCard());
+  expect(card, '섬 카드 단추가 떠 있을 때만 안내한다').not.toBeNull();
+  const msg = await shown();
+  expect(msg).toContain('위쪽의 카드 단추로');
+  expect(msg).toContain('카드를 볼 수 있어요');
+  expect(await noticed()).toEqual(['daeijak-sh']);
+
+  // 3) 같은 대합실에서는 다시 뜨지 않는다(벗어났다가 돌아와도)
+  await page.evaluate(() => (window.__iiv as unknown as Iiv3).toaster.clear());
+  await place('daeijak-sh', 'walk', 40);
+  await page.waitForTimeout(800);
+  await place('daeijak-sh', 'walk', 8);
+  await page.waitForTimeout(9000);
+  expect(await shown()).not.toContain('대합실 안내판');
+  expect(await noticed()).toEqual(['daeijak-sh']);
+
+  // 4) 다른 대합실은 따로 한 번 뜬다
+  expect((await place('seungbong-sh', 'walk', 8)).near).toBe('seungbong-sh');
+  await expect.poll(shown, { timeout: 20_000 }).toContain('대합실 안내판이에요');
+  expect(await noticed()).toEqual(['daeijak-sh', 'seungbong-sh']);
+  expect(errors).toEqual([]);
+});
+
+test('F-4-3-4. 대합실 안으로는 걸어 들어갈 수 없고, 발자국 곁 1 m 안에는 배를 내릴 수 없다', async ({ page }) => {
+  const errors = watchErrors(page);
+  await openHarbor(page, '');
+  for (const id of ['daeijak-sh', 'seungbong-sh', 'soijak-sh']) {
+    const r = await page.evaluate((sid) => {
+      const q = window.__iiv as unknown as Iiv3;
+      const sh = q.places.shelters!.find((x) => x.id === sid)!;
+      const fx = Math.sin((sh.dirDeg * Math.PI) / 180);
+      const fz = -Math.cos((sh.dirDeg * Math.PI) / 180);
+      const at = (u: number, v = 0) => ({ x: sh.x + u * fx - v * fz, z: sh.z + u * fz + v * fx });
+      // 앞에서 가운데로 한 걸음
+      const a = at(3.5);
+      const gate = q.harbor.walkGate(a.x, a.z, sh.x, sh.z);
+      const edge = at(1.75 + 0.8); // 앞 모서리 곁 0.8 m
+      // 실제로 걸어 본다: 앞 5 m에서 가운데를 향해 4초 걷는다
+      q.clock.comp = 0;
+      q.setT(q.nextExtreme(1.13, 'low') ?? q.clock.t);
+      q.play.refresh();
+      q.play.mode = 'walk';
+      const s0 = at(5);
+      q.play.pl.x = s0.x;
+      q.play.pl.z = s0.z;
+      for (let i = 0; i < 80; i++) {
+        q.play.pl.yaw = Math.atan2(sh.x - q.play.pl.x, sh.z - q.play.pl.z);
+        q.play.update(0.05, { x: 0, y: 1 }, 0);
+      }
+      const dx = q.play.pl.x - sh.x;
+      const dz = q.play.pl.z - sh.z;
+      const u = dx * fx + dz * fz;
+      const v = -dx * fz + dz * fx;
+      return { gate, keepCenter: q.harbor.keepOut(sh.x, sh.z), keepEdge: q.harbor.keepOut(edge.x, edge.z), keepFar: q.harbor.keepOut(at(1.75 + 4).x, at(1.75 + 4).z), u, v };
+    }, id);
+    expect(r.gate, `${id} 앞에서 가운데로`).toBe('wall');
+    expect(r.keepCenter, `${id} 가운데는 내리지 않는 자리`).toBe(true);
+    expect(r.keepEdge, `${id} 발자국 곁 0.8 m는 내리지 않는 자리`).toBe(true);
+    expect(r.keepFar, `${id} 발자국에서 4 m 떨어지면 내릴 수 있다`).toBe(false);
+    const inside = Math.abs(r.u) <= 1.75 && Math.abs(r.v) <= 3.0;
+    expect(inside, `${id} 걸어서 발자국 안에 들어갔다(u ${r.u.toFixed(2)}, v ${r.v.toFixed(2)})`).toBe(false);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('F-4-3-5. 정보 화면의 \'실제와 다릅니다\' 문단에 방파제, 등대, 대합실 문구가 있다', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/');
+  await page.waitForFunction(() => (window.__iiv as Iiv | undefined)?.ready === true);
+  await page.locator('#go').click();
+  await expect(page.locator('#start')).toBeHidden();
+  await page.locator('#bSettings').click();
+  await expect(page.locator('#settings')).toHaveClass(/open/);
+  await page.locator('#bAbout').click();
+  await expect(page.locator('#about')).toHaveClass(/open/);
+  await expect(page.locator('#aboutBody')).toContainText('방파제, 등대, 대합실은 모양과 자리를 줄여 넣은 것이라 실제 시설과 다릅니다.');
   expect(errors).toEqual([]);
 });

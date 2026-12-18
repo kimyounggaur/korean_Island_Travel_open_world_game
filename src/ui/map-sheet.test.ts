@@ -153,12 +153,14 @@ describe('해도의 방파제·대합실 자료', () => {
     expect('harbor' in buildMapSpec({ ...gp, breakwaters: [], shelters: [] }, BARS, SIZE)).toBe(false);
   });
 
-  it('대이작도 권역(F-4-1, F-4-2): 방파제 셋이 모두 제안(p)으로 실리고, 등대는 대이작항만 있다', () => {
+  it('대이작도 권역(F-4-1, F-4-2, F-4-3): 방파제 셋과 대합실 셋이 모두 제안(p)으로 실리고, 등대는 대이작항만 있다', () => {
     const spec = buildMapSpec(gp, BARS, SIZE);
     expect(spec.harbor?.breakwaters).toHaveLength(3);
     expect(spec.harbor?.breakwaters.map((b) => b.p)).toEqual([true, true, true]);
     expect(spec.harbor?.breakwaters.map((b) => b.light)).toEqual([true, false, false]);
-    expect(spec.harbor?.shelters).toEqual([]);
+    expect(spec.harbor?.shelters).toHaveLength(3);
+    expect(spec.harbor?.shelters.map((q) => q.p)).toEqual([true, true, true]);
+    expect(harborSymbols(spec.harbor)).toEqual({ breakwater: true, light: true, shelter: true, proposed: true });
   });
 
   it('방파제는 점 목록·등대 여부·p를, 대합실은 자리와 p를 그대로 싣는다', () => {

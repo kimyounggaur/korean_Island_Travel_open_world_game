@@ -7,13 +7,13 @@ import { GameClock } from './play/clock';
 import { TideCard, compText } from './ui/tide-card';
 import type { TideFile } from './tide/tide-file';
 import { layoutMsgs, watchMsgsLayout } from './ui/layout';
-import { IslandLabels, type LabelSpec } from './ui/labels';
+import { IslandLabels, shelterLabelSpecs, type LabelSpec } from './ui/labels';
 import { headingFromBearing, isNoLanding, loadPlaces, nearestCard, toGamePlaces, type CardZone, type Places } from './world/places';
 import { planPier, planTrees } from './world/props-plan';
 import { Actors, type MarkerSpec } from './render/actors';
 import { loadModels, type ModelId } from './render/model-library';
 import { coastalPlan } from './world/coastal-plan';
-import { makeHarbor } from './world/harbor';
+import { HARBOR, makeHarbor } from './world/harbor';
 import { harborModelsSkipped, planHarbor } from './world/harbor-plan';
 import { CoastalBatches } from './render/coastal-batches';
 import { HarborLamp } from './render/harbor-lamp';
@@ -122,6 +122,8 @@ let cardUi: IslandCardUi | null = null;
 let cardZones: CardZone[] = [];
 let nearCard: CardId | null = null;
 const noticedCards = new Set<CardId>();
+/** 이번 놀이에서 안내를 이미 띄운 대합실(항구 상세 설계서 8-3) */
+const noticedShelters = new Set<string>();
 const openedCards = new Set<CardId>();
 /** 처음 10분 안내(10단계): 흐름 순서대로 말풍선을 한 번씩. 놀이를 시작한 뒤 흐른 실제 초와 풀등 꼭대기 높이 */
 const guide = new Guide();
@@ -140,6 +142,8 @@ let pendingNotice: string | null = null;
 let startPose: Start = { x: 0, z: 0, h: 0 };
 let surfaceAt: (x: number, z: number) => number = () => 0;
 let heightAtFn: (x: number, z: number) => number = () => 0;
+/** 사람 자리 둘레 r m 안의 가장 가까운 대합실(장소가 열릴 때 항구에서 채운다) */
+let shelterNearFn: (x: number, z: number, r: number) => { id: string } | null = () => null;
 let high = false;
 let simT = 0;
 let started = false;
@@ -406,6 +410,11 @@ function syncCard(): void {
   b.setAttribute('aria-label', CT.open(name));
   b.classList.toggle('new', !openedCards.has(nearCard));
   if (!noticedCards.has(nearCard) && toaster.showIfIdle(CT.avail(name), 5)) noticedCards.add(nearCard);
+  // 대합실 안내(8-3): 걷는 중에 12 m 안으로 처음 왔고 섬 카드 단추가 떠 있을 때만, 대합실마다 한 번. 다른 알림이 떠 있으면 다음 프레임에 다시 시도한다.
+  if (play?.mode === 'walk') {
+    const sh = shelterNearFn(at!.x, at!.z, HARBOR.SHELTER_NOTICE_R);
+    if (sh && !noticedShelters.has(sh.id) && toaster.showIfIdle(CT.shelter(name), 5)) noticedShelters.add(sh.id);
+  }
 }
 
 function syncBadge(): void {
@@ -795,6 +804,7 @@ async function init(): Promise<void> {
   // 나무·선착장·이름표·관측 표식·해도는 지형 그대로. 시험 통로 __iiv.heightAt도 지형 그대로.
   const playH = harbor.heightAt;
   heightAtFn = playH;
+  shelterNearFn = harbor.shelterNear;
   surfaceAt = (x, z) => Math.max(terrainSurface(x, z), harbor.raisedAt(x, z));
   const trees = planTrees(hAt, { size: hf.size, scale: hf.meta.scale });
   const piers = (gp?.piers ?? []).map((p) => planPier(p, hAt));
@@ -804,7 +814,7 @@ async function init(): Promise<void> {
   lamp?.dispose();
   lamp = harborPlan.lights.length ? new HarborLamp(harborPlan.lights) : undefined;
   if (lamp?.points) sea.scene.add(lamp.points);
-  labels.set(labelSpecs(gp, hAt));
+  labels.set([...labelSpecs(gp, hAt), ...shelterLabelSpecs(harborPlan.shelters)]);
   actors.setMarkers(markerSpecs(gp, hAt), hAt);
   obsSpots = obsSpotList(gp, hAt);
   const scenery = coastalPlan(trees, piers, gp, terrainSurface, harborPlan);
@@ -1015,6 +1025,8 @@ async function init(): Promise<void> {
       treeCount: trees.length,
       pierCount: piers.length,
       labelCount: labels.count,
+      placeLabelCount: labels.placeCount,
+      noticedShelters,
       crest: bar?.crest ?? null,
       bar: bar ?? null,
       play,

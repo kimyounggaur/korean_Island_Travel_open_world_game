@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 // - 시험 항구(?harbor=test, 개발 서버에서만)에서는 4개를 모두 받고 단순 도형 넷이 감춰지며 모델이 그려진다.
 // - 모델 파일 받기가 끊어지면 단순 도형으로 열린다.
 // - 방파제도 대합실도 없는 바다(연습 바다, 덕적도 권역)는 4개를 받지 않는다.
-// - 대이작도 권역(F-4-1: 방파제 하나, 테트라포드 없음, 등대 하나)은 윗길 판과 등대만 받아 14개이고, 더미와 대합실은 받지 않는다.
+// - 대이작도 권역(F-4-1~F-4-3: 방파제 셋, 테트라포드 없음, 등대 하나, 대합실 셋)은 윗길 판, 등대, 대합실을 받아 15개이고, 더미는 받지 않는다.
 // - /tools/model-viewer.html에서 4종이 열리고 세 단계가 바뀐다.
 const HARBOR_MODELS = ['breakwater_cap', 'breakwater_armor', 'harbor_light', 'waiting_shelter'] as const;
 const SHAPE_OF: Record<(typeof HARBOR_MODELS)[number], string> = {
@@ -233,21 +233,21 @@ test.describe('받는 규칙: 시설이 없는 바다는 항구 모델을 받지
     });
   }
 
-  test('대이작도 권역(방파제 셋, 테트라포드 없음, 등대 하나)은 윗길 판과 등대만 받아 14개다', async ({ page }, info) => {
+  test('대이작도 권역(방파제 셋, 테트라포드 없음, 등대 하나, 대합실 셋)은 윗길 판, 등대, 대합실을 받아 15개다', async ({ page }, info) => {
     test.skip(info.project.name !== 'desktop', '받은 파일 목록은 한 번이면 된다');
     const errors = watchErrors(page);
     const seen = trackModels(page);
     const names = await open(page, '');
     await page.locator('#go').click();
     await page.waitForTimeout(800);
-    expect(new Set(names).size).toBe(14);
+    expect(new Set(names).size).toBe(15);
     expect(names).toContain('breakwater_cap');
     expect(names).toContain('harbor_light');
+    expect(names).toContain('waiting_shelter');
     expect(names).not.toContain('breakwater_armor');
-    expect(names).not.toContain('waiting_shelter');
     expect(seen).not.toContain('breakwater_armor');
-    expect(seen).not.toContain('waiting_shelter');
-    expect(new Set(seen).size).toBe(14);
+    expect(seen).toContain('waiting_shelter');
+    expect(new Set(seen).size).toBe(15);
     const r = await page.evaluate((ids) => {
       const q = window.__iiv as unknown as Iiv;
       return ids.map((id) => q.scenery[id].length);
@@ -255,7 +255,7 @@ test.describe('받는 규칙: 시설이 없는 바다는 항구 모델을 받지
     expect(r[0]).toBeGreaterThan(5); // 윗길 판
     expect(r[1]).toBe(0); // 테트라포드 더미(어림표에서 '없음')
     expect(r[2]).toBe(1); // 등대
-    expect(r[3]).toBe(0); // 대합실
+    expect(r[3]).toBe(3); // 대합실(선착장마다 하나)
     expect(errors).toEqual([]);
   });
 });

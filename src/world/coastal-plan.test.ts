@@ -201,9 +201,12 @@ describe('방파제 둘레 비우기(6-7, F-4-1)', () => {
   const withHarbor = coastalPlan(trees, piers, places, ground, harborPlan);
   const inCircle = (p: Placement) => harborPlan.clear.some(c => Math.hypot(p.x - c.x, p.z - c.z) < c.r);
 
-  it('빼는 원이 있다: 방파제 가운데선을 따라 3 m쯤마다 반지름 6 m', () => {
+  it('빼는 원이 있다: 방파제 가운데선을 따라 3 m쯤마다 반지름 6 m, 대합실마다 하나씩 반지름 7 m(F-4-3)', () => {
     expect(harborPlan.clear.length).toBeGreaterThan(5);
-    for (const c of harborPlan.clear) expect(c.r).toBe(6);
+    const shelterCircles = harborPlan.clear.filter(c => c.r === 7);
+    expect(shelterCircles).toHaveLength(places.shelters!.length);
+    for (const c of harborPlan.clear) expect([6, 7]).toContain(c.r);
+    for (const sh of places.shelters!) expect(shelterCircles.some(c => c.x === sh.x && c.z === sh.z), sh.id).toBe(true);
   });
 
   it('원 안의 바위·자갈·나무는 모두 빠지고, 원 밖의 것은 자리·크기·방향·순서가 하나도 다르지 않다', () => {
@@ -213,9 +216,9 @@ describe('방파제 둘레 비우기(6-7, F-4-1)', () => {
       expect(withHarbor[id], id).toEqual(plan[id].filter(p => !inCircle(p)));
       removed += plan[id].length - withHarbor[id].length;
     }
-    // 대이작항 방파제 뿌리 둘레에는 바위 둘과 자갈 하나가 있었다(시험이 아무것도 안 빼는 시험이 아님을 확인)
+    // 방파제 셋과 대합실 셋의 둘레에서 바위 셋과 자갈 둘이 빠진다(시험이 아무것도 안 빼는 시험이 아님을 확인)
     expect(removed).toBeGreaterThan(0);
-    expect(removed).toBeLessThan(10);
+    expect(removed).toBeLessThan(10); // 지금 잰 값 5(바위 3, 자갈 2, 나무 0)
   });
 
   it('빼는 것은 이 네 종류뿐이다. 선착장, 항구 모델, 목섬의 해송 세 그루는 그대로다', () => {
@@ -265,12 +268,12 @@ describe('항구 모델 받는 규칙(7-4)', () => {
     expect([...harborModelsNeeded(shOnly)]).toEqual(['waiting_shelter']);
   });
 
-  it('지금 대이작도 권역의 자료에는 방파제 셋(모두 테트라포드 없음, 등대는 대이작항만)뿐이라 윗길 판과 등대 모델만 받는다(F-4-1, F-4-2)', () => {
+  it('지금 대이작도 권역의 자료에는 방파제 셋(모두 테트라포드 없음, 등대는 대이작항만)과 대합실 셋이 있어 윗길 판, 등대, 대합실 모델을 받는다(F-4-1, F-4-2, F-4-3)', () => {
     expect((places.breakwaters ?? []).map(b => b.id)).toEqual(['daeijak-bw', 'seungbong-bw', 'beoran-bw']);
     expect((places.breakwaters ?? []).every(b => b.armor === 'none')).toBe(true);
     expect((places.breakwaters ?? []).filter(b => b.light).map(b => b.id)).toEqual(['daeijak-bw']);
-    expect(places.shelters ?? []).toEqual([]);
-    expect(harborModelsSkipped(planHarbor(places, ground))).toEqual(['breakwater_armor', 'waiting_shelter']);
+    expect((places.shelters ?? []).map(s => s.id)).toEqual(['daeijak-sh', 'seungbong-sh', 'soijak-sh']);
+    expect(harborModelsSkipped(planHarbor(places, ground))).toEqual(['breakwater_armor']);
   });
 
   it('연습 바다와 덕적도 권역처럼 방파제도 대합실도 없는 자료는 항구 모델을 받지 않는다', () => {

@@ -292,9 +292,10 @@ describe('게임 좌표로 바꾸기: 방파제와 대합실', () => {
     const g = toGamePlaces(base(), 0.25);
     expect('breakwaters' in g).toBe(false);
     expect('shelters' in g).toBe(false);
-    // 연습 바다는 항구가 없다. 대이작도 권역은 F-4-1부터 방파제 한 줄이 있고 대합실은 아직 없다.
+    // 연습 바다는 항구가 없다. 대이작도 권역은 F-4-1부터 방파제가, F-4-3부터 대합실이 있다.
     expect('breakwaters' in toGamePlaces(practice, 0.25)).toBe(false);
-    expect('shelters' in toGamePlaces(ijak, 0.25)).toBe(false);
+    expect('shelters' in toGamePlaces(practice, 0.25)).toBe(false);
+    expect(toGamePlaces(ijak, 0.25).shelters).toHaveLength(3);
   });
   it('하나만 있어도 그것만 바뀐다', () => {
     const g = toGamePlaces({ ...base(), shelters: p.shelters }, 0.25);
@@ -304,11 +305,11 @@ describe('게임 좌표로 바꾸기: 방파제와 대합실', () => {
 });
 
 describe('지금 있는 장소 파일은 새 항목이 없어도 그대로 통과한다', () => {
-  it('ijak, practice-sea: 검사 통과. 연습 바다에는 새 목록이 없고, 대이작도에는 방파제 목록만 있다(F-4-1)', () => {
+  it('ijak, practice-sea: 검사 통과. 연습 바다에는 새 목록이 없고, 대이작도에는 방파제와 대합실 목록이 있다(F-4-1, F-4-3)', () => {
     for (const f of [ijak, practice]) expect(validatePlaces(f)).toEqual([]);
     expect('breakwaters' in practice || 'shelters' in practice).toBe(false);
     expect('breakwaters' in ijak).toBe(true);
-    expect('shelters' in ijak).toBe(false);
+    expect('shelters' in ijak).toBe(true);
     expect(validatePlaces(ijak, { size: ijakOutline.size })).toEqual([]);
   });
 });

@@ -21,6 +21,20 @@ describe('고지 문구(AGENT_RULES 11·15, 상세 설계서 6장)', () => {
     expect(about).toContain(TEXTS.realDiff);
   });
 
+  it('정보 화면의 \'실제와 다릅니다\' 문단에 방파제·등대·대합실이 줄여 넣은 것이라는 말이 있다(항구 상세 설계서 8-4)', () => {
+    const about = aboutHtml({ tideReal: false, tour: loadIslands() });
+    expect(about).toContain(TEXTS.harbor);
+    for (const w of ['방파제', '등대', '대합실', '실제 시설과 다릅니다']) expect(TEXTS.harbor).toContain(w);
+    // 시작 화면에도 같은 말이 따로 박혀 있지 않다(고지는 한 곳에서만 관리한다)
+    expect(start).not.toContain(TEXTS.harbor);
+  });
+
+  it('대합실 안내 글은 섬 이름을 넣고, 카드 단추를 안내하며, 대합실마다 같은 글이다(항구 상세 설계서 8-3)', () => {
+    expect(ALL.CARD_T.shelter('대이작도')).toBe('대합실 안내판이에요. 위쪽의 카드 단추로 대이작도 카드를 볼 수 있어요.');
+    expect(ALL.CARD_T.shelter('승봉도')).toContain('승봉도');
+    expect(ALL.CARD_T.shelter('승봉도')).toContain('카드 단추');
+  });
+
   it('출처 문구는 장부의 형식을 따른다(기관명, 공공누리 유형)', () => {
     expect(TEXTS.tideReal).toMatch(/^국립해양조사원, TideBED 예측 조위\(공공누리 제1유형\)/);
     expect(TEXTS.tour).toMatch(/^한국관광공사, 국문 관광정보 서비스/);

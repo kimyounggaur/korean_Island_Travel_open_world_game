@@ -34,7 +34,7 @@ export function aboutHtml(a: AboutInfo): string {
   ];
   return (
     `<h3>${ABOUT_T.gameH}</h3><p>${esc(TEXTS.nonProfit)} ${esc(TEXTS.noSponsor)}</p>` +
-    `<h3>${ABOUT_T.diffH}</h3><p>${esc(TEXTS.realDiff)} ${esc(TEXTS.model)}</p>` +
+    `<h3>${ABOUT_T.diffH}</h3><p>${esc(TEXTS.realDiff)} ${esc(TEXTS.model)} ${esc(TEXTS.harbor)}</p>` +
     `<h3>${ABOUT_T.privacyH}</h3><p>${esc(TEXTS.privacy)}</p>` +
     `<h3>${ABOUT_T.sourcesH}</h3><ul class="src">${src.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>`
   );

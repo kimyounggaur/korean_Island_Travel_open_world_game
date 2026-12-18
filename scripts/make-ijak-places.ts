@@ -15,7 +15,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Island, Outline } from '../src/world/outline';
-import { heightAt, signedDistance } from '../src/world/terrain-gen';
+import { buildGrid, heightAt, signedDistance } from '../src/world/terrain-gen';
+import { HEIGHT_RANGE, Heightfield, decodeU16, encodeU16, type HeightfieldMeta } from '../src/world/heightfield';
 import {
   bearingDir,
   bearingTo,
@@ -30,11 +31,12 @@ import {
   type Pier,
   type PlaceLabel,
   type Places,
+  type Shelter,
   type Viewpoint,
   toGamePlaces,
 } from '../src/world/places';
 import { PROTOTYPE_MODEL } from '../src/tide/model';
-import { checkHarborOnTerrain } from '../src/world/harbor';
+import { checkHarborOnTerrain, findShelterSpot, shelterFootprintRange } from '../src/world/harbor';
 import { planBreakwater, type BreakwaterHint } from './lib/harbor-hint';
 import { IJAK_ISLANDS, MOKSEOM, NO_LANDING_MARGIN_M } from './lib/outline-from-dem';
 
@@ -303,6 +305,27 @@ for (const hint of BREAKWATER_HINTS) {
   }
 }
 
+// ───────────────────────── 대합실 ─────────────────────────
+// 항구 상세 설계서 9-2(F-4-3): 기준 선착장의 뿌리 둘레에서 늘 마르고 가장 평평한 자리를 `findShelterSpot`이 찾는다. 앞면은 선착장 뿌리를 본다.
+// 대합실이 실제로 있는지, 어느 쪽에 있는지는 확인하지 못했다(부록 A의 칸이 '모름'·'미확인'이거나 쪽을 모른다). 그래서 세 곳 모두
+// AI가 지형만 보고 놓은 제안(p: true)이고, 사람이 알려 준 자리가 생기면 `around`(실제 m)에 적어 그 둘레 15 m 안만 훑게 한다.
+// 소이작은 여객선이 닿는 큰말 쪽 선착장(soijak-pier) 곁이며 벌안항 쪽이 아니다.
+interface ShelterHint {
+  id: string;
+  /** 화면 이름표에 쓰는 글 */
+  name: string;
+  /** 자리를 찾을 때 기준으로 삼는 선착장의 id */
+  pier: string;
+  /** (선택) 사람이 자리를 알려 준 경우의 실제 m 좌표. 있으면 그 둘레 15 m만 훑는다 */
+  around?: { x: number; z: number };
+}
+const SHELTER_HINTS: ShelterHint[] = [
+  { id: 'daeijak-sh', name: '대합실', pier: 'ijak-pier' },
+  { id: 'seungbong-sh', name: '대합실', pier: 'seungbong-pier' },
+  { id: 'soijak-sh', name: '대합실', pier: 'soijak-pier' },
+];
+const GAME_SCALE = 0.25;
+
 // ───────────────────────── 쓰기 ─────────────────────────
 const places: Places = {
   format: 'iiv-places',
@@ -313,7 +336,8 @@ const places: Places = {
     '전망 지점은 대상이 보이는 자리로 골랐다. 내리지 않는 구역은 바다에서 보는 섬 다섯 곳의 둘레 ' +
     `${NO_LANDING_MARGIN_M} m다. 사람이 편집기에서 보고 숫자를 직접 고쳐도 된다. 측량 좌표와 지도 그림은 쓰지 않았다. ` +
     '방파제(대이작항)는 사람이 항공영상을 보고 어림잡은 방위와 거리를 선착장 기준으로 옮긴 제안(p)이다. ' +
-    '승봉리항과 벌안항의 방파제는 사람이 값을 주지 않아 AI가 지형만 보고 선착장 옆에 어림으로 놓은 제안(p)이고 실제 자리와 다를 수 있다.',
+    '승봉리항과 벌안항의 방파제는 사람이 값을 주지 않아 AI가 지형만 보고 선착장 옆에 어림으로 놓은 제안(p)이고 실제 자리와 다를 수 있다. ' +
+    '대합실 세 곳(선착장마다 하나)은 선착장 뿌리 둘레에서 늘 마르고 가장 평평한 자리를 AI가 계산해 놓은 제안(p)이며, 실제 건물이 있는지와 자리는 확인하지 못했다.',
   start: { ...start, heading },
   piers,
   viewpoints,
@@ -321,7 +345,51 @@ const places: Places = {
   cards,
   noLanding,
   breakwaters,
+  shelters: [],
 };
+// 대합실 자리 찾기(9-2). 찾는 일은 게임 m(실제 × 0.25)에서 하고, 고른 자리는 실제 m로 되돌려 1 m로 반올림해 적는다.
+const gameBase = toGamePlaces(places, GAME_SCALE);
+// 게임이 읽는 땅 높이는 scripts/build-terrain.ts가 만드는 높이 지형(512×512, 16비트로 줄인 값)이다. 대합실은 발자국 높이 차를 0.5 m 격자로 재고
+// 늘 마른지(0.27 m 여유)를 보는 자리라 윤곽에서 바로 계산한 값이 아니라 같은 방법으로 만든 그 지형으로 고른다(미리보기 H와 조금 다르다).
+const TERRAIN_N = 512;
+const terrainGrid = buildGrid(outline, TERRAIN_N, GAME_SCALE);
+const terrainMeta: HeightfieldMeta = {
+  format: 'iiv-heightfield',
+  version: 1,
+  name: outline.name,
+  n: TERRAIN_N,
+  size: outline.size * GAME_SCALE,
+  realSize: outline.size,
+  scale: GAME_SCALE,
+  hmin: HEIGHT_RANGE.hmin,
+  hmax: HEIGHT_RANGE.hmax,
+  source: IN,
+  sandbars: [],
+};
+const terrainHf = new Heightfield(terrainMeta, decodeU16(encodeU16(terrainGrid, HEIGHT_RANGE.hmin, HEIGHT_RANGE.hmax), HEIGHT_RANGE.hmin, HEIGHT_RANGE.hmax));
+const gameGround = (x: number, z: number): number => terrainHf.heightAt(x, z);
+const shelters: Shelter[] = [];
+const shReports: { id: string; range: number; flat: boolean; fromRoot: number; ground: number }[] = [];
+for (const hint of SHELTER_HINTS) {
+  const pier = gameBase.piers.find((q) => q.id === hint.pier);
+  if (!pier) throw new Error(`대합실 ${hint.id}의 기준 선착장 ${hint.pier}이(가) 없습니다`);
+  const spot = findShelterSpot(pier, gameGround, {
+    highWater: HIGH_WATER,
+    breakwaters: gameBase.breakwaters ?? [],
+    ...(hint.around ? { around: { x: hint.around.x * GAME_SCALE, z: hint.around.z * GAME_SCALE } } : {}),
+  });
+  if (!spot) {
+    console.error(`대합실 ${hint.id}을(를) 놓을 자리를 못 찾아 멈춥니다(선착장 ${hint.pier} 둘레에 늘 마른 땅이 없음)`);
+    process.exit(1);
+  }
+  const sh: Shelter = { id: hint.id, name: hint.name, x: Math.round(spot.x / GAME_SCALE), z: Math.round(spot.z / GAME_SCALE), dirDeg: Math.round(spot.dirDeg) % 360, p: true };
+  shelters.push(sh);
+  // 반올림한 자리에서 다시 잰 값을 보고한다
+  const g = { ...sh, x: sh.x * GAME_SCALE, z: sh.z * GAME_SCALE };
+  const r = shelterFootprintRange(gameGround, g);
+  shReports.push({ id: sh.id, range: r.range, flat: r.range <= 1.2, fromRoot: Math.hypot(g.x - pier.x, g.z - pier.z), ground: gameGround(g.x, g.z) });
+}
+places.shelters = shelters;
 const errs = validatePlaces(places, { size: outline.size });
 if (errs.length) {
   console.error('만든 장소 파일이 검사를 통과하지 못했습니다:');
@@ -329,8 +397,7 @@ if (errs.length) {
   process.exit(1);
 }
 // 지형과 맞는지 미리 본다(3-3). 진짜 검사는 지형을 만들 때(scripts/build-terrain.ts)에 방금 만든 지형으로 한다. 여기서는 같은 윤곽의 땅 높이 함수를 게임 좌표로 감싸 넘긴다.
-const GAME_SCALE = 0.25;
-const harborCheck = checkHarborOnTerrain(toGamePlaces(places, GAME_SCALE), (x, z) => H(x / GAME_SCALE, z / GAME_SCALE), { highWater: HIGH_WATER });
+const harborCheck = checkHarborOnTerrain(toGamePlaces(places, GAME_SCALE), gameGround, { highWater: HIGH_WATER });
 for (const w of harborCheck.warnings) console.warn(' ! 경고: ' + w);
 if (harborCheck.errors.length) {
   console.error('방파제가 지형과 맞지 않아 아무 파일도 만들지 않았습니다:');
@@ -343,7 +410,7 @@ const text =
   `{\n  "format": "iiv-places",\n  "version": 1,\n  "notes": ${JSON.stringify(places.notes)},\n` +
   `  "start": ${JSON.stringify(places.start)},\n` +
   `  "piers": ${list(places.piers)},\n  "viewpoints": ${list(places.viewpoints)},\n  "labels": ${list(places.labels)},\n` +
-  `  "cards": ${list(cards)},\n  "noLanding": ${list(noLanding)},\n  "breakwaters": ${list(breakwaters)}\n}\n`;
+  `  "cards": ${list(cards)},\n  "noLanding": ${list(noLanding)},\n  "breakwaters": ${list(breakwaters)},\n  "shelters": ${list(shelters)}\n}\n`;
 mkdirSync(dirname(OUT), { recursive: true });
 writeFileSync(OUT, text);
 
@@ -369,5 +436,6 @@ for (const [i, b] of breakwaters.entries()) {
   const q = bwReports[i];
   console.log(`  방파제 ${b.id}: 점 ${b.pts.map((t) => `(${t[0]}, ${t[1]})`).join(' → ')}, 전체 ${Math.round(q.totalLen)} m, 뿌리 땅 ${q.rootGround.toFixed(1)} m(물가에서 ${q.rootInland} m 안쪽${q.noStep ? ', 뿌리 한 단 없음' : ''}), 머리 땅 ${q.headGround.toFixed(1)} m, 어림 시작점이 ${q.startWasLand ? '뭍' : '바다'}였고 물가까지 ${q.shoreMoved} m, 테트라포드 ${b.armor}, 등대 ${b.light ? `${b.light.color} ${b.light.sec}초` : '없음'}`);
 }
+for (const q of shReports) console.log(`  대합실 ${q.id}: 발자국 높이 차 ${q.range.toFixed(2)} m(${q.flat ? '평지' : '받침 위'}), 선착장 뿌리에서 ${q.fromRoot.toFixed(1)} m(게임 m), 가운데 땅 ${q.ground.toFixed(2)} m`);
 console.log(`  지형 검사(미리): 오류 ${harborCheck.errors.length}, 경고 ${harborCheck.warnings.length}`);
 for (const q of noLanding) console.log(`  내리지 않는 구역 ${q.name}: 점 ${q.poly.length}개, 둘레에서 ${q.margin} m`);

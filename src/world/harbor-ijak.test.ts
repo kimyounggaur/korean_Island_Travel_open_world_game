@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { DRAFT, findDeep, isGrounded } from '../play/boat';
 import { WALK } from '../play/walk';
 import { PROTOTYPE_MODEL } from '../tide/model';
-import { checkHarborOnTerrain, makeHarbor, type Harbor } from './harbor';
+import { checkHarborOnTerrain, HARBOR, HARBOR_CHECK, makeHarbor, shelterFootprintRange, ShelterShape, type Harbor } from './harbor';
+import { planHarbor, SHELTER_BASE_MIN_RANGE } from './harbor-plan';
 import { decodeU16, Heightfield, type HeightfieldMeta } from './heightfield';
 import { bearingDir, bearingTo, pierEnds, toGamePlaces, validatePlaces, type Places } from './places';
 
@@ -35,14 +36,16 @@ describe('대이작항 방파제의 자료', () => {
     expect(bw.armor).toBe('none');
     expect(bw.light).toEqual({ color: 'green', sec: 5 });
     expect(bw.p).toBe(true);
-    expect(source.shelters ?? []).toEqual([]);
+    // 대합실은 F-4-3에서 선착장마다 하나씩(아래 '대합실 자료' 묶음)
   });
 
-  it('모양 검사 오류 0, 지형 검사 오류 0, 경고 0(3-2, 3-3)', () => {
+  it('모양 검사 오류 0, 지형 검사 오류 0, 경고는 대이작 대합실의 "받침 위" 하나뿐(3-2, 3-3, F-4-3)', () => {
     expect(validatePlaces(source, { size: outlineSize })).toEqual([]);
     const check = checkHarborOnTerrain(gp, ground, { highWater: HIGH });
     expect(check.errors).toEqual([]);
-    expect(check.warnings).toEqual([]);
+    expect(check.warnings).toHaveLength(1);
+    expect(check.warnings[0]).toContain('daeijak-sh');
+    expect(check.warnings[0]).toContain('받침 위');
   });
 
   it('어림표대로다: 선착장 뿌리에서 동쪽 약 110 m에서 시작해 북동 56도로 뻗고 물가에서 머리까지 약 130 m', () => {
@@ -332,5 +335,93 @@ describe.each(SMALL_PORTS)('$id (어림, F-4-2)', ({ id, pierId, startBearing, s
     expect(a.total).toBeGreaterThan(300); // 지금 잰 값: 승봉리항 793곳, 벌안항 571곳
     expect(a.found).toBe(c.found);
     expect(a.found / a.total).toBeGreaterThan(0.4); // 지금 잰 값: 승봉리항 52%, 벌안항 85%
+  });
+});
+
+/**
+ * 대합실(F-4-3): 세 선착장(대이작, 승봉, 소이작)마다 하나씩, 사람이 자리를 주지 않아 AI가 지형만 보고 놓은 제안(p)이다.
+ * 소이작의 것은 큰말 쪽 여객선 선착장 옆이며 벌안항이 아니다. 시험은 '규칙대로 놓였는가'와 '놀이를 해치지 않는가'를 본다.
+ */
+const SHELTERS = [
+  { id: 'daeijak-sh', pierId: 'ijak-pier', base: true },
+  { id: 'seungbong-sh', pierId: 'seungbong-pier', base: false },
+  { id: 'soijak-sh', pierId: 'soijak-pier', base: true },
+] as const;
+
+describe('대합실 셋의 자료(F-4-3)', () => {
+  const plan = planHarbor(gp, ground);
+
+  it('선착장마다 하나씩(대이작, 승봉, 소이작 차례)이고 이름은 대합실, 모두 제안(p) 표시다', () => {
+    expect(source.shelters!.map((q) => q.id)).toEqual(SHELTERS.map((q) => q.id));
+    for (const q of source.shelters!) {
+      expect(q.name).toBe('대합실');
+      expect(q.p).toBe(true);
+      expect(q.dirDeg).toBeGreaterThanOrEqual(0);
+      expect(q.dirDeg).toBeLessThan(360);
+    }
+    expect(plan.shelters.map((q) => q.id)).toEqual(SHELTERS.map((q) => q.id));
+  });
+
+  it.each(SHELTERS)('$id: 기준 선착장 뿌리에서 가깝고(게임 7~35 m), 선착장 선과 방파제에서 규칙만큼 떨어져 있다', ({ id, pierId }) => {
+    const q = gp.shelters!.find((r) => r.id === id)!;
+    const pierG = gp.piers.find((r) => r.id === pierId)!;
+    const root = pierEnds(pierG);
+    const d = Math.hypot(q.x - root.x0, q.z - root.z0);
+    expect(d).toBeGreaterThanOrEqual(7 - 0.5);
+    expect(d).toBeLessThanOrEqual(35 + 0.5);
+    // validatePlaces가 통과시키는 규칙(선착장 20 m, 방파제 24 m, 대합실끼리 40 m: 실제 m)은 위 '모양 검사 오류 0'이 보장한다
+  });
+
+  it.each(SHELTERS)('$id: 발자국의 가장 낮은 땅이 가장 높은 물보다 0.27 m 이상 높고, 높이 차가 3.5 m를 넘지 않는다', ({ id }) => {
+    const q = gp.shelters!.find((r) => r.id === id)!;
+    const r = shelterFootprintRange(ground, q);
+    expect(r.lo).toBeGreaterThanOrEqual(HIGH + HARBOR.ROOT_MARGIN - 1e-9);
+    expect(r.range).toBeLessThanOrEqual(HARBOR_CHECK.SHELTER_RANGE_MAX);
+  });
+
+  it('높이 차이와 받침 보고: 대이작은 3 m쯤 높이 차라 받침 위에 서고(1.2 m 넘음), 소이작은 낮은 받침(0.15 m 이상), 승봉은 받침 없는 평지다', () => {
+    const report = SHELTERS.map(({ id, base }) => {
+      const q = gp.shelters!.find((r) => r.id === id)!;
+      const r = shelterFootprintRange(ground, q);
+      const pl = plan.shelters.find((r2) => r2.id === id)!;
+      return { id, base, range: r.range, hasBase: pl.baseY0 !== null, floorY: pl.floorY };
+    });
+    for (const r of report) {
+      expect(r.hasBase, `${r.id} 받침(높이 차 ${r.range.toFixed(2)} m)`).toBe(r.range >= SHELTER_BASE_MIN_RANGE);
+      expect(r.hasBase, r.id).toBe(r.base);
+      expect(r.range > HARBOR_CHECK.SHELTER_RANGE_FLAT, `${r.id} 받침 위(경고) 여부`).toBe(r.id === 'daeijak-sh');
+      expect(r.floorY).toBeGreaterThan(HIGH);
+    }
+  });
+
+  it.each(SHELTERS)('$id: 걸어서 대합실 안으로 들어갈 수 없고(벽), 발자국 곁 1 m 안에는 배를 내릴 수 없다', ({ id }) => {
+    const q = gp.shelters!.find((r) => r.id === id)!;
+    const h = makeHarbor(gp, ground);
+    const shape = new ShelterShape(q);
+    const at = (u: number, v = 0): [number, number] => [q.x + u * shape.fx - v * shape.fz, q.z + u * shape.fz + v * shape.fx];
+    const front = HARBOR.SHELTER_D / 2;
+    // 앞에서, 옆에서 가운데로
+    for (const [fromU, fromV] of [[front + 1.5, 0], [0, HARBOR.SHELTER_W / 2 + 1.5]] as const) {
+      const [x0, z0] = at(fromU, fromV);
+      expect(h.walkGate(x0, z0, q.x, q.z), `${id} 바깥에서 가운데로`).toBe('wall');
+    }
+    expect(h.keepOut(q.x, q.z)).toBe(true);
+    const [ex, ez] = at(front + 0.8);
+    expect(h.keepOut(ex, ez), '앞 모서리 곁 0.8 m').toBe(true);
+    const [fx2, fz2] = at(front + 4);
+    expect(h.shelterNear(fx2, fz2, HARBOR.SHELTER_NOTICE_R)?.id, '12 m 안 안내 자리').toBe(id);
+    expect(h.shelterNear(...at(front + 30), HARBOR.SHELTER_NOTICE_R)?.id ?? null, '30 m 밖에서는 안내가 없다').toBeNull();
+  });
+
+  it('장소 파일에는 위도·경도를 뜻하는 열쇠도, 설명(notes)에 그 낱말도, 날짜도 없다(AGENT_RULES 10)', () => {
+    const raw = readFileSync('public/terrain/ijak.places.json', 'utf8');
+    const keys: string[] = [];
+    JSON.parse(raw, function (k) {
+      if (k) keys.push(k);
+      return this[k];
+    });
+    for (const k of keys) expect(k, k).not.toMatch(/^(lat|lng|lon|latitude|longitude|위도|경도)$/i);
+    expect(String((source as unknown as { notes?: string }).notes ?? '')).not.toMatch(/위도|경도/);
+    expect(raw).not.toMatch(/\d{4}-\d{2}-\d{2}/);
   });
 });

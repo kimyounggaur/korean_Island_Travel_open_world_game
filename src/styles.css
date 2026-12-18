@@ -10,6 +10,7 @@ button:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
 #labels{position:fixed;inset:0;overflow:hidden;pointer-events:none}
 .islandLabel{position:absolute;left:0;top:0;opacity:0;white-space:nowrap;font:21px/1 "Do Hyeon","IBM Plex Sans KR",sans-serif;letter-spacing:.02em;color:var(--ink);text-shadow:0 1px 2px rgba(3,20,26,.9),0 0 10px rgba(3,20,26,.55);will-change:transform,opacity}
 .islandLabel.bar{font-size:16px;color:var(--sand);text-shadow:none;background:rgba(5,34,42,.62);border:1px solid var(--line);border-radius:999px;padding:4px 11px 3px}
+.placeLabel{position:absolute;left:0;top:0;opacity:0;white-space:nowrap;font:15px/1 "Do Hyeon","IBM Plex Sans KR",sans-serif;color:var(--sand);background:rgba(5,34,42,.62);border:1px solid var(--line);border-radius:999px;padding:3px 9px 2px;will-change:transform,opacity}
 .hud{position:fixed;inset:0;pointer-events:none}
 .hud>*{pointer-events:auto}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
