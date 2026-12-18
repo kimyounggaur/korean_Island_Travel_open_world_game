@@ -1,0 +1,500 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// F-2-2: 방파제·대합실을 놀이에 붙인 결과를 시험 항구(?harbor=test, 개발 서버에서만)로 확인한다.
+// 이 걸음에서는 방파제가 아직 화면에 그려지지 않는다. 막힘, 알림, 높이만 본다.
+// 시험 방파제는 설계서 2-2와 같다: 선착장에서 오른쪽 20 m·뭍 쪽 4 m에서 시작해 28 m, 오른쪽으로 30도 꺾어 16 m. 테트라포드는 선착장 반대쪽(오른쪽).
+type Pt = { x: number; z: number };
+type Iiv = {
+  ready: boolean;
+  nextExtreme: (t: number, k: 'low' | 'high') => number | null;
+  setT: (t: number) => void;
+  clock: { t: number; comp: number };
+  sync: () => void;
+  heightAt: (x: number, z: number) => number;
+  actors: { person: { position: { y: number } } };
+  harbor: {
+    empty: boolean;
+    heightAt: (x: number, z: number) => number;
+    raisedAt: (x: number, z: number) => number;
+    walkGate: (x0: number, z0: number, x1: number, z1: number) => 'ok' | 'edge' | 'armor' | 'wall';
+    keepOut: (x: number, z: number) => boolean;
+    near: (x: number, z: number, r: number) => boolean;
+  };
+  testHarbor: { breakwater: { pts: [number, number][] } | null; shelter: Pt | null; check: { errors: string[] } | null } | null;
+  play: {
+    mode: 'boat' | 'walk';
+    lv: number;
+    warnOn: boolean;
+    missedOpen: boolean;
+    boat: { x: number; z: number; h: number; v: number; grounded: boolean; anchored: boolean; push: unknown };
+    pl: { x: number; z: number; yaw: number };
+    depthAt: (x: number, z: number) => number;
+    refresh: () => void;
+    evalAct: () => 'land' | 'board' | 'push' | null;
+    doAct: () => 'land' | 'board' | 'push' | null;
+    update: (dt: number, inp: { x: number; y: number }, camYaw: number) => void;
+  };
+};
+/** 브라우저 안에 깔아 두는 길잡이: 방파제의 가운데선 위 한 점(along m, 뿌리에서 윗길을 따라)과 오른쪽 옆으로 off m 떨어진 점 */
+type Geo = {
+  at: (along: number, off?: number) => Pt & { dx: number; dz: number };
+  total: number;
+  walkTo: (tx: number, tz: number, maxSec: number) => boolean;
+  raised: (x: number, z: number) => boolean;
+};
+declare global {
+  interface Window {
+    __iiv?: Record<string, unknown>;
+    __hg?: Geo;
+  }
+}
+
+const TEXT = {
+  breakwater: '방파제예요. 끝을 돌아서 가요.',
+  edge: '방파제 가장자리예요. 뭍 쪽 끝에서 오르내려요.',
+  armor: '테트라포드 쪽으로는 가지 않아요. 여기서 보기만 해요.',
+  shallow: '너무 얕아요. 물이 들 때 다시 오거나 돌아가세요.',
+};
+
+function watchErrors(page: Page): string[] {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    const loc = m.location()?.url ?? '';
+    if (/fonts\.(googleapis|gstatic)\.com/.test(loc) || /Failed to load resource/.test(m.text())) return;
+    errors.push(m.text());
+  });
+  return errors;
+}
+
+async function openHarbor(page: Page, query = '?harbor=test'): Promise<void> {
+  await page.goto('/' + query);
+  await page.waitForFunction(() => (window.__iiv as Iiv | undefined)?.ready === true);
+  await page.locator('#go').click();
+  await expect(page.locator('#start')).toBeHidden();
+  await page.evaluate(() => {
+    const q = window.__iiv as unknown as Iiv;
+    const bw = q.testHarbor?.breakwater;
+    if (!bw) return;
+    const [p0, p1, p2] = bw.pts;
+    const legs = [
+      [p0, p1],
+      [p1, p2],
+    ];
+    const lens = legs.map(([s, e]) => Math.hypot(e[0] - s[0], e[1] - s[1]));
+    const at = (along: number, off = 0) => {
+      let a = along;
+      let i = 0;
+      if (a > lens[0]) {
+        a -= lens[0];
+        i = 1;
+      }
+      const [s, e] = legs[i];
+      const dx = (e[0] - s[0]) / lens[i];
+      const dz = (e[1] - s[1]) / lens[i];
+      const x = s[0] + dx * a;
+      const z = s[1] + dz * a;
+      return { x: x - dz * off, z: z + dx * off, dx, dz }; // off > 0이면 오른쪽(진행 방향의 오른쪽 = (−dz, dx))
+    };
+    const walkTo = (tx: number, tz: number, maxSec: number): boolean => {
+      const p = q.play;
+      for (let i = 0; i < Math.round(maxSec / 0.05); i++) {
+        const dx = tx - p.pl.x;
+        const dz = tz - p.pl.z;
+        if (Math.hypot(dx, dz) < 0.35) return true;
+        p.pl.yaw = Math.atan2(dx, dz);
+        p.update(0.05, { x: 0, y: 1 }, 0);
+      }
+      return Math.hypot(tx - p.pl.x, tz - p.pl.z) < 0.35;
+    };
+    window.__hg = { at, total: lens[0] + lens[1], walkTo, raised: (x, z) => q.harbor.raisedAt(x, z) > -1e6 };
+  });
+}
+
+/** 물 높이를 높은 물('high')이나 낮은 물('low')에 멈춰 세운다 */
+async function freeze(page: Page, kind: 'high' | 'low'): Promise<number> {
+  return page.evaluate((k) => {
+    const q = window.__iiv as unknown as Iiv;
+    const t = q.nextExtreme(1.13, k)!;
+    q.clock.comp = 0;
+    q.setT(t);
+    q.play.refresh();
+    return q.play.lv;
+  }, kind);
+}
+
+/** 사람을 (x, z)에 세우고 걷는 중으로 바꾼다(배는 그대로) */
+const standAt = (page: Page, x: number, z: number) =>
+  page.evaluate(
+    ([px, pz]) => {
+      const q = window.__iiv as unknown as Iiv;
+      q.play.mode = 'walk';
+      q.play.pl.x = px;
+      q.play.pl.z = pz;
+      q.play.refresh();
+    },
+    [x, z] as const,
+  );
+
+test('시험 항구가 열리고 지형 검사에 오류가 없다', async ({ page }) => {
+  const errors = watchErrors(page);
+  await openHarbor(page);
+  const r = await page.evaluate(() => {
+    const q = window.__iiv as unknown as Iiv;
+    return { empty: q.harbor.empty, bw: q.testHarbor?.breakwater?.pts.length ?? 0, shelter: !!q.testHarbor?.shelter, errors: q.testHarbor?.check?.errors ?? ['없음'] };
+  });
+  expect(r.empty).toBe(false);
+  expect(r.bw).toBe(3);
+  expect(r.shelter).toBe(true);
+  expect(r.errors).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+test('1. 배를 방파제 쪽으로 몰면 튕기고 "방파제예요" 알림이 뜬다(높은 물, 양쪽)', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', '시간이 걸리는 흐름은 컴퓨터 화면에서만');
+  await openHarbor(page);
+  await freeze(page, 'high');
+  const r = await page.evaluate(() => {
+    const q = window.__iiv as unknown as Iiv;
+    const g = window.__hg!;
+    const p = q.play;
+    const out: { side: number; along: number; bounced: boolean; toast: string; minDepth: number; onBody: boolean }[] = [];
+    for (const side of [-1, 1]) {
+      for (const along of [10, 20, 34]) {
+        // 방파제 옆 14 m에서 방파제의 가운데선으로 곧게 나아간다. 배가 뜰 수 있는(0.9 m 이상) 깊이여야 시험이 된다
+        const s = g.at(along, side * 14);
+        if (p.depthAt(s.x, s.z) < 0.9) continue;
+        const c = g.at(along);
+        p.boat.x = s.x;
+        p.boat.z = s.z;
+        p.boat.h = Math.atan2(c.x - s.x, c.z - s.z);
+        p.boat.v = 0;
+        p.boat.push = null;
+        p.boat.grounded = false;
+        document.getElementById('toast')!.textContent = '';
+        let toast = '';
+        let minDepth = 99;
+        let onBody = false;
+        for (let i = 0; i < 400; i++) {
+          p.update(0.05, { x: 0, y: 1 }, 0);
+          minDepth = Math.min(minDepth, p.depthAt(p.boat.x, p.boat.z));
+          // 물에 깊이 잠긴 더미 끝자락(물 깊이 0.7 m 이상) 위는 지나가도 된다. 물 위로 드러난 곳(깊이 0.6 m 미만)에 든 적이 있는지 본다
+          if (q.harbor.raisedAt(p.boat.x, p.boat.z) > p.lv - 0.6) onBody = true;
+          const t = document.getElementById('toast')?.textContent ?? '';
+          if (t) toast = t;
+        }
+        out.push({ side, along, bounced: toast !== '', toast, minDepth, onBody });
+      }
+    }
+    return out;
+  });
+  expect(r.length).toBeGreaterThanOrEqual(2);
+  expect(r.some((x) => x.side === -1)).toBe(true);
+  expect(r.some((x) => x.side === 1)).toBe(true);
+  for (const x of r) {
+    expect(x.bounced, JSON.stringify(x)).toBe(true);
+    expect(x.toast, JSON.stringify(x)).toBe(TEXT.breakwater);
+    expect(x.onBody, JSON.stringify(x)).toBe(false); // 물 위로 드러난 윗길·테트라포드에 들어간 적 없음
+    expect(x.minDepth, JSON.stringify(x)).toBeGreaterThanOrEqual(0.6);
+  }
+});
+
+test('2. 사람이 뿌리 뒤에서 머리까지 걸어가고, 윗길에서는 높이가 5.6 m이며 물때 경고가 없다', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', '시간이 걸리는 흐름은 컴퓨터 화면에서만');
+  const errors = watchErrors(page);
+  await openHarbor(page);
+  for (const kind of ['high', 'low'] as const) {
+    await freeze(page, kind);
+    const start = await page.evaluate(() => {
+      const g = window.__hg!;
+      const s = g.at(-6);
+      return { x: s.x, z: s.z };
+    });
+    await standAt(page, start.x, start.z);
+    const r = await page.evaluate(() => {
+      const q = window.__iiv as unknown as Iiv;
+      const g = window.__hg!;
+      const p = q.play;
+      let warned = false;
+      const step = (tx: number, tz: number) => {
+        const ok = g.walkTo(tx, tz, 30);
+        if (p.warnOn) warned = true;
+        return ok;
+      };
+      const w = [g.at(0), g.at(28), g.at(g.total - 3.5)];
+      const reached = w.map((a) => step(a.x, a.z));
+      // 걸어가는 도중에도 경고가 없어야 하므로, 걸음마다 다시 확인한다
+      const head = g.at(g.total - 3.5);
+      return { reached, warned, missed: p.missedOpen, surface: q.harbor.heightAt(head.x, head.z), x: p.pl.x, z: p.pl.z, hx: head.x, hz: head.z };
+    });
+    expect(r.reached, `${kind} ${JSON.stringify(r)}`).toEqual([true, true, true]);
+    expect(r.warned, kind).toBe(false);
+    expect(r.missed, kind).toBe(false);
+    expect(r.surface).toBeCloseTo(5.6, 2);
+    // 한 프레임 그려진 뒤 사람이 윗길 높이에 서 있다
+    await page.waitForTimeout(400);
+    const y = await page.evaluate(() => (window.__iiv as unknown as Iiv).actors.person.position.y);
+    expect(y, kind).toBeCloseTo(5.6, 1);
+    // 되돌아서 뭍으로 나온다(안에서 밖으로는 늘 열려 있다)
+    const back = await page.evaluate(() => {
+      const g = window.__hg!;
+      // 갈 때의 길(꺾이는 곳 → 뿌리 → 뿌리 뒤)을 되짚어 뭍으로 나온다
+      return [g.at(28), g.at(0), g.at(-6)].every((a) => g.walkTo(a.x, a.z, 40));
+    });
+    expect(back, kind).toBe(true);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('3. 윗길에서 옆으로 가면 제자리이고 "가장자리" 알림이 뜬다(드러난 바닥 쪽)', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', '시간이 걸리는 흐름은 컴퓨터 화면에서만');
+  await openHarbor(page);
+  await freeze(page, 'low');
+  const s = await page.evaluate(() => {
+    const g = window.__hg!;
+    const a = g.at(16);
+    return { x: a.x, z: a.z };
+  });
+  await standAt(page, s.x, s.z);
+  const r = await page.evaluate(() => {
+    const q = window.__iiv as unknown as Iiv;
+    const g = window.__hg!;
+    const p = q.play;
+    const c = g.at(16);
+    const left = g.at(16, -6); // 선착장 쪽(왼쪽)으로 6 m
+    document.getElementById('toast')!.textContent = '';
+    const yaw = Math.atan2(left.x - c.x, left.z - c.z);
+    for (let i = 0; i < 60; i++) {
+      p.pl.yaw = yaw;
+      p.update(0.05, { x: 0, y: 1 }, 0);
+    }
+    const stop = { x: p.pl.x, z: p.pl.z };
+    for (let i = 0; i < 40; i++) {
+      p.pl.yaw = yaw;
+      p.update(0.05, { x: 0, y: 1 }, 0);
+    }
+    // 가운데선에서 옆으로 얼마나 떨어졌나(같은 구간 안이라 한 줄 기준으로 잰다)
+    const off = Math.abs((p.pl.x - c.x) * -c.dz + (p.pl.z - c.z) * c.dx);
+    return { off, still: Math.hypot(p.pl.x - stop.x, p.pl.z - stop.z), toast: document.getElementById('toast')?.textContent ?? '', onCrest: g.raised(p.pl.x, p.pl.z), depth: p.depthAt(p.pl.x, p.pl.z) };
+  });
+  // 윗길 반 너비(1.5 m) 안쪽 끝까지는 걷고, 그 너머로는 못 간다. 멈춘 뒤로는 제자리다
+  expect(r.off).toBeGreaterThan(1.2);
+  expect(r.off).toBeLessThanOrEqual(1.5);
+  expect(r.still).toBe(0);
+  expect(r.toast).toBe(TEXT.edge);
+  expect(r.onCrest).toBe(true);
+});
+
+test('4. 낮은 물의 드러난 바닥에서 테트라포드 쪽으로 가면 막히고 "테트라포드" 알림이 뜬다', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', '시간이 걸리는 흐름은 컴퓨터 화면에서만');
+  await openHarbor(page);
+  await freeze(page, 'low');
+  const r = await page.evaluate(() => {
+    const q = window.__iiv as unknown as Iiv;
+    const g = window.__hg!;
+    const p = q.play;
+    // 오른쪽(테트라포드 쪽) 옆의 드러난 바닥 가운데 가운데선에서 먼 곳부터 하나 고른다
+    let off = 0;
+    for (let o = 12; o >= 4; o -= 0.5) {
+      const s = g.at(16, o);
+      if (p.depthAt(s.x, s.z) < -0.2 && !g.raised(s.x, s.z)) {
+        off = o;
+        break;
+      }
+    }
+    if (!off) return null;
+    const s = g.at(16, off);
+    const c = g.at(16);
+    p.mode = 'walk';
+    p.pl.x = s.x;
+    p.pl.z = s.z;
+    p.refresh();
+    document.getElementById('toast')!.textContent = '';
+    let inArmor = false;
+    for (let i = 0; i < 400; i++) {
+      p.pl.yaw = Math.atan2(c.x - p.pl.x, c.z - p.pl.z);
+      p.update(0.05, { x: 0, y: 1 }, 0);
+      if (g.raised(p.pl.x, p.pl.z)) inArmor = true;
+    }
+    const dist = Math.abs((p.pl.x - c.x) * -c.dz + (p.pl.z - c.z) * c.dx); // 가운데선까지(근사: 같은 구간 안)
+    return { off, toast: document.getElementById('toast')?.textContent ?? '', inArmor, dist, moved: Math.hypot(p.pl.x - s.x, p.pl.z - s.z) };
+  });
+  expect(r, '드러난 바닥에서 시작할 자리를 찾지 못했다').not.toBeNull();
+  expect(r!.moved).toBeGreaterThan(1); // 다가가긴 했다
+  expect(r!.toast).toBe(TEXT.armor);
+  expect(r!.inArmor).toBe(false);
+  expect(r!.dist).toBeGreaterThan(1.5); // 윗길 발자국(1.5 m) 밖에서 멈춘다
+});
+
+test('5. 방파제 옆에서 [내리기]를 누르면 사람이 방파제 밖의 뭍에 선다', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', '시간이 걸리는 흐름은 컴퓨터 화면에서만');
+  const errors = watchErrors(page);
+  await openHarbor(page);
+  await freeze(page, 'high');
+  const spot = await page.evaluate(() => {
+    const q = window.__iiv as unknown as Iiv;
+    const g = window.__hg!;
+    const p = q.play;
+    for (const o of [-6, 6, -9, 9, -4, 4]) {
+      const s = g.at(24, o);
+      const c = g.at(24);
+      p.boat.x = s.x;
+      p.boat.z = s.z;
+      p.boat.h = Math.atan2(c.x - s.x, c.z - s.z);
+      p.boat.v = 0;
+      p.boat.push = null;
+      p.boat.grounded = false;
+      p.mode = 'boat';
+      p.refresh();
+      if (p.depthAt(s.x, s.z) >= 0.9 && p.evalAct() === 'land') {
+        q.sync();
+        return { x: s.x, z: s.z };
+      }
+    }
+    return null;
+  });
+  expect(spot, '방파제 옆에서 내릴 자리가 나오지 않았다').not.toBeNull();
+  await expect(page.locator('#act')).toHaveText('내리기');
+  await page.locator('#act').click();
+  await expect(page.locator('#toast')).toContainText('내려섰어요');
+  const r = await page.evaluate(() => {
+    const q = window.__iiv as unknown as Iiv;
+    const g = window.__hg!;
+    const p = q.play;
+    p.refresh();
+    // 윗길 가운데선까지의 거리(두 구간 가운데 가까운 쪽)
+    let dmin = 1e9;
+    for (let a = -10; a <= g.total + 10; a += 0.25) {
+      const c = g.at(a);
+      dmin = Math.min(dmin, Math.hypot(p.pl.x - c.x, p.pl.z - c.z));
+    }
+    return { mode: p.mode, onBody: g.raised(p.pl.x, p.pl.z), keepOut: q.harbor.keepOut(p.pl.x, p.pl.z), depth: p.depthAt(p.pl.x, p.pl.z), dmin };
+  });
+  expect(r.mode).toBe('walk');
+  expect(r.onBody).toBe(false);
+  expect(r.keepOut).toBe(false);
+  expect(r.depth).toBeLessThan(0); // 마른 땅
+  expect(r.dmin).toBeGreaterThan(3.5); // 가운데선에서 3.5 m 밖
+  expect(errors).toEqual([]);
+});
+
+test('6. 윗길에서 [배에 오르기]가 되고, 배는 방파제 몸 위가 아닌 물에 놓인다', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', '시간이 걸리는 흐름은 컴퓨터 화면에서만');
+  await openHarbor(page);
+  await freeze(page, 'high');
+  const r = await page.evaluate(() => {
+    const q = window.__iiv as unknown as Iiv;
+    const g = window.__hg!;
+    const p = q.play;
+    const out: { along: number; act: string | null; did: string | null; mode: string; depth: number; onBody: boolean; dist: number }[] = [];
+    for (const along of [8, 16, 24, 34]) {
+      const s = g.at(along);
+      const far = g.at(along, -60); // 배는 선착장 쪽 바다 60 m 밖에 둔다
+      p.boat.x = far.x;
+      p.boat.z = far.z;
+      p.boat.v = 0;
+      p.boat.push = null;
+      p.boat.grounded = false;
+      p.boat.anchored = true;
+      p.mode = 'walk';
+      p.pl.x = s.x;
+      p.pl.z = s.z;
+      p.refresh();
+      const act = p.evalAct();
+      const did = act ? p.doAct() : null;
+      out.push({ along, act, did, mode: p.mode, depth: p.depthAt(p.boat.x, p.boat.z), onBody: g.raised(p.boat.x, p.boat.z), dist: Math.hypot(p.boat.x - s.x, p.boat.z - s.z) });
+    }
+    return out;
+  });
+  for (const x of r) {
+    expect(x.act, JSON.stringify(x)).toBe('board');
+    expect(x.did, JSON.stringify(x)).toBe('board');
+    expect(x.mode, JSON.stringify(x)).toBe('boat');
+    expect(x.onBody, JSON.stringify(x)).toBe(false); // 윗길·테트라포드 위에 배를 놓지 않는다
+  }
+  // 배 둘 곳을 찾은 자리가 하나는 있고, 그 배는 떠 있으며 사람 가까이(40 m 안)에 놓인다
+  const found = r.filter((x) => x.dist < 40);
+  expect(found.length, JSON.stringify(r)).toBeGreaterThanOrEqual(1);
+  for (const x of found) expect(x.depth, JSON.stringify(x)).toBeGreaterThanOrEqual(0.7);
+});
+
+test('7. 얹힌 배를 밀어낼 때 방파제를 건너뛰지 않는다(물 높이 여덟 가지, 양쪽)', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', '시간이 걸리는 흐름은 컴퓨터 화면에서만');
+  await openHarbor(page);
+  const tLow = await page.evaluate(() => (window.__iiv as unknown as Iiv).nextExtreme(1.13, 'low')!);
+  const r = await page.evaluate((t0) => {
+    const q = window.__iiv as unknown as Iiv;
+    const g = window.__hg!;
+    const p = q.play;
+    q.clock.comp = 0;
+    let pushes = 0;
+    let none = 0;
+    let crossed = 0;
+    const levels = new Set<string>();
+    for (let k = 0; k < 8; k++) {
+      q.setT(t0 + k * 1.5);
+      p.refresh();
+      levels.add(p.lv.toFixed(1));
+      for (const along of [4, 10, 16, 22, 28, 34, 40]) {
+        for (const side of [-1, 1]) {
+          for (const off of [2.5, 3.5, 5]) {
+            const s = g.at(along, side * off);
+            if (q.harbor.raisedAt(s.x, s.z) > p.lv - 0.63) continue; // 이미 방파제 몸 위인 자리는 건너뛴다
+            p.mode = 'boat';
+            p.boat.x = s.x;
+            p.boat.z = s.z;
+            p.boat.v = 0;
+            p.boat.push = null;
+            p.boat.grounded = true; // 얹힌 배
+            p.boat.anchored = false;
+            if (p.evalAct() !== 'push') continue;
+            p.doAct();
+            const b = p.boat.push as { x0: number; z0: number; x1: number; z1: number } | null;
+            if (!b) {
+              none++;
+              continue;
+            }
+            pushes++;
+            const len = Math.hypot(b.x1 - b.x0, b.z1 - b.z0);
+            for (let d = 0; d <= len; d += 0.5) {
+              const f = len ? d / len : 0;
+              if (q.harbor.raisedAt(b.x0 + (b.x1 - b.x0) * f, b.z0 + (b.z1 - b.z0) * f) > p.lv - 0.63) {
+                crossed++;
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+    return { pushes, none, crossed, levels: levels.size };
+  }, tLow);
+  expect(r.levels).toBeGreaterThanOrEqual(5); // 물 높이가 여러 가지
+  expect(r.pushes).toBeGreaterThan(30);
+  expect(r.crossed, JSON.stringify(r)).toBe(0);
+});
+
+test('?harbor=test가 없으면 항구가 비어 있고 높이는 지형 그대로다', async ({ page }) => {
+  const errors = watchErrors(page);
+  await openHarbor(page, '');
+  const r = await page.evaluate(() => {
+    const q = window.__iiv as unknown as Iiv;
+    const pts: [number, number][] = [[-375, -258], [-355, -256], [0, 0], [500, -300], [-1100, -130]];
+    return {
+      empty: q.harbor.empty,
+      test: q.testHarbor,
+      same: pts.every(([x, z]) => q.harbor.heightAt(x, z) === q.heightAt(x, z)),
+      raised: pts.some(([x, z]) => q.harbor.raisedAt(x, z) > -1e6),
+      gate: pts.every(([x, z]) => q.harbor.walkGate(x, z, x + 1, z) === 'ok'),
+      near: pts.some(([x, z]) => q.harbor.near(x, z, 50)),
+    };
+  });
+  expect(r.empty).toBe(true);
+  expect(r.test).toBeNull();
+  expect(r.same).toBe(true);
+  expect(r.raised).toBe(false);
+  expect(r.gate).toBe(true);
+  expect(r.near).toBe(false);
+  expect(errors).toEqual([]);
+});

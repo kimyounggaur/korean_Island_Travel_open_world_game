@@ -13,6 +13,12 @@ import { ACT_T, HUD_T, STAMP_T } from '../ui/texts';
 /** 배는 권역 가운데에서 한 변의 이 비율까지만 간다(작은 해도의 점선 끝도 이 값을 쓴다) */
 export const BOAT_LIMIT_FRAC = 0.47;
 
+/** 걷기 문의 결과: 'ok'면 걸어도 되고, 나머지는 한 걸음을 막는 까닭(항구 설계서 5-4) */
+export type WalkGate = 'ok' | 'edge' | 'armor' | 'wall';
+
+/** 배가 튕겼을 때 이 반지름(m) 안에 방파제가 있으면 방파제 안내를 띄운다(항구 설계서 5-3) */
+export const STRUCT_NEAR_R = 2.5;
+
 export type Mode = 'boat' | 'walk';
 export type ActKind = 'land' | 'board' | 'push';
 
@@ -39,6 +45,12 @@ export interface PlayConfig {
   road?: { x: number; z: number; crest: number } | null;
   /** 내리지 않는 자리(게임 좌표): true인 곳의 마른 땅은 [내리기] 자리로 치지 않는다. 없으면 어디서든 내릴 수 있다 */
   noLanding?: (x: number, z: number) => boolean;
+  /** (선택) 걷기 문: 한 걸음(x0, z0 → x1, z1)을 막는 까닭. 없으면 늘 'ok'(항구 설계서 5-4) */
+  gate?: (x0: number, z0: number, x1: number, z1: number) => WalkGate;
+  /** (선택) 배를 곧게 옮길 때(lv는 지금 물 높이) 구조물에 막히는지. 없으면 막지 않는다(5-5) */
+  pathBlocked?: (x0: number, z0: number, x1: number, z1: number, lv: number) => boolean;
+  /** (선택) 이 자리 둘레 r m 안에 방파제가 있는지. 튕김 안내를 고르는 데 쓴다. 없으면 늘 '너무 얕아요'(5-3) */
+  structureNear?: (x: number, z: number, r: number) => boolean;
   stamps: StampBook;
   events: PlayEvents;
 }
@@ -91,6 +103,19 @@ export class PlaySession {
 
   private readonly inBoundsDepth: DepthFn = (x, z) =>
     Math.abs(x) <= this.limit() && Math.abs(z) <= this.limit() ? this.depthAt(x, z) : -99;
+
+  /**
+   * 배 둘 자리를 찾을 때 쓰는 깊이: (fx, fz)에서 후보 자리까지 곧게 옮기는 길이 구조물에 막히면, 후보가 충분히 깊어도
+   * 못 쓰는 자리(−99)로 친다. 막는 함수(pathBlocked)가 없으면 inBoundsDepth 그대로(항구 설계서 5-5).
+   */
+  private pathDepth(fx: number, fz: number, need: number): DepthFn {
+    const blocked = this.cfg.pathBlocked;
+    if (!blocked) return this.inBoundsDepth;
+    return (x, z) => {
+      const d = this.inBoundsDepth(x, z);
+      return d >= need && blocked(fx, fz, x, z, this.lv) ? -99 : d;
+    };
+  }
 
   /** 지금 놀이하는 몸(배 또는 사람)의 자리 */
   get at(): { x: number; z: number } {
@@ -160,15 +185,24 @@ export class PlaySession {
     if (this.mode === 'boat') {
       const r = stepBoat(this.boat, inp, dt, this.depthAt, this.limit());
       if (r.bounced && this.shallowT <= 0) {
-        ev.toast(BOAT_MSG.shallow);
+        ev.toast(this.cfg.structureNear?.(this.boat.x, this.boat.z, STRUCT_NEAR_R) ? BOAT_MSG.breakwater : BOAT_MSG.shallow);
         this.shallowT = BOAT.shallowMsgEvery;
       }
     } else {
       if (!this.missedOpen) {
+        const x0 = this.pl.x;
+        const z0 = this.pl.z;
         const r = stepWalk(this.pl, moveVector(this.pl.yaw + camYaw, inp), dt, this.depthAt);
         if (!Number.isNaN(r.angle)) this.plAngle = r.angle;
-        if (r.blocked && this.slowT <= 0) {
-          ev.toast(WALK_MSG.tooDeep);
+        // 걷기 문: 막히면 걷기 전 자리로 되돌린다(walk.ts는 그대로 둔다). 'wall'은 까닭을 알리지 않는다
+        const gate = r.moved ? (this.cfg.gate?.(x0, z0, this.pl.x, this.pl.z) ?? 'ok') : 'ok';
+        if (gate !== 'ok') {
+          this.pl.x = x0;
+          this.pl.z = z0;
+        }
+        const why = gate === 'edge' ? WALK_MSG.bwEdge : gate === 'armor' ? WALK_MSG.bwArmor : r.blocked ? WALK_MSG.tooDeep : null;
+        if (why && this.slowT <= 0) {
+          ev.toast(why);
           this.slowT = 3;
         }
       }
@@ -259,9 +293,9 @@ export class PlaySession {
       const low = this.rt < 0 ? nextExtreme(model, clock.t, 'low') : null;
       const fall = low === null ? 0 : Math.max(0, this.lv - level(model, low));
       const need = DRAFT + fall + WALK.anchorMargin;
-      let a = findDeep(this.inBoundsDepth, b.x, b.z, need, WALK.anchorSearch);
+      let a = findDeep(this.pathDepth(b.x, b.z, need), b.x, b.z, need, WALK.anchorSearch);
       if (a && Math.hypot(a.x - this.pl.x, a.z - this.pl.z) > WALK.boardRange - 5) {
-        a = findDeep(this.inBoundsDepth, this.pl.x, this.pl.z, need, Math.min(WALK.anchorSearch, WALK.boardRange - 5)) ?? a;
+        a = findDeep(this.pathDepth(this.pl.x, this.pl.z, need), this.pl.x, this.pl.z, need, Math.min(WALK.anchorSearch, WALK.boardRange - 5)) ?? a;
       }
       const moved = !!a && Math.hypot(a.x - b.x, a.z - b.z) > 1;
       if (a) {
@@ -275,7 +309,7 @@ export class PlaySession {
       events.toast(moved ? WALK_MSG.landedMoved : WALK_MSG.landed, 4);
       events.tone([392, 523], 0.14);
     } else if (k === 'board') {
-      const p = findDeep(this.inBoundsDepth, this.pl.x, this.pl.z, DRAFT + WALK.boardMargin, WALK.boardSearch) ?? { x: b.x, z: b.z };
+      const p = findDeep(this.pathDepth(this.pl.x, this.pl.z, DRAFT + WALK.boardMargin), this.pl.x, this.pl.z, DRAFT + WALK.boardMargin, WALK.boardSearch) ?? { x: b.x, z: b.z };
       b.x = p.x;
       b.z = p.z;
       b.push = null;
@@ -287,7 +321,7 @@ export class PlaySession {
       events.tone([523, 392], 0.14);
       events.toast(WALK_MSG.boarded);
     } else {
-      const p = findDeep(this.inBoundsDepth, b.x, b.z, DRAFT + WALK.pushMargin, WALK.pushSearch);
+      const p = findDeep(this.pathDepth(b.x, b.z, DRAFT + WALK.pushMargin), b.x, b.z, DRAFT + WALK.pushMargin, WALK.pushSearch);
       b.v = 0;
       if (p) {
         b.push = { x0: b.x, z0: b.z, x1: p.x, z1: p.z, k: 0 };
