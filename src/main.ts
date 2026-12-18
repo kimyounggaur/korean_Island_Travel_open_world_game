@@ -13,6 +13,7 @@ import { planPier, planTrees } from './world/props-plan';
 import { Actors, type MarkerSpec } from './render/actors';
 import { loadModels, type ModelId } from './render/model-library';
 import { coastalPlan } from './world/coastal-plan';
+import { makeHarbor } from './world/harbor';
 import { CoastalBatches } from './render/coastal-batches';
 import { surfaceHeight } from './render/coastal-grid';
 import { Trails } from './render/trails';
@@ -764,18 +765,38 @@ async function init(): Promise<void> {
   trails.setGroundGrid(hf.size, hf.n);
   const hAt = (x: number, z: number) => hf.heightAt(x, z);
   heightAtFn = hAt;
-  surfaceAt = (x,z) => surfaceHeight(hAt,hf.size,hf.size/(hf.n-1),x,z);
+  const terrainSurface = (x: number, z: number) => surfaceHeight(hAt, hf.size, hf.size / (hf.n - 1), x, z);
+  surfaceAt = terrainSurface;
 
   // 장소 파일(실제 m) → 게임 좌표. 없으면 선착장·이름표 없이 바다만 연다.
   const places = await loadPlaces(base, hf.meta.realSize);
   const gp = places ? toGamePlaces(places, hf.meta.scale) : null;
+
+  // 항구 시설(방파제·대합실, 항구 설계서 5장). 장소 파일에 없으면 비어 있고 놀이는 지금과 똑같이 움직인다.
+  // 개발 서버에서 주소에 ?harbor=test를 붙이면 시험 항구를 더한다(배포 빌드에는 이 가지와 시험 항구 파일이 들어가지 않는다).
+  let harborPlaces = gp;
+  let testHarbor: { breakwater: unknown; shelter: unknown; check: unknown } | null = null;
+  if (import.meta.env.DEV && new URLSearchParams(location.search).get('harbor') === 'test') {
+    const { withTestHarbor } = await import('./world/harbor-fixture');
+    const highWater = model.z0 + model.terms.reduce((sum, c) => sum + Math.abs(c.amp), 0);
+    const t = withTestHarbor(gp, hAt, { highWater });
+    harborPlaces = t.places;
+    testHarbor = { breakwater: t.breakwater, shelter: t.shelter, check: t.check };
+    if (t.check?.errors.length) console.warn('[harbor=test]', t.check.errors);
+  }
+  const harbor = makeHarbor(harborPlaces, hAt);
+  // 5-6의 표: 놀이·배 놓기·발자국·카메라·사진·방문 도장은 덧씌운 높이, 사람 놓기는 지형 면과 올려놓은 높이 가운데 큰 값
+  // 나무·선착장·이름표·관측 표식·해도는 지형 그대로. 시험 통로 __iiv.heightAt도 지형 그대로.
+  const playH = harbor.heightAt;
+  heightAtFn = playH;
+  surfaceAt = (x, z) => Math.max(terrainSurface(x, z), harbor.raisedAt(x, z));
   const trees = planTrees(hAt, { size: hf.size, scale: hf.meta.scale });
   const piers = (gp?.piers ?? []).map((p) => planPier(p, hAt));
   const fallback = sea.setProps(trees, piers);
   labels.set(labelSpecs(gp, hAt));
   actors.setMarkers(markerSpecs(gp, hAt), hAt);
   obsSpots = obsSpotList(gp, hAt);
-  const scenery = coastalPlan(trees, piers, gp, surfaceAt);
+  const scenery = coastalPlan(trees, piers, gp, terrainSurface);
   const assetsReady = loadModels(sea.U, (id, model) => {
     actors.attach(id, model);
     loadedModels.push(id);
@@ -859,17 +880,21 @@ async function init(): Promise<void> {
   await jr.init();
   syncBadge();
   syncChartRecords();
-  chartVisits = new ChartVisits(region, gp, hAt, stamps);
+  chartVisits = new ChartVisits(region, gp, playH, stamps);
 
   // 놀이: 배는 장소 파일의 시작 자리에서 출발한다.
   play = new PlaySession({
     model,
     clock,
-    heightAt: hAt,
+    heightAt: playH,
     size: hf.size,
     bar: bar ? { x: bar.x, z: bar.z, crest: bar.crest } : null,
     road: road ? { x: road.x, z: road.z, crest: road.crest } : null,
-    noLanding: (x, z) => isNoLanding(gp?.noLanding, x, z),
+    noLanding: harbor.empty ? (x, z) => isNoLanding(gp?.noLanding, x, z) : (x, z) => isNoLanding(gp?.noLanding, x, z) || harbor.keepOut(x, z),
+    // 방파제·대합실이 없으면 세 항목을 넘기지 않아 놀이가 지금과 똑같이 움직인다(5-8)
+    gate: harbor.empty ? undefined : (x0, z0, x1, z1) => harbor.walkGate(x0, z0, x1, z1),
+    pathBlocked: harbor.empty ? undefined : (x0, z0, x1, z1, lv) => harbor.boatPathBlocked(x0, z0, x1, z1, lv),
+    structureNear: harbor.empty ? undefined : (x, z, r) => harbor.near(x, z, r),
     stamps,
     events: {
       toast: (msg, sec) => toaster.show(msg, sec),
@@ -902,7 +927,7 @@ async function init(): Promise<void> {
     stamps,
     crest: bar?.crest ?? -2,
     spots: () => obsSpots,
-    heightAt: hAt,
+    heightAt: playH,
     who: () => pl.at,
     now: () => ({ lv: level(model, clock.t), t: clock.t, clock: clock.clockText() }),
     canShoot: () => started && !clock.skipping && !pl.missedOpen && !pl.warnOn,
@@ -972,6 +997,8 @@ async function init(): Promise<void> {
       info: () => sea.info(),
       heightAt: (x: number, z: number) => hf.heightAt(x, z),
       places: gp,
+      harbor,
+      testHarbor,
       scale: hf.meta.scale,
       treeCount: trees.length,
       pierCount: piers.length,

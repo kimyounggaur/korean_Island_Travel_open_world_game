@@ -78,6 +78,36 @@ export interface NoLandingZone {
   poly: [number, number][];
 }
 
+/**
+ * 방파제: 뿌리(뭍 쪽)에서 머리(바다 쪽)까지의 꺾은선과, 테트라포드·등대 여부(docs/09_항구시설_상세설계서 3장).
+ * 좌표는 다른 항목처럼 실제 m다. 모양은 harbor.ts가 계산한다.
+ */
+export interface Breakwater {
+  id: string;
+  /** 화면에 나오지 않는다(자료와 시험에서만 쓴다) */
+  name: string;
+  /** 뿌리에서 머리까지의 꺾은선. 점 2~6개 */
+  pts: [number, number][];
+  /** 테트라포드와 난간벽이 놓이는 쪽(뿌리에서 머리를 볼 때) */
+  armor: 'left' | 'right' | 'both' | 'none';
+  /** (선택) 머리에 등대. 색은 지금 'green'만 받는다. sec는 몇 초에 한 번 켜지는지 */
+  light?: { color: 'green'; sec: number };
+  /** (선택) true면 사람이 확인하기 전인 제안 자리 */
+  p?: boolean;
+}
+
+/** 간이 대합실: 발자국의 가운데와, 열린 앞면이 바라보는 방위각 */
+export interface Shelter {
+  id: string;
+  /** 화면 이름표에 쓰는 글. '대합실' */
+  name: string;
+  x: number;
+  z: number;
+  /** 열린 앞면이 바라보는 방위각(도) */
+  dirDeg: number;
+  p?: boolean;
+}
+
 export interface Places {
   format: 'iiv-places';
   version: 1;
@@ -91,6 +121,10 @@ export interface Places {
   cards?: CardZone[];
   /** (선택) 내리지 않는 구역. 없으면 마른 땅 어디서든 내릴 수 있다 */
   noLanding?: NoLandingZone[];
+  /** (선택) 방파제. 없으면 방파제가 없는 바다 */
+  breakwaters?: Breakwater[];
+  /** (선택) 간이 대합실 */
+  shelters?: Shelter[];
 }
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -119,6 +153,53 @@ export function headingFromBearing(deg: number): number {
 export function pierEnds(p: Pier): { x0: number; z0: number; x1: number; z1: number } {
   const [dx, dz] = bearingDir(p.dirDeg);
   return { x0: p.x, z0: p.z, x1: p.x + dx * p.len, z1: p.z + dz * p.len };
+}
+
+/** 점(px, pz)에서 선분 (ax, az)–(bx, bz)까지의 거리 */
+export function distToSegment(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const ex = bx - ax;
+  const ez = bz - az;
+  const len2 = ex * ex + ez * ez;
+  const u = len2 ? Math.max(0, Math.min(1, ((px - ax) * ex + (pz - az) * ez) / len2)) : 0;
+  return Math.hypot(px - (ax + ex * u), pz - (az + ez * u));
+}
+
+/** 두 선분이 만나는가(끝이 닿거나 겹쳐도 만난 것) */
+export function segmentsTouch(a0: readonly [number, number], a1: readonly [number, number], b0: readonly [number, number], b1: readonly [number, number]): boolean {
+  const cross = (o: readonly [number, number], p: readonly [number, number], q: readonly [number, number]) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+  const onSeg = (p: readonly [number, number], q: readonly [number, number], r: readonly [number, number]) =>
+    Math.min(p[0], q[0]) <= r[0] && r[0] <= Math.max(p[0], q[0]) && Math.min(p[1], q[1]) <= r[1] && r[1] <= Math.max(p[1], q[1]);
+  const d1 = cross(b0, b1, a0);
+  const d2 = cross(b0, b1, a1);
+  const d3 = cross(a0, a1, b0);
+  const d4 = cross(a0, a1, b1);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true;
+  return (d1 === 0 && onSeg(b0, b1, a0)) || (d2 === 0 && onSeg(b0, b1, a1)) || (d3 === 0 && onSeg(a0, a1, b0)) || (d4 === 0 && onSeg(a0, a1, b1));
+}
+
+/** 두 선분 사이의 거리(만나면 0) */
+export function segmentsDistance(a0: readonly [number, number], a1: readonly [number, number], b0: readonly [number, number], b1: readonly [number, number]): number {
+  if (segmentsTouch(a0, a1, b0, b1)) return 0;
+  return Math.min(
+    distToSegment(a0[0], a0[1], b0[0], b0[1], b1[0], b1[1]),
+    distToSegment(a1[0], a1[1], b0[0], b0[1], b1[0], b1[1]),
+    distToSegment(b0[0], b0[1], a0[0], a0[1], a1[0], a1[1]),
+    distToSegment(b1[0], b1[1], a0[0], a0[1], a1[0], a1[1]),
+  );
+}
+
+/** 꺾은선 둘 사이의 거리 */
+export function polylineDistance(a: readonly [number, number][], b: readonly [number, number][]): number {
+  let best = Infinity;
+  for (let i = 0; i + 1 < a.length; i++) for (let j = 0; j + 1 < b.length; j++) best = Math.min(best, segmentsDistance(a[i], a[i + 1], b[j], b[j + 1]));
+  return best;
+}
+
+/** 점에서 꺾은선까지의 거리 */
+export function distToPolyline(pts: readonly [number, number][], x: number, z: number): number {
+  let best = Infinity;
+  for (let i = 0; i + 1 < pts.length; i++) best = Math.min(best, distToSegment(x, z, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]));
+  return best;
 }
 
 /**
@@ -248,10 +329,89 @@ export function validatePlaces(p: unknown, opts: { size?: number } = {}): string
         else if (!q.poly.every((v) => inside(v[0], v[1]))) e.push(`${tag}가 권역 밖입니다`);
       });
   }
+
+  // 선착장 선(뿌리 → 끝): 방파제·대합실과의 거리 검사에 쓴다. 숫자가 틀린 선착장은 위에서 이미 잡았으므로 여기서는 뺀다.
+  const pierLines: { id: string; a: [number, number]; b: [number, number] }[] = [];
+  if (Array.isArray(o.piers))
+    for (const q of o.piers)
+      if (q && isStr(q.id) && isNum(q.x) && isNum(q.z) && isNum(q.len) && dirOk(q.dirDeg)) {
+        const { x0, z0, x1, z1 } = pierEnds(q);
+        pierLines.push({ id: q.id, a: [x0, z0], b: [x1, z1] });
+      }
+  const ptsPair = (v: unknown): v is [number, number] => Array.isArray(v) && v.length === 2 && isNum(v[0]) && isNum(v[1]);
+
+  // 방파제 선(모양이 맞는 것만): 뒤에 오는 방파제·대합실과의 거리 검사에 쓴다
+  const bwLines: { id: string; pts: [number, number][] }[] = [];
+  if (o.breakwaters !== undefined) {
+    if (!Array.isArray(o.breakwaters)) e.push('breakwaters가 목록이 아닙니다');
+    else
+      o.breakwaters.forEach((q, i) => {
+        const tag = `breakwaters[${i}]`;
+        if (!uniq('breakwater', q?.id)) return;
+        if (!isStr(q.name)) e.push(`${tag}.name이 비어 있습니다`);
+        const pts = q.pts as unknown;
+        if (!Array.isArray(pts) || pts.length < 2 || pts.length > 6) e.push(`${tag}.pts는 점 2~6개여야 합니다`);
+        else if (!pts.every(ptsPair)) e.push(`${tag}.pts의 점은 [x, z] 숫자 쌍이어야 합니다`);
+        else {
+          const line = pts as [number, number][];
+          if (!line.every(([x, z]) => inside(x, z))) e.push(`${tag}가 권역 밖입니다`);
+          const lens: number[] = [];
+          for (let k = 0; k + 1 < line.length; k++) lens.push(Math.hypot(line[k + 1][0] - line[k][0], line[k + 1][1] - line[k][1]));
+          if (lens.some((l) => l < 16 || l > 400)) e.push(`${tag}: 구간 길이는 16~400 m여야 합니다`);
+          let sharp = false;
+          for (let k = 0; k + 2 < line.length; k++) {
+            if (!lens[k] || !lens[k + 1]) continue;
+            const dot = ((line[k + 1][0] - line[k][0]) * (line[k + 2][0] - line[k + 1][0]) + (line[k + 1][1] - line[k][1]) * (line[k + 2][1] - line[k + 1][1])) / (lens[k] * lens[k + 1]);
+            if ((Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI > 60 + 1e-9) sharp = true;
+          }
+          if (sharp) e.push(`${tag}: 꺾임은 60도 이하여야 합니다`);
+          let selfTouch = false;
+          for (let a = 0; a + 1 < line.length && !selfTouch; a++)
+            for (let b = a + 2; b + 1 < line.length; b++)
+              if (segmentsTouch(line[a], line[a + 1], line[b], line[b + 1])) {
+                selfTouch = true;
+                break;
+              }
+          if (selfTouch) e.push(`${tag}: 선이 스스로 만납니다`);
+          for (const pl of pierLines) if (polylineDistance(line, [pl.a, pl.b]) < 16) e.push(`${tag}: 선착장 ${pl.id}와 너무 가깝습니다(16 m 이상)`);
+          for (const other of bwLines) if (polylineDistance(line, other.pts) < 16) e.push(`${tag}: 방파제 ${other.id}와 너무 가깝습니다(16 m 이상)`);
+          bwLines.push({ id: q.id, pts: line });
+        }
+        if (q.armor !== 'left' && q.armor !== 'right' && q.armor !== 'both' && q.armor !== 'none') e.push(`${tag}.armor는 "left", "right", "both", "none" 중 하나여야 합니다`);
+        if (q.light !== undefined) {
+          const l = q.light as unknown as { color?: unknown; sec?: unknown } | null;
+          if (!l || typeof l !== 'object' || l.color !== 'green' || !isNum(l.sec) || l.sec < 2 || l.sec > 30) e.push(`${tag}.light는 {color: "green", sec: 2~30}이어야 합니다`);
+        }
+        if (q.p !== undefined && typeof q.p !== 'boolean') e.push(`${tag}.p는 true 또는 false여야 합니다`);
+      });
+  }
+
+  if (o.shelters !== undefined) {
+    if (!Array.isArray(o.shelters)) e.push('shelters가 목록이 아닙니다');
+    else {
+      const placed: { id: string; x: number; z: number }[] = [];
+      o.shelters.forEach((q, i) => {
+        const tag = `shelters[${i}]`;
+        if (!uniq('shelter', q?.id)) return;
+        if (!isStr(q.name)) e.push(`${tag}.name이 비어 있습니다`);
+        if (!dirOk(q.dirDeg)) e.push(`${tag}.dirDeg는 0 이상 360 미만이어야 합니다`);
+        if (q.p !== undefined && typeof q.p !== 'boolean') e.push(`${tag}.p는 true 또는 false여야 합니다`);
+        if (!isNum(q.x) || !isNum(q.z)) {
+          e.push(`${tag}의 x, z가 숫자가 아닙니다`);
+          return;
+        }
+        if (!inside(q.x, q.z)) e.push(`${tag}가 권역 밖입니다`);
+        for (const pl of pierLines) if (distToSegment(q.x, q.z, pl.a[0], pl.a[1], pl.b[0], pl.b[1]) < 20) e.push(`${tag}: 선착장 ${pl.id}와 너무 가깝습니다(20 m 이상)`);
+        for (const bl of bwLines) if (distToPolyline(bl.pts, q.x, q.z) < 24) e.push(`${tag}: 방파제 ${bl.id}와 너무 가깝습니다(24 m 이상)`);
+        for (const other of placed) if (Math.hypot(q.x - other.x, q.z - other.z) < 40) e.push(`${tag}: 대합실 ${other.id}와 겹칩니다(40 m 이상)`);
+        placed.push({ id: q.id, x: q.x, z: q.z });
+      });
+    }
+  }
   return e;
 }
 
-/** 실제 m 좌표를 게임 좌표로 바꾼다(가로세로만 scale배, 방향·높이 기준은 그대로). */
+/** 실제 m 좌표를 게임 좌표로 바꾼다(가로세로만 scale배, 방향·높이 기준은 그대로). 방파제의 점과 대합실의 자리도 scale배, 방향·테트라포드 쪽·불빛은 그대로. */
 export function toGamePlaces(p: Places, scale: number): Places {
   const k = (v: number) => v * scale;
   return {
@@ -262,6 +422,8 @@ export function toGamePlaces(p: Places, scale: number): Places {
     labels: p.labels.map((q) => ({ ...q, x: k(q.x), z: k(q.z) })),
     ...(p.cards ? { cards: p.cards.map((q) => ({ ...q, range: k(q.range), poly: q.poly.map(([x, z]): [number, number] => [k(x), k(z)]) })) } : {}),
     ...(p.noLanding ? { noLanding: p.noLanding.map((q) => ({ ...q, margin: k(q.margin), poly: q.poly.map(([x, z]): [number, number] => [k(x), k(z)]) })) } : {}),
+    ...(p.breakwaters ? { breakwaters: p.breakwaters.map((q) => ({ ...q, pts: q.pts.map(([x, z]): [number, number] => [k(x), k(z)]) })) } : {}),
+    ...(p.shelters ? { shelters: p.shelters.map((q) => ({ ...q, x: k(q.x), z: k(q.z) })) } : {}),
   };
 }
 

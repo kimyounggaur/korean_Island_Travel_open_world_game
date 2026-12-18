@@ -102,14 +102,14 @@ describe('선착장 계산', () => {
     const zs = new Set(p.posts.map((b) => b.z.toFixed(2)));
     expect([...zs].sort()).toEqual(['-1.30', '1.30']);
   });
-  it('대이작도 권역의 선착장 넷이 모두 만들어진다', () => {
+  it('대이작도 권역의 선착장 셋이 모두 만들어진다', () => {
     const meta = JSON.parse(readFileSync('public/terrain/ijak.json', 'utf8')) as HeightfieldMeta;
     const raw = readFileSync('public/terrain/ijak.u16');
     const u16 = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength / 2);
     const hf = new Heightfield(meta, decodeU16(u16, meta.hmin, meta.hmax));
     const g = toGamePlaces(JSON.parse(readFileSync('public/terrain/ijak.places.json', 'utf8')) as Places, meta.scale);
     const plans = g.piers.map((p) => planPier(p, (x, z) => hf.heightAt(x, z)));
-    expect(plans).toHaveLength(4);
+    expect(plans).toHaveLength(3);
     for (const pl of plans) {
       expect(pl.len).toBeGreaterThan(20); // 게임 m
       expect(pl.len).toBeLessThan(60);

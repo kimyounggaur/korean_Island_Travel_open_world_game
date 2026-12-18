@@ -76,23 +76,27 @@ function coastNear(i: Island, x: number, z: number) {
 // ───────────────────────── 선착장 ─────────────────────────
 // 뿌리는 해안선에서 10 m 안쪽, 바다 쪽 방향은 해안선의 바깥쪽 법선. 어림 자리(x, z)는 새 윤곽 위에서 잡은 것이고, 가장 가까운 해안선 점으로 붙는다.
 //  - 대이작 선착장: 서쪽 덩어리 북쪽 해안의 안쪽으로 파인 포구 자리
-//  - 큰풀안 부두: 풀등을 마주 보는 남쪽 큰 만의 북쪽 기슭
 //  - 소이작 선착장: 대이작도와 마주 보는 동쪽 끝의 갈고리 해안
 //  - 승봉도 선착장: 대이작도 쪽을 향한 서북쪽 덩어리 해안
+// 큰풀안은 부두가 아니라 해변이라(설계 09의 F-1) 선착장 목록에 없다. 아래 KEUNPULAN_ANCHOR는 출발점과 부표를 옛 자리에 두려는 계산용 기준점이다.
 const PIER_HINTS: { id: string; name: string; island: string; x: number; z: number; len: number }[] = [
   { id: 'ijak-pier', name: '대이작 선착장', island: 'daeijakdo', x: -1500, z: -1000, len: 120 },
-  { id: 'keunpulan-pier', name: '큰풀안 부두', island: 'daeijakdo', x: -700, z: -350, len: 170 },
   { id: 'soijak-pier', name: '소이작 선착장', island: 'soijakdo', x: -2500, z: -1250, len: 90 },
   { id: 'seungbong-pier', name: '승봉도 선착장', island: 'seungbongdo', x: 2200, z: -800, len: 150 },
 ];
-const piers: Pier[] = PIER_HINTS.map((h) => {
+/** 해안선에 붙여 뿌리와 방위를 정한다(선착장과 같은 방법). 큰풀안 기준점도 이 방법으로 지금과 같은 자리에 붙는다. */
+const attach = (h: { id: string; name: string; island: string; x: number; z: number; len: number }): Pier => {
   const c = coastNear(isl(h.island), h.x, h.z);
   return { id: h.id, name: h.name, x: r(c.px - c.nx * 10), z: r(c.pz - c.nz * 10), len: h.len, dirDeg: r(c.bearing) };
-});
+};
+const piers: Pier[] = PIER_HINTS.map(attach);
+
+// 큰풀안 해변 앞 기준점: 풀등을 마주 보는 남쪽 큰 만의 북쪽 기슭. 장소 파일의 선착장으로 내보내지 않고 출발점·부표 계산에만 쓴다.
+const KEUNPULAN_ANCHOR = { id: 'keunpulan-anchor', name: '큰풀안 해변 앞 기준점', island: 'daeijakdo', x: -700, z: -350, len: 170 };
 
 // ───────────────────────── 배 출발점 ─────────────────────────
-// 큰풀안 부두 끝에서 바다 쪽으로 100 m 이상 나가, 가장 낮은 썰물에도 배가 뜨는 깊은 곳(바닥 ≤ −5.3 m).
-const kp = piers.find((p) => p.id === 'keunpulan-pier')!;
+// 큰풀안 해변 앞 기준점의 끝에서 바다 쪽으로 100 m 이상 나가, 가장 낮은 썰물에도 배가 뜨는 깊은 곳(바닥 ≤ −5.3 m).
+const kp = attach(KEUNPULAN_ANCHOR);
 const kpEnd = pierEnds(kp);
 const [kdx, kdz] = bearingDir(kp.dirDeg);
 const DEEP = -5.3;
@@ -239,7 +243,8 @@ const places: Places = {
   format: 'iiv-places',
   version: 1,
   notes:
-    '윤곽에서 계산한 첫 제안(AI). 선착장은 해안선 가까운 자리에서 바다 쪽으로, 출발점과 부표는 가장 낮은 썰물에도 배가 뜨는 깊은 곳, ' +
+    '윤곽에서 계산한 첫 제안(AI). 선착장은 해안선 가까운 자리에서 바다 쪽으로 놓은 세 곳이다(큰풀안은 부두로 확인되지 않은 해변이라 선착장을 두지 않았다). ' +
+    '출발점과 부표는 큰풀안 해변 앞의 기준점에서 바다 쪽으로, 가장 낮은 썰물에도 배가 뜨는 깊은 곳을 골랐고, ' +
     '전망 지점은 대상이 보이는 자리로 골랐다. 내리지 않는 구역은 바다에서 보는 섬 다섯 곳의 둘레 ' +
     `${NO_LANDING_MARGIN_M} m다. 사람이 편집기에서 보고 숫자를 직접 고쳐도 된다. 측량 좌표와 지도 그림은 쓰지 않았다.`,
   start: { ...start, heading },
@@ -270,6 +275,10 @@ console.log(`장소 파일을 만들었습니다: ${OUT}`);
 for (const p of piers) {
   const e = pierEnds(p);
   console.log(`  선착장 ${p.name}: 뿌리 높이 ${H(p.x, p.z).toFixed(1)} m, 끝 바닥 ${H(e.x1, e.z1).toFixed(1)} m, 길이 ${p.len} m, 방위 ${p.dirDeg}°`);
+}
+{
+  const e = pierEnds(kp);
+  console.log(`  (선착장 아님) ${kp.name}: 뿌리 높이 ${H(kp.x, kp.z).toFixed(1)} m, 끝 바닥 ${H(e.x1, e.z1).toFixed(1)} m, 길이 ${kp.len} m, 방위 ${kp.dirDeg}° — 출발점·부표 계산에만 씀`);
 }
 console.log(`  출발점 (${start.x}, ${start.z}) 방위 ${heading}°, 바닥 ${H(start.x, start.z).toFixed(1)} m, 풀등 가운데까지 ${Math.round(Math.hypot(pul.cx - start.x, pul.cz - start.z))} m`);
 const toIsland = (id: string) => Math.round(distToPoly(ring(id), start.x, start.z));

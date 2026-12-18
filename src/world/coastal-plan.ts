@@ -9,14 +9,26 @@ export interface Placement {
 export type Scenery = Record<PropId, Placement[]>;
 export type Ground = (x:number,z:number) => number;
 
+/**
+ * 난수 줄기는 둘이다. 선착장(판자 밝기, 기둥 밝기)은 1701에서, 해안(바위, 자갈, 나무)은 323011156에서 시작한다.
+ * 323011156은 줄기가 하나였을 때 선착장 네 곳이 난수를 142번 쓴 뒤에 갖던 값이다. 그래서 나눈 뒤에도 해안 배치는 그대로고,
+ * 선착장 수가 바뀌어도(큰풀안 부두를 뺀 F-1) 바위·자갈·나무의 자리는 바뀌지 않는다. 시험이 배치의 지문으로 이를 지킨다.
+ */
+const PIER_SEED = 1701;
+const SHORE_SEED = 323011156;
+const stream = (start: number) => {
+  let seed = start;
+  return () => (seed = seed * 16807 % 2147483647) / 2147483647;
+};
+
 /** 좌표는 장소 파일에서 이미 게임 m로 바뀌었다. GLB에 지리 좌표를 넣지 않는다. */
 export function coastalPlan(trees: TreeSpec[], piers: PierPlan[], places: Places|null, ground: Ground): Scenery {
   const plan: Scenery = {
     pine_round:[], pine_windswept:[], shore_rock:[], pebble_patch:[],
     pier_deck:[], pier_pile:[], rope_rail:[], mooring_bollard:[],
   };
-  let seed = 1701;
-  const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const pierRandom = stream(PIER_SEED);
+  const shoreRandom = stream(SHORE_SEED);
   function add(id: PropId, x:number,y:number,z:number,yaw:number,sx=1,sy=sx,sz=sx,shade=1) {
     plan[id].push({x,y,z,yaw,sx,sy,sz,shade});
   }
@@ -40,14 +52,14 @@ export function coastalPlan(trees: TreeSpec[], piers: PierPlan[], places: Places
       const length=i<count-2?3:(len/2-cursor)/(count-i);
       const t=cursor+length*.5;
       const [x,z]=project(0,t);
-      add('pier_deck',x,DECK_Y+.2,z,yaw,1,1,length/3,.9+.1*random());
+      add('pier_deck',x,DECK_Y+.2,z,yaw,1,1,length/3,.9+.1*pierRandom());
       if(i<count-2 && i>0) for (const side of [-1,1]) {
         const [rx,rz]=project(side*1.33,t);
         add('rope_rail',rx,DECK_Y+.2,rz,yaw,1,1,length/3);
       }
       cursor+=length;
     }
-    for(const p of pier.posts) add('pier_pile',p.x,p.base,p.z,0,1,p.height,1,.85+.15*random());
+    for(const p of pier.posts) add('pier_pile',p.x,p.base,p.z,0,1,p.height,1,.85+.15*pierRandom());
     for(const s of [-1,1]) {
       const [x,z]=project(s*1.07,len/2-1.15);
       add('mooring_bollard',x,DECK_Y+.2,z,yaw);
@@ -61,13 +73,13 @@ export function coastalPlan(trees: TreeSpec[], piers: PierPlan[], places: Places
       const [cx,cz]=card.poly[i];
       const [nx,nz]=card.poly[(i+1)%card.poly.length];
       const yaw=Math.atan2(nx-cx,nz-cz);
-      if (random()<.18) continue;
+      if (shoreRandom()<.18) continue;
       for (let j=0;j<4;j++) {
-        const x=cx+(random()-.5)*14,z=cz+(random()-.5)*14;
-        const h=ground(x,z), s=.55+random()*.95;
+        const x=cx+(shoreRandom()-.5)*14,z=cz+(shoreRandom()-.5)*14;
+        const h=ground(x,z), s=.55+shoreRandom()*.95;
         if(h>6 || h<-.7 || inSight(x,z) || piers.some(p=>Math.hypot(p.cx-x,p.cz-z)<p.len*.55+4)) continue;
-        add('shore_rock',x,h-.56*s,z,yaw+1.25+random()*.6,s*1.28,s*.86,s,.77+random()*.23);
-        add('pebble_patch',x+2,ground(x+2,z)-.035,z,yaw+random(),1.3,.95,1.3);
+        add('shore_rock',x,h-.56*s,z,yaw+1.25+shoreRandom()*.6,s*1.28,s*.86,s,.77+shoreRandom()*.23);
+        add('pebble_patch',x+2,ground(x+2,z)-.035,z,yaw+shoreRandom(),1.3,.95,1.3);
       }
     }
   }
@@ -86,10 +98,10 @@ export function coastalPlan(trees: TreeSpec[], piers: PierPlan[], places: Places
     }
     for(let i=0;i<44;i++) {
       const a=2*Math.PI*i/44;
-      const [x,z]=at(Math.cos(a)*(19+random()*6),Math.sin(a)*(14+random()*5));
-      const h=ground(x,z),s=1.2+random()*1.35;
+      const [x,z]=at(Math.cos(a)*(19+shoreRandom()*6),Math.sin(a)*(14+shoreRandom()*5));
+      const h=ground(x,z),s=1.2+shoreRandom()*1.35;
       if (h<-.2 || (Math.sin(a)>.5 && Math.abs(Math.cos(a))<.25)) continue;
-      add('shore_rock',x,h-.68*s,z,yaw+a,s*1.35,s,s,.83+random()*.17);
+      add('shore_rock',x,h-.68*s,z,yaw+a,s*1.35,s,s,.83+shoreRandom()*.17);
     }
   }
   const lookout=viewpoints.find(v=>v.id==='soijak-lookout');
@@ -107,7 +119,7 @@ export function coastalPlan(trees: TreeSpec[], piers: PierPlan[], places: Places
     if (plan.pine_windswept.length+plan.pine_round.length>=trees.length) break;
     if(inSight(t.x,t.z) || (islet && Math.hypot(t.x-islet.x,t.z-islet.z)<28)) continue;
     const s=t.sx;
-    add(random()<.38?'pine_windswept':'pine_round',t.x,ground(t.x,t.z)-.3,t.z,random()*Math.PI*2,s,t.sy,s,.79+.25*t.shade);
+    add(shoreRandom()<.38?'pine_windswept':'pine_round',t.x,ground(t.x,t.z)-.3,t.z,shoreRandom()*Math.PI*2,s,t.sy,s,.79+.25*t.shade);
   }
   return plan;
 }

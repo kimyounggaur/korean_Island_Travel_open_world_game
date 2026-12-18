@@ -42,7 +42,7 @@ describe('해도 자료 만들기', () => {
     expect(spec.spots).toEqual([]);
   });
 
-  it('대이작도 권역: 이름 10개(섬 9 + 풀등), 선착장 4곳, 관측 지점 3곳, 모래톱 2곳', () => {
+  it('대이작도 권역: 이름 10개(섬 9 + 풀등), 선착장 3곳, 관측 지점 3곳, 모래톱 2곳', () => {
     const spec = buildMapSpec(gp, BARS, SIZE);
     expect(spec.labels.map((l) => l.name).sort()).toEqual(
       ['대이작도', '소이작도', '승봉도', '목섬', '사승봉도', '상공경도', '금도', '하공경도', '벌안(벌도)', '풀등'].sort(),
@@ -50,7 +50,7 @@ describe('해도 자료 만들기', () => {
     expect(spec.labels.find((l) => l.name === '풀등')?.kind).toBe('bar');
     expect(spec.labels.find((l) => l.name === '승봉도')?.kind).toBe('island');
     expect(spec.labels.find((l) => l.name === '사승봉도')?.kind).toBe('island');
-    expect(spec.piers.length).toBe(4);
+    expect(spec.piers.length).toBe(3);
     expect(spec.spots.length).toBe(3);
     expect(spec.bars.length).toBe(2);
   });

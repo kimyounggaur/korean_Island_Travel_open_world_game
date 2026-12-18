@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { PROTOTYPE_MODEL, level } from '../tide';
 import { StampBook } from '../journal/stamps';
 import { GameClock } from './clock';
-import { PlaySession, ROAD_NEAR, STAMP, type PlayEvents } from './session';
+import { PlaySession, ROAD_NEAR, STAMP, STRUCT_NEAR_R, type PlayConfig, type PlayEvents } from './session';
+import { BOAT_T, WALK_T } from '../ui/texts';
 
 const SIZE = 2500;
 const BAR = { x: -72.5, z: 272.5, crest: -2 };
@@ -256,3 +257,225 @@ describe('내리지 않는 구역(noLanding)', () => {
   });
 });
 
+
+/* ─────────── 항구 시설을 놀이에 붙이는 세 항목(gate, pathBlocked, structureNear. 항구 설계서 5-8) ─────────── */
+describe('항구 시설: 튕김 안내, 걷기 문, 배 길 검사', () => {
+  const LOW_T = 6.149; // 첫 썰물
+  const HIGH = 0; // 높은 물(+3 m쯤)
+  type Opt = Pick<PlayConfig, 'gate' | 'pathBlocked' | 'structureNear'> & { t?: number; heightAt?: (x: number, z: number) => number };
+
+  function build(o: Opt = {}) {
+    const toasts: string[] = [];
+    const events: PlayEvents = { toast: (m) => toasts.push(m), tone: () => undefined, warn: () => undefined, missed: () => undefined };
+    const clock = new GameClock(o.t ?? HIGH, 0, 6); // 시간은 멈춤
+    const s = new PlaySession({
+      model: PROTOTYPE_MODEL,
+      clock,
+      heightAt: o.heightAt ?? (() => -12),
+      size: 2000,
+      bar: null,
+      road: null,
+      gate: o.gate,
+      pathBlocked: o.pathBlocked,
+      structureNear: o.structureNear,
+      stamps: new StampBook(),
+      events,
+    });
+    return { s, toasts };
+  }
+  /** 땅 높이 6 m의 마른 판(사람이 걸을 곳): 어떤 물때에도 물이 닿지 않는다 */
+  const dry = () => 6;
+  const walkAt = (s: PlaySession, x: number, z: number, yaw = Math.PI / 2) => {
+    s.reset({ x, z, h: yaw });
+    s.mode = 'walk';
+    s.pl.x = x;
+    s.pl.z = z;
+    s.pl.yaw = yaw;
+  };
+  const walkFor = (s: PlaySession, sec: number) => {
+    for (let i = 0; i < Math.round(sec / 0.05); i++) s.update(0.05, { x: 0, y: 1 }, 0);
+  };
+
+  describe('튕김 안내(structureNear)', () => {
+    // 남쪽(+z)으로 20 m 가면 마른 땅(10 m)이라 배가 튕긴다
+    const strand = (_x: number, z: number) => (z > 20 ? 10 : -12);
+    function bounce(opt: Opt) {
+      const { s, toasts } = build({ ...opt, heightAt: strand });
+      s.reset({ x: 0, z: 0, h: 0 });
+      for (let i = 0; i < 400 && toasts.length === 0; i++) s.update(0.05, { x: 0, y: 1 }, 0);
+      return { s, toasts };
+    }
+
+    it('둘레 2.5 m 안에 방파제가 있으면 "방파제예요" 안내', () => {
+      const calls: number[][] = [];
+      const { toasts } = bounce({ structureNear: (x, z, r) => (calls.push([x, z, r]), true) });
+      expect(toasts[0]).toBe(BOAT_T.breakwater);
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls[0][2]).toBe(STRUCT_NEAR_R);
+      expect(STRUCT_NEAR_R).toBe(2.5);
+      expect(calls[0][1]).toBeGreaterThan(10); // 튕긴 배의 자리를 넘김
+    });
+    it('방파제가 없으면 지금처럼 "너무 얕아요"', () => {
+      expect(bounce({ structureNear: () => false }).toasts[0]).toBe(BOAT_T.shallow);
+    });
+    it('항목이 없으면 지금과 같다', () => {
+      expect(bounce({}).toasts[0]).toBe(BOAT_T.shallow);
+    });
+    it('안내는 4초에 한 번', () => {
+      const { s, toasts } = bounce({ structureNear: () => true });
+      const n = toasts.length;
+      for (let i = 0; i < 60; i++) s.update(0.05, { x: 0, y: 1 }, 0); // 3초
+      expect(toasts.length).toBe(n);
+      for (let i = 0; i < 40; i++) s.update(0.05, { x: 0, y: 1 }, 0); // 합쳐 5초
+      expect(toasts.length).toBeGreaterThan(n);
+    });
+  });
+
+  describe('걷기 문(gate)', () => {
+    it("항목이 없으면 그냥 걷는다", () => {
+      const { s, toasts } = build({ heightAt: dry });
+      walkAt(s, 0, 0);
+      walkFor(s, 2);
+      expect(s.pl.x).toBeGreaterThan(4);
+      expect(toasts).toEqual([]);
+    });
+    it("'ok'면 걷는다. 문은 걷기 전 자리와 걸은 뒤 자리를 받는다", () => {
+      const seen: number[][] = [];
+      const { s } = build({ heightAt: dry, gate: (...a) => (seen.push(a), 'ok') });
+      walkAt(s, 3, 4);
+      walkFor(s, 1);
+      expect(s.pl.x).toBeGreaterThan(5);
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen[0][0]).toBe(3);
+      expect(seen[0][1]).toBe(4);
+      expect(seen[0][2]).toBeGreaterThan(3);
+    });
+    it("'edge'면 제자리이고 가장자리 알림이 3초에 한 번 뜬다", () => {
+      const { s, toasts } = build({ heightAt: dry, gate: () => 'edge' });
+      walkAt(s, 3, 4);
+      walkFor(s, 2.5);
+      expect(s.pl.x).toBe(3);
+      expect(s.pl.z).toBe(4);
+      expect(toasts).toEqual([WALK_T.bwEdge]);
+      walkFor(s, 1); // 3.5초: 두 번째
+      expect(toasts).toEqual([WALK_T.bwEdge, WALK_T.bwEdge]);
+    });
+    it("'armor'면 제자리이고 테트라포드 알림", () => {
+      const { s, toasts } = build({ heightAt: dry, gate: () => 'armor' });
+      walkAt(s, 3, 4);
+      walkFor(s, 1);
+      expect([s.pl.x, s.pl.z]).toEqual([3, 4]);
+      expect(toasts).toEqual([WALK_T.bwArmor]);
+    });
+    it("'wall'이면 제자리이고 알림이 없다", () => {
+      const { s, toasts } = build({ heightAt: dry, gate: () => 'wall' });
+      walkAt(s, 3, 4);
+      walkFor(s, 5);
+      expect([s.pl.x, s.pl.z]).toEqual([3, 4]);
+      expect(toasts).toEqual([]);
+    });
+    it('경계선까지는 걷고 그 너머는 막는다(걸음마다 본다)', () => {
+      const { s, toasts } = build({ heightAt: dry, gate: (_x0, _z0, x1) => (x1 > 5 ? 'edge' : 'ok') });
+      walkAt(s, 0, 0);
+      walkFor(s, 6);
+      expect(s.pl.x).toBeGreaterThan(4.8); // 한 걸음(0.14 m)보다 가깝게 다가간다
+      expect(s.pl.x).toBeLessThanOrEqual(5);
+      expect(toasts).toContain(WALK_T.bwEdge);
+    });
+    it('안에서 밖으로는 나갈 수 있다(문이 그쪽만 열어 준다)', () => {
+      const { s } = build({ heightAt: dry, gate: (x0, _z0, x1) => (x1 > x0 ? 'ok' : 'edge') });
+      walkAt(s, 0, 0);
+      walkFor(s, 1);
+      expect(s.pl.x).toBeGreaterThan(2);
+    });
+    it('물이 깊어서 못 가는 것은 지금처럼 "더 깊은 물" 알림이고 문은 보지 않는다', () => {
+      let called = 0;
+      const { s, toasts } = build({ t: HIGH, heightAt: (x) => (x > 2 ? -12 : dry()), gate: () => (called++, 'ok') });
+      walkAt(s, 0, 0);
+      walkFor(s, 3);
+      expect(toasts).toContain(WALK_T.tooDeep);
+      expect(s.pl.x).toBeLessThanOrEqual(2.2);
+      expect(called).toBeGreaterThan(0); // 가는 동안은 봤다
+    });
+    it('문이 막은 걸음은 물때 놓침·경고도 일으키지 않는다(제자리이므로)', () => {
+      const { s } = build({ heightAt: dry, gate: () => 'edge' });
+      walkAt(s, 0, 0);
+      walkFor(s, 5);
+      expect(s.missedOpen).toBe(false);
+      expect(s.warnOn).toBe(false);
+    });
+  });
+
+  describe('배 길 검사(pathBlocked): 닻 자리, 배에 오르기, 밀어내기', () => {
+    // (0, 0) 둘레 1.5 m만 얕고 나머지는 깊은 바다
+    const shoal = (x: number, z: number) => (Math.hypot(x, z) < 1.5 ? 5 : -12);
+    /** 동쪽(+x)으로 가는 길은 막힌다고 하는 검사. 부른 인자를 모은다 */
+    const blockEast = (calls?: number[][]) => (x0: number, z0: number, x1: number, z1: number, lv: number) => (calls?.push([x0, z0, x1, z1, lv]), x1 > x0 + 0.01);
+
+    it('밀어내기: 막히는 후보는 버려서 동쪽이 아닌 쪽으로 밀어낸다', () => {
+      const calls: number[][] = [];
+      const free = build({ t: LOW_T, heightAt: shoal });
+      free.s.reset({ x: 0, z: 0, h: 0 });
+      free.s.boat.grounded = true;
+      expect(free.s.doAct()).toBe('push');
+      expect(free.s.boat.push!.x1).toBeGreaterThan(2.9); // 막지 않으면 첫 후보인 동쪽(3 m)
+
+      const b = build({ t: LOW_T, heightAt: shoal, pathBlocked: blockEast(calls) });
+      b.s.reset({ x: 0, z: 0, h: 0 });
+      b.s.boat.grounded = true;
+      expect(b.s.doAct()).toBe('push');
+      const push = b.s.boat.push!;
+      expect(push.x1).toBeLessThanOrEqual(0.01);
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls[0][4]).toBeCloseTo(b.s.lv, 9); // 지금 물 높이를 넘김
+      expect(calls[0].slice(0, 2)).toEqual([0, 0]); // 시작 자리는 배
+    });
+    it('밀어내기: 모든 길이 막히면 "주변이 모두 얕아요"', () => {
+      const { s, toasts } = build({ t: LOW_T, heightAt: shoal, pathBlocked: () => true });
+      s.reset({ x: 0, z: 0, h: 0 });
+      s.boat.grounded = true;
+      expect(s.doAct()).toBe('push');
+      expect(s.boat.push).toBeNull();
+      expect(toasts).toContain(BOAT_T.pushNone);
+    });
+    it('배에 오르기: 시작 자리는 사람, 막히는 후보는 버린다', () => {
+      const calls: number[][] = [];
+      const { s } = build({ t: LOW_T, heightAt: shoal, pathBlocked: blockEast(calls) });
+      s.reset({ x: 30, z: 0, h: 0 }); // 배는 깊은 바다에 있다
+      s.mode = 'walk';
+      s.pl.x = 0;
+      s.pl.z = 0;
+      expect(s.evalAct()).toBe('board');
+      expect(s.doAct()).toBe('board');
+      expect(s.boat.x).toBeLessThanOrEqual(0.01);
+      expect(calls[0].slice(0, 2)).toEqual([0, 0]);
+    });
+    it('배에 오르기: 모든 길이 막히면 배가 있던 자리에서 탄다', () => {
+      const { s } = build({ t: LOW_T, heightAt: shoal, pathBlocked: () => true });
+      s.reset({ x: 30, z: 0, h: 0 });
+      s.mode = 'walk';
+      s.pl.x = 0;
+      s.pl.z = 0;
+      expect(s.doAct()).toBe('board');
+      expect([s.boat.x, s.boat.z]).toEqual([30, 0]);
+    });
+    it('내린 뒤 닻 자리: 배가 이미 깊은 곳이면 그 자리에 둔다(제자리는 검사하지 않는다)', () => {
+      const land = (x: number) => (x > 10 ? 6 : -12);
+      const { s } = build({ t: LOW_T, heightAt: land, pathBlocked: () => true });
+      s.reset({ x: 0, z: 0, h: 0 });
+      expect(s.evalAct()).toBe('land');
+      expect(s.doAct()).toBe('land');
+      expect([s.boat.x, s.boat.z]).toEqual([0, 0]);
+      expect(s.mode).toBe('walk');
+    });
+    it('항목이 없으면 지금과 같다(막지 않는다)', () => {
+      const { s } = build({ t: LOW_T, heightAt: shoal });
+      s.reset({ x: 30, z: 0, h: 0 });
+      s.mode = 'walk';
+      s.pl.x = 0;
+      s.pl.z = 0;
+      expect(s.doAct()).toBe('board');
+      expect(s.boat.x).toBeGreaterThan(2.9);
+    });
+  });
+});
