@@ -3,8 +3,11 @@
  * 계산은 src/ui/incheon-view.ts(순수 함수, 시험함)가 하고, 이 파일은 캔버스 그리기와 마우스·손가락 처리, 글을 채우는 일을 한다.
  * 2D 그림이라 3D 그리기 횟수와는 상관없다. 좌표는 모두 게임 m이고 실제 위도·경도는 없다(AGENT_RULES 10).
  * 점은 공식 대표점이 있는 165곳과 지형 자료로 정한 제안 자리(점선 고리)뿐이다. 나머지 섬은 목록에만 있다.
+ * 구상 08의 M-3: 내 표시는 어떤 배율에서도 같은 크기이고(배율이 낮으면 '내 위치' 글자도 함께), 지금 바다 네모를 크게 보면
+ * 안에 '이 바다' 해도와 같은 색의 지형과 지나온 길(점선)을 깔며(src/ui/incheon-terrain.ts), '내 위치'로 내 자리를 가운데에 둔다.
  */
 import { CARD_IDS, FACTS, GRADE, type Grade, type CardId } from '../data/island-facts';
+import { trackSignature, type TrackView } from '../play/track';
 import { esc } from './html';
 import {
   DRAFT_CSS,
@@ -30,7 +33,10 @@ import {
 } from './incheon-view';
 import { fitView, mapBounds, scaleBar, type Bounds, type XZ } from './chart-view';
 import { chartArt, CHART_COLORS, CHART_FONT } from './chart-art';
+import { TerrainLayer, areaRect, hereZoom, levelChanged, recenterOnOpen } from './incheon-terrain';
+import { MINI_C } from './sea-map';
 import { CARD_T, INC_T, MAP_T } from './texts';
+import { strokeTrack } from './track-draw';
 
 export interface IncheonEls {
   /** 캔버스를 감싼 상자(너비를 여기서 읽는다) */
@@ -51,12 +57,16 @@ export interface IncheonEls {
   localMap?: HTMLElement;
 }
 
-/** 지금 자리(배 또는 걷는 사람, 게임 m) */
+/** 지금 자리(배 또는 걷는 사람). 좌표는 이 바다(권역)의 게임 m다. 인천 전체 지도의 좌표가 아니라서, 그릴 때 이 바다가 놓인 자리를 더한다 */
 export interface IncheonNow {
   x: number;
   z: number;
   h?: number;
   walking?: boolean;
+  /** 지금 물 높이(m). 있으면 지형의 색이 이 높이를 따른다 */
+  lv?: number;
+  /** 지나온 길(구상 08, M-2). 지형이 보이는 배율에서만 점선으로 그린다 */
+  track?: TrackView | null;
 }
 
 const C = {
@@ -79,15 +89,25 @@ const STEP = 1.8;
 const FOCUS_SPAN = 4500;
 /** 전체 보기의 이 배수 이상으로 확대하면 모든 섬의 이름을 보여 준다(그 아래에서는 중요한 섬만) */
 const LABEL_ZOOM = 5;
-/** '지금 바다로' 단추: 놀이 구역 네모가 캔버스 짧은 변의 이만큼을 차지하게 */
-const HERE_FILL = 0.5;
+/** 내 표시의 크기(CSS px). 어떤 배율에서도 같다(구상 08, M-3) */
+const MARKER_PX = 24;
+/** 내 표시 둘레에 비워 두는 여유(CSS px): 이름표가 겹치지 않게 하고, 가장자리에서 표시가 잘리지 않게 한다 */
+const MARKER_PAD = 4;
+/** 내 표시 옆 '내 위치' 글자(지형이 안 보일 만큼 멀리 볼 때만): 글자 크기와 표시와의 사이(CSS px) */
+const ME_FONT_PX = 12;
+const ME_GAP = 3;
+/** 지나온 길 점선: '이 바다' 해도와 같은 빛깔·굵기·간격 */
+const TRACK_STYLE = { color: MINI_C.track, width: 2.6, gap: 6 } as const;
 
 export class IncheonChart {
   private readonly items: ChartItem[];
   private readonly withPoint: ChartItem[];
   private readonly byId = new Map<string, ChartItem>();
   private readonly cardIds = new Map<string, CardId>();
+  /** 이 바다 한가운데가 '인천 전체' 지도에 놓인 자리. 놓을 수 없는 바다(연습 바다)면 null */
+  private readonly origin: XZ | null;
   private readonly aligned: boolean;
+  private readonly terrain: TerrainLayer | null;
   private visited = new Set<string>();
   private nearIds: string[] = [];
   private readonly bounds: Bounds;
@@ -105,6 +125,14 @@ export class IncheonChart {
   private paintedNow: IncheonNow | null = null;
   private artRequested = false;
   private dirty = true;
+  /** 지난번 그림에서 지형을 칠했나 / 끄는 중이라 성기게 칠했나 / 그때의 물 높이와 길 */
+  private terrainShown = false;
+  private coarseDrawn = false;
+  private paintedLv: number | null = null;
+  private paintedTrack = '';
+  private lastLv: number | null = null;
+  /** 해도를 열 때(reopen) 맡겨 두는 일: 다음에 그릴 때 내 자리를 가운데로 맞출지 본다 */
+  private pendingRecenter = false;
   private readonly redrawArt = (): void => { this.dirty = true; this.draw(); };
 
   private readonly ptrs = new Map<number, XZ>();
@@ -117,7 +145,10 @@ export class IncheonChart {
     private readonly opts: {
       areaHalf: number;
       asOf: string | null;
-      aligned?: boolean;
+      /** 이 바다 한가운데가 인천 전체 지도에 놓인 자리(권역 설명의 chart). null이면 놓을 수 없는 바다. 안 주면 원점 */
+      origin?: XZ | null;
+      /** 지형 높이를 읽는 함수(이 바다 좌표). 주면 지금 바다 네모를 크게 볼 때 안에 지형을 칠한다 */
+      terrain?: { heightAt: (x: number, z: number) => number };
       onCard?: (id: CardId) => void;
       onLocalMap?: () => void;
       onSelect?: (id: string | null) => void;
@@ -127,8 +158,10 @@ export class IncheonChart {
     this.withPoint = items.filter((i) => i.at);
     for (const it of items) this.byId.set(it.id, it);
     this.half = opts.areaHalf;
-    this.aligned = opts.aligned !== false;
-    this.bounds = this.aligned ? chartBounds(items, opts.areaHalf) : mapBounds(this.withPoint.map((it) => it.at as XZ), 0.05);
+    this.origin = opts.origin === undefined ? [0, 0] : opts.origin;
+    this.aligned = this.origin !== null;
+    this.terrain = this.origin && opts.terrain ? new TerrainLayer(opts.terrain.heightAt, opts.areaHalf) : null;
+    this.bounds = this.origin ? chartBounds(items, opts.areaHalf, this.origin) : mapBounds(this.withPoint.map((it) => it.at as XZ), 0.05);
     for (const c of CARD_IDS) {
       const id = FACTS[c].registryId;
       if (id) this.cardIds.set(id, c);
@@ -154,12 +187,17 @@ export class IncheonChart {
     return this.css;
   }
 
+  /** 지금 칠한 지형 칸의 크기(CSS px). 지형을 칠하지 않았으면 0(시험용) */
+  get terrainCell(): number {
+    return this.terrainShown ? (this.terrain?.cellPx ?? 0) : 0;
+  }
+
   /** 섬의 해도 자리(게임 m). 점이 없으면 null */
   at(id: string): XZ | null {
     return this.byId.get(id)?.at ?? null;
   }
 
-  /** 게임 좌표 → 캔버스 안의 CSS 픽셀(시험용) */
+  /** 인천 전체 지도의 게임 좌표 → 캔버스 안의 CSS 픽셀(시험용). 대이작도 권역은 이 바다 좌표와 같다 */
   toPx(x: number, z: number): XZ {
     return toPx(this.v, x, z);
   }
@@ -169,14 +207,42 @@ export class IncheonChart {
   refresh(now: IncheonNow | null): void {
     if (!this.aligned) now = null;
     const old = this.paintedNow;
-    const moved = old === null || now === null
+    let changed = old === null || now === null
       ? old !== now
       : Math.hypot(now.x - old.x, now.z - old.z) > 2 || now.walking !== old.walking || Math.abs((now.h ?? 0) - (old.h ?? 0)) > .025;
+    if (now && now.lv !== undefined && Number.isFinite(now.lv)) this.lastLv = now.lv;
+    // 지형을 깔고 있는 동안에는 물 높이나 지나온 길이 달라져도 다시 그린다(그 밖에는 달라질 것이 없다)
+    if (now && this.terrainShown) {
+      if (now.lv !== undefined && levelChanged(this.paintedLv, now.lv)) changed = true;
+      if (trackSignature(now.track) !== this.paintedTrack) changed = true;
+    }
     const hasNowChanged = Boolean(this.now) !== Boolean(now);
     this.now = now;
     if (hasNowChanged) this.updateControls();
-    if (moved) this.dirty = true;
+    if (this.pendingRecenter) this.applyReopen();
+    if (changed) this.dirty = true;
     this.draw();
+  }
+
+  /**
+   * 해도를 열 때 부른다. 다음에 그릴 때(이 보기가 보이는 때), 확대해 둔 상태이고 내 자리를 알면 내 자리를 가운데로 맞춘다.
+   * 배율은 그대로 두고, 전체 보기에 가까우면 아무것도 하지 않는다(그때는 내 표시가 보인다).
+   */
+  reopen(): void {
+    this.pendingRecenter = true;
+  }
+
+  private applyReopen(): void {
+    this.pendingRecenter = false;
+    const here = this.hereXZ();
+    if (!this.ready || !here || !recenterOnOpen(this.v, this.base)) return;
+    this.v = centerOn(here[0], here[1], this.v.k, this.bounds, this.css.w, this.css.h, this.lim);
+    this.dirty = true;
+  }
+
+  /** 지금 자리의 인천 전체 지도 좌표(이 바다 좌표에 이 바다가 놓인 자리를 더한다). 알 수 없으면 null */
+  private hereXZ(): XZ | null {
+    return this.now && this.origin ? [this.now.x + this.origin[0], this.now.z + this.origin[1]] : null;
   }
 
   /** 섬을 고른다. focus가 참이고 점이 있으면 그 섬이 가운데 오게 옮긴다. null이면 선택을 푼다 */
@@ -207,16 +273,22 @@ export class IncheonChart {
     this.setView(this.base);
   }
 
+  /** 지금 바다 한가운데로 간다. 네모가 캔버스 짧은 변의 절반쯤(낮은 화면에서는 더 크게) 보이게 당긴다 */
   fitHereView(): void {
-    if (!this.ready || !this.aligned) return;
-    const k = (Math.min(this.css.w, this.css.h) * HERE_FILL) / (this.half * 2);
-    this.setView(centerOn(0, 0, k, this.bounds, this.css.w, this.css.h, this.lim));
+    if (!this.ready || !this.origin) return;
+    const k = hereZoom(this.half, this.css.w, this.css.h);
+    this.setView(centerOn(this.origin[0], this.origin[1], k, this.bounds, this.css.w, this.css.h, this.lim));
   }
 
-  /** 현재 위치로 지도의 중심만 옮긴다. 플레이어의 위치는 변경하지 않는다. */
+  /**
+   * 내 자리가 가운데 오게 옮긴다. 멀리 보고 있었으면 '지금 바다로'만큼 가까이 당기고, 가까이 보고 있었으면 배율은 그대로 둔다.
+   * 지도를 옮길 뿐 놀이 상태(배·사람의 자리)는 바꾸지 않는다.
+   */
   fitPlayerView(): void {
-    if (!this.ready || !this.aligned || !this.now) return;
-    this.setView(centerOn(this.now.x, this.now.z, this.v.k, this.bounds, this.css.w, this.css.h, this.lim));
+    const here = this.hereXZ();
+    if (!this.ready || !here) return;
+    const k = Math.max(this.v.k, hereZoom(this.half, this.css.w, this.css.h));
+    this.setView(centerOn(here[0], here[1], k, this.bounds, this.css.w, this.css.h, this.lim));
   }
 
   /** 실제로 확인된 항해록 방문 ID만 표시하며, 원래 등급색/제안점 표시를 보존한다. */
@@ -244,6 +316,14 @@ export class IncheonChart {
     for (const cleanup of this.winEnds.values()) cleanup();
     this.winEnds.clear();
     this.tap = null;
+    this.finishCoarse();
+  }
+
+  /** 끌기·벌리기가 끝났다: 성기게 칠해 둔 지형을 제 크기로 다시 칠한다 */
+  private finishCoarse(): void {
+    if (this.ptrs.size > 0 || !this.coarseDrawn) return;
+    this.dirty = true;
+    this.draw();
   }
 
   private updateControls(): void {
@@ -255,6 +335,8 @@ export class IncheonChart {
     };
     disable(this.els.fitHere, !this.aligned, INC_T.unaligned);
     disable(this.els.fitPlayer, !this.aligned || !this.now, this.aligned ? INC_T.playerMissing : INC_T.unaligned);
+    // 이 바다를 인천 전체 지도에 놓을 수 없으면(연습 바다) 두 단추를 아예 감춘다(구상 08, M-3). 눌러 봐야 할 일이 없다
+    for (const button of [this.els.fitHere, this.els.fitPlayer]) if (button) button.hidden = !this.aligned;
   }
 
   zoomBy(factor: number): void {
@@ -276,7 +358,9 @@ export class IncheonChart {
       `<li>${esc(INC_T.legendBig)} · ${esc(INC_T.visitLegend)}</li>`,
       ...(this.items.some((i) => i.proposed) ? [`<li>${dot('transparent', 'border:1.5px dashed currentColor;box-sizing:border-box;')}${esc(INC_T.legendProposed)}</li>`] : []),
     ].join('');
-    e.note.textContent = asOf ? `${INC_T.note} ${CARD_T.registrySrc(asOf)}` : INC_T.note;
+    // 안내 글(hint)은 섬을 고르기 전에는 보이지 않으므로, 내 표시를 알리는 한 문장은 범례 아래 글에도 둔다
+    const me = this.aligned ? ` ${INC_T.hintMe}` : '';
+    e.note.textContent = asOf ? `${INC_T.note}${me} ${CARD_T.registrySrc(asOf)}` : `${INC_T.note}${me}`;
     e.listTitle.textContent = INC_T.listH(this.items.length);
     e.listNote.textContent = INC_T.listNote;
     e.list.innerHTML = listOrder(this.items)
@@ -302,7 +386,7 @@ export class IncheonChart {
       const expand = panel?.querySelector('#incSelectionExpand');
       expand?.setAttribute('aria-expanded', 'false');
       expand?.setAttribute('aria-label', MAP_T.chartUi.expandIsland);
-      this.els.info.innerHTML = `<p class="small">${esc(INC_T.hint)}</p>`;
+      this.els.info.innerHTML = `<p class="small">${esc(INC_T.hint)}${this.aligned ? ` ${esc(INC_T.hintMe)}` : ''}</p>`;
       return;
     }
     const g = GRADE[it.grade];
@@ -423,6 +507,7 @@ export class IncheonChart {
       const t = this.tap;
       this.tap = null;
       if (wasOne && ev.type === 'pointerup' && t && !t.moved && performance.now() - t.t < TAP_MS) this.onTap(t.x, t.y);
+      this.finishCoarse();
     };
     cv.addEventListener('pointerup', end);
     cv.addEventListener('pointercancel', end);
@@ -517,8 +602,15 @@ export class IncheonChart {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     chartArt.paper(ctx, w, h);
+    // 지금 바다 네모를 크게 보면 안에 지형을 깐다(나침반 같은 장식이 지형 위에 보이도록 장식보다 먼저). 끄는 중에는 성기게 칠한다
+    const coarse = this.ptrs.size > 0;
+    this.terrainShown = this.paintTerrain(ctx, w, h, coarse);
+    this.coarseDrawn = this.terrainShown && coarse;
+    this.paintedLv = this.terrainShown ? (this.now?.lv ?? this.lastLv) : null;
+    this.paintedTrack = this.terrainShown ? trackSignature(this.now?.track) : '';
     chartArt.ornaments(ctx, w, h);
-    if (this.aligned) this.paintArea(ctx);
+    if (this.origin) this.paintArea(ctx, this.terrainShown);
+    if (this.terrainShown) this.paintTrack(ctx);
     const grow = Math.min(1.9, 1 + Math.log2(this.v.k / this.base.k) * 0.15);
     this.paintDots(ctx, w, h, grow);
     this.paintLabels(ctx, w, h, grow);
@@ -527,15 +619,32 @@ export class IncheonChart {
     this.paintScale(ctx, w, h);
   }
 
-  /** 지금 바다(놀이 구역)의 네모 */
-  private paintArea(ctx: CanvasRenderingContext2D): void {
-    const [x0, y0] = toPx(this.v, -this.half, -this.half);
-    const [x1, y1] = toPx(this.v, this.half, this.half);
-    const s = Math.max(10, x1 - x0);
-    const cx = (x0 + x1) / 2;
-    const cy = (y0 + y1) / 2;
-    ctx.fillStyle = C.areaFill;
-    ctx.fillRect(cx - s / 2, cy - s / 2, s, s);
+  /** 지금 바다 네모 안의 지형. 네모가 작으면(멀리 보면) 칠하지 않는다. 칠했으면 true */
+  private paintTerrain(ctx: CanvasRenderingContext2D, w: number, h: number, coarse: boolean): boolean {
+    const lv = this.now?.lv ?? this.lastLv;
+    if (!this.terrain || !this.origin || lv === null || lv === undefined) return false;
+    return this.terrain.paint(ctx, this.v, this.origin, lv, w, h, coarse);
+  }
+
+  /** 지나온 길(점선). 지형이 보이는 배율에서만 그린다(구상 08, M-3) */
+  private paintTrack(ctx: CanvasRenderingContext2D): void {
+    const now = this.now;
+    const o = this.origin;
+    if (!now?.track || !o) return;
+    strokeTrack(ctx, now.track, { x: now.x, z: now.z }, (x, z) => toPx(this.v, x + o[0], z + o[1]), TRACK_STYLE);
+  }
+
+  /** 지금 바다(놀이 구역)의 네모. 지형을 깔았으면 안은 비우고 테두리만 그린다 */
+  private paintArea(ctx: CanvasRenderingContext2D, terrainShown: boolean): void {
+    if (!this.origin) return;
+    const r = areaRect(this.v, this.origin, this.half);
+    const s = Math.max(10, r.x1 - r.x0);
+    const cx = (r.x0 + r.x1) / 2;
+    const cy = (r.y0 + r.y1) / 2;
+    if (!terrainShown) {
+      ctx.fillStyle = C.areaFill;
+      ctx.fillRect(cx - s / 2, cy - s / 2, s, s);
+    }
     ctx.strokeStyle = C.area;
     ctx.lineWidth = 2;
     ctx.strokeRect(cx - s / 2, cy - s / 2, s, s);
@@ -605,10 +714,15 @@ export class IncheonChart {
     const reqs: LabelReq[] = [];
     const text = new Map<string, { s: string; px: number }>();
     const reserved = [{ x: w - 92, y: 0, w: 92, h: 92 }, { x: 0, y: w < 620 && this.sel ? 4 : h - 40, w: 150, h: 40 }];
-    if (this.aligned && this.now) {
-      const [px, py] = toPx(this.v, this.now.x, this.now.z);
-      const r = this.playerSize() / 2 + 4;
-      if (px >= r && px <= w - r && py >= r && py <= h - r) reserved.push({ x: px - r, y: py - r, w: r * 2, h: r * 2 });
+    const here = this.hereXZ();
+    if (here) {
+      const [px, py] = toPx(this.v, here[0], here[1]);
+      const r = MARKER_PX / 2 + MARKER_PAD;
+      if (px >= r && px <= w - r && py >= r && py <= h - r) {
+        reserved.push({ x: px - r, y: py - r, w: r * 2, h: r * 2 });
+        const me = this.meText(ctx, px, py, w);
+        if (me) reserved.push(me.box);
+      }
     }
     const panel = this.els.info.closest<HTMLElement>('#incSelection');
     if (panel && !panel.hidden) {
@@ -643,18 +757,45 @@ export class IncheonChart {
     }
   }
 
-  private playerSize(): number {
-    return Math.min(28, 20 + 2 * Math.max(0, Math.log2(this.v.k / this.base.k)));
+  /**
+   * '내 위치' 글자가 놓일 자리: 내 표시의 오른쪽, 모자라면 왼쪽. 지형이 보일 만큼 가까이 보면 글자를 쓰지 않고(null),
+   * 양쪽 다 캔버스 안에 들어가지 않아도 쓰지 않는다. box는 이름표가 비켜 가도록 비워 두는 자리다.
+   */
+  private meText(ctx: CanvasRenderingContext2D, x: number, y: number, w: number): { s: string; x: number; y: number; align: CanvasTextAlign; box: { x: number; y: number; w: number; h: number } } | null {
+    if (this.terrainShown) return null;
+    ctx.font = `700 ${ME_FONT_PX}px ${CHART_FONT}`;
+    const s = MAP_T.chartUi.here;
+    const tw = Math.ceil(ctx.measureText(s).width) + 2;
+    const gap = MARKER_PX / 2 + MARKER_PAD + ME_GAP;
+    const right = x + gap + tw <= w - 4;
+    if (!right && x - gap - tw < 4) return null;
+    const tx = right ? x + gap : x - gap;
+    return { s, x: tx, y, align: right ? 'left' : 'right', box: { x: right ? tx : tx - tw, y: y - ME_FONT_PX / 2 - 2, w: tw, h: ME_FONT_PX + 4 } };
   }
 
-  /** 실제 현재 위치, 또는 바깥에 있을 때 방향만 알리는 가장자리 표식. */
+  /** 실제 현재 위치(어떤 배율에서도 같은 크기), 또는 바깥에 있을 때 방향만 알리는 가장자리 표식. */
   private paintNow(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    if (!this.aligned || !this.now) return;
-    const [x, y] = toPx(this.v, this.now.x, this.now.z);
-    const size = this.playerSize();
-    const r = size / 2 + 4;
+    const here = this.hereXZ();
+    if (!here || !this.now) return;
+    const [x, y] = toPx(this.v, here[0], here[1]);
+    const size = MARKER_PX;
+    const r = size / 2 + MARKER_PAD;
     if (x >= r && x <= w - r && y >= r && y <= h - r) {
       chartArt.marker(ctx, this.now.walking ? 'walker' : 'boat', x, y, size, this.now.walking ? 0 : Math.PI - (this.now.h ?? 0));
+      const me = this.meText(ctx, x, y, w);
+      if (me) {
+        ctx.save();
+        ctx.font = `700 ${ME_FONT_PX}px ${CHART_FONT}`;
+        ctx.textAlign = me.align;
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = CHART_COLORS.halo;
+        ctx.strokeText(me.s, me.x, me.y);
+        ctx.fillStyle = CHART_COLORS.ink;
+        ctx.fillText(me.s, me.x, me.y);
+        ctx.restore();
+      }
     } else {
       const dx = x - w / 2;
       const dy = y - h / 2;

@@ -7,6 +7,8 @@
 import { DRAFT } from '../play/boat';
 import { MAP_T } from './texts';
 import { chartArt, CHART_FONT } from './chart-art';
+import { strokeTrack } from './track-draw';
+import type { TrackView } from '../play/track';
 
 import { centerOn, fitView, limitsOf, panBy, pinchView, placeLabels, resizeView, scaleBar, toPx, zoomAt, type Bounds, type LabelReq, type View, type XZ } from './chart-view';
 export { mapBounds, mapAspect, fitView, scaleBar, type Bounds, type XZ } from './chart-view';
@@ -59,6 +61,10 @@ export interface MapNow {
   /** 물 높이(m) */
   lv: number;
   walking: boolean;
+  /** 걷는 중에 세워 둔 배의 자리·방향(M-2). 배를 타고 있으면 없다 */
+  boat?: { x: number; z: number; h: number } | null;
+  /** 지나온 길(M-2, 점선). 없으면 그리지 않는다 */
+  track?: TrackView | null;
 }
 
 /** 칸의 종류: 깊은 물, 얕은 물, 배가 걸리는 얕은 곳, 드러난 모래, 늘 마른 땅 */
@@ -167,12 +173,16 @@ export const MINI_C = {
   ring: 'rgba(47,122,140,.9)',
   hatch: 'rgba(60,110,125,.20)',
   edge: '#6b4a1f',
+  /** 지나온 길 점선(M-2): 해안선 잉크색과 헷갈리지 않게 붉은 먹색 */
+  track: '#8a1f3d',
+  /** 걷는 중에 세워 둔 배와 가장자리 화살표(M-2): 내 모양(주황)과 구별되는 짙은 청록 */
+  anchor: '#14515b',
 } as const;
 /** 작은 해도 전용 글꼴(M-1에서 승인된 값 그대로) */
 export const MINI_FONT = '"Do Hyeon","IBM Plex Sans KR",sans-serif';
 const C = {
   ink: '#3b2a0b', halo: '#f9edcf', spot: '#14515b', ring: '#14515b',
-  selected: '#a33d24', stamp: '#8d4730', paper: '#f9ebcb',
+  selected: '#a33d24', stamp: '#8d4730', paper: '#f9ebcb', track: MINI_C.track,
   breakwater: '#6f6a5f', light: '#2f7d3b', shelter: '#7a4a24',
 } as const;
 const FONT = CHART_FONT;
@@ -764,6 +774,16 @@ export class SeaMapUi {
       pinReserved.push(player);
       reserves.push({ x: player[0] - 17, y: player[1] - 21, w: 34, h: outside ? 65 : 45 });
     }
+    // 걷는 중에는 세워 둔 배(돌아갈 곳)도 그린다. 화면 안에 있을 때만(밖이면 그리지 않는다)
+    let anchoredBoat: XZ | null = null;
+    if (now?.walking && now.boat) {
+      const [bx, by] = P(now.boat.x, now.boat.z);
+      if (visible(bx, by)) {
+        anchoredBoat = [bx, by];
+        pinReserved.push(anchoredBoat);
+        reserves.push({ x: bx - 15, y: by - 19, w: 30, h: 40 });
+      }
+    }
     this.hits = [];
     chartArt.ornaments(ctx, w, h);
     // 모래톱이 물에 잠겨도 실제 기준 위치를 점선으로 표시한다.
@@ -784,6 +804,8 @@ export class SeaMapUi {
       ctx.lineCap = 'butt';
     }
     this.drawHarbor(ctx, w, h);
+    // 지나온 길: 점선. 핀·이름·내 모양보다 아래에, 항구 시설 위에 그린다
+    strokeTrack(ctx, now?.track, now ? { x: now.x, z: now.z } : null, P, { color: C.track, width: 2.6, gap: 6 });
     const labelReqs: LabelReq[] = [];
     const labelInfo: Array<{ req: LabelReq; label: MapLabel; size: number }> = [];
     // 관측 핀 앵커는 그대로, 핀 몸체를 옮겨 플레이어 및 다른 핀과 충돌을 줄인다.
@@ -847,6 +869,11 @@ export class SeaMapUi {
       haloText(name, x, y, size, selected('label', req.id) ? C.selected : C.ink);
       const hit = this.hits.find((h) => h.kind === 'label' && h.id === req.id);
       if (hit) { hit.x = x; hit.y = y; hit.box = { x: pos.x, y: pos.y, w: req.w, h: req.h }; }
+    }
+    // 세워 둔 배: 내 모양보다 조금 작게, 내 모양 아래에
+    if (anchoredBoat && now?.boat) {
+      const [bx, by] = anchoredBoat;
+      chartArt.marker(ctx, 'boat', bx, by, 22, Math.PI - now.boat.h);
     }
     // 최상위 현재 위치와 범위 밖 안내. 물때와 지도 선택과는 무관한 실제 위치다.
     if (player && now) {

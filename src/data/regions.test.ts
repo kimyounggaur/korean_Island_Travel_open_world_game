@@ -4,6 +4,7 @@ import { GUIDE_TEXT } from '../play/guide';
 import type { HeightfieldMeta } from '../world/heightfield';
 import type { Places } from '../world/places';
 import { CARD_IDS, FACTS, NOTES, tideNote } from './island-facts';
+import { CHART_LIMIT } from './incheon-chart';
 import { DEFAULT_REGION, GUIDE_IDS, IJAK, PRACTICE, REGIONS, cardsOf, pickTidePlaces, regionForTerrain, validateRegion, validateRegions, type RegionSpec } from './regions';
 
 const meta = (terrain: string): HeightfieldMeta => JSON.parse(readFileSync(`public/terrain/${terrain}.json`, 'utf8')) as HeightfieldMeta;
@@ -42,6 +43,62 @@ describe('대이작도 권역: 코드에 박혀 있던 값을 옮겨도 달라�
     expect(IJAK.guide).toBe('default');
     expect(IJAK.terrain).toBe('ijak');
     expect(DEFAULT_REGION).toBe(IJAK);
+  });
+});
+
+describe("해도 '인천 전체' 위의 자리(chart, 구상 08의 M-3)", () => {
+  it('대이작도 권역은 (0, 0), 연습 바다는 적지 않았다(그 지도에 그리지 않는다)', () => {
+    expect(IJAK.chart).toEqual({ x: 0, z: 0 });
+    expect('chart' in PRACTICE).toBe(false);
+    expect(REGIONS.filter((r) => 'chart' in r).map((r) => r.id)).toEqual(['ijak']);
+  });
+
+  it('chart를 안 적어도 통과한다(빠진 항목으로 알리지 않는다)', () => {
+    const r = clone();
+    delete r.chart;
+    expect(validateRegion(r)).toEqual([]);
+  });
+
+  it('게임 m 정수 둘이면 통과한다: 음수, 0, 범위의 끝까지', () => {
+    for (const [x, z] of [[0, 0], [-35382, -17982], [7060, 6615], [CHART_LIMIT, -CHART_LIMIT], [-0, 5]]) {
+      expect(validateRegion({ ...clone(), chart: { x, z } }), `${x}, ${z}`).toEqual([]);
+    }
+  });
+
+  it('정수가 아니거나 숫자가 아니면 막는다(실제 위도·경도처럼 보이는 값 포함)', () => {
+    const bad: unknown[] = [37.5665, 126.978, 0.5, '12', null, undefined, Number.NaN, Number.POSITIVE_INFINITY, true, [], {}];
+    for (const v of bad) {
+      const e = validateRegion({ ...clone(), chart: { x: v, z: 0 } }).join('\n');
+      expect(e, `x=${String(v)}`).toContain('chart.x');
+      const f = validateRegion({ ...clone(), chart: { x: 0, z: v } }).join('\n');
+      expect(f, `z=${String(v)}`).toContain('chart.z');
+    }
+    expect(validateRegion({ ...clone(), chart: { x: 37.5665, z: 126.978 } }).join('\n')).toContain('AGENT_RULES 10');
+  });
+
+  it('범위(±CHART_LIMIT)를 벗어나면 막는다', () => {
+    expect(validateRegion({ ...clone(), chart: { x: CHART_LIMIT + 1, z: 0 } }).join('\n')).toContain('chart.x가 범위');
+    expect(validateRegion({ ...clone(), chart: { x: 0, z: -CHART_LIMIT - 1 } }).join('\n')).toContain('chart.z가 범위');
+  });
+
+  it('x, z 둘 다 있어야 하고 다른 항목은 둘 수 없다', () => {
+    expect(validateRegion({ ...clone(), chart: { x: 0 } }).join('\n')).toContain('chart.z');
+    expect(validateRegion({ ...clone(), chart: { z: 0 } }).join('\n')).toContain('chart.x');
+    expect(validateRegion({ ...clone(), chart: {} }).join('\n')).toContain('chart.x');
+    expect(validateRegion({ ...clone(), chart: { x: 0, z: 0, y: 1 } }).join('\n')).toContain('chart.y는 알 수 없는 항목');
+    // 실제 좌표 이름을 쓰면 (항목 이름 검사에 더해) 좌표 항목 검사에도 걸린다
+    const e = validateRegion({ ...clone(), chart: { lat: 37, lng: 126 } }).join('\n');
+    expect(e).toContain('chart.lat는 알 수 없는 항목');
+    expect(e).toContain('실제 좌표 항목');
+  });
+
+  it('객체가 아니면 항목째 빼라고 알린다', () => {
+    for (const v of [null, 0, 'x', [0, 0], true]) expect(validateRegion({ ...clone(), chart: v }).join('\n'), String(v)).toContain('chart(인천 전체 지도 위의 자리)');
+  });
+
+  it('권역 목록 검사도 chart의 문제를 권역 번호를 붙여 알린다', () => {
+    const e = validateRegions([IJAK, { ...clone(), id: 'bad', terrain: 'bad', chart: { x: 1.5, z: 0 } }]);
+    expect(e.some((m) => m.startsWith('권역 bad: chart.x'))).toBe(true);
   });
 });
 

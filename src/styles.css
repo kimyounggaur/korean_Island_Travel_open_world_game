@@ -332,6 +332,7 @@ html[data-calm="1"] *,html[data-calm="1"] *::before,html[data-calm="1"] *::after
   display:flex;align-items:center;justify-content:flex-start;gap:5px;
   min-height:44px;min-width:0;text-align:left;font-size:calc(12px * var(--rt));line-height:1.2;padding:5px 6px;
 }
+#seaMap .chart-tools button[hidden]{display:none}
 #seaMap .chart-tools .chart-glyph{font-size:19px;font-weight:600;line-height:1;color:var(--chart-accent);flex:none}
 #seaMap .chart-foot{
   display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
