@@ -432,6 +432,8 @@ export function makeHarbor(gp: Places | null | undefined, terrain: GroundFn): Ha
       if (!bws.some((b) => segmentHitsBox(x0, z0, x1, z1, b.box))) return false;
       const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.5));
       let started = false;
+      // 출발 자리가 어디인가: 윗길 위(사람), 물 밖 더미 위(물이 빠져 더미에 얹힌 배), 그 밖
+      let from: 'crest' | 'armor' | 'none' = 'none';
       for (let i = 0; i <= n; i++) {
         const x = x0 + ((x1 - x0) * i) / n;
         const z = z0 + ((z1 - z0) * i) / n;
@@ -449,9 +451,14 @@ export function makeHarbor(gp: Places | null | undefined, terrain: GroundFn): Ha
             raised = Math.max(raised, b.armorY(x, z, g, loc));
           }
         }
-        // 시작 자리가 윗길 위면(사람이 윗길에 서 있을 때) 윗길을 벗어난 뒤부터 본다
+        const onArmor = !onCrest && raised > -Infinity;
+        if (i === 0) from = onCrest ? 'crest' : onArmor ? 'armor' : 'none';
+        // 시작 자리가 윗길 위면(사람이 윗길에 서 있을 때) 윗길을, 물 밖 더미 위면(더미에 얹힌 배를 밀어낼 때)
+        // 그 더미를 벗어난 뒤부터 본다. 더미 위에서 윗길로 건너가는 길은 그대로 막는다(항구 설계서 F-2-2 보강).
         if (!started) {
-          if (onCrest) continue;
+          if (from === 'crest' && onCrest) continue;
+          if (from === 'armor' && onArmor) continue;
+          if (from === 'armor' && onCrest) return true;
           started = true;
         }
         if (raised > -Infinity && lv - raised < HARBOR.FLOAT_MIN) return true;

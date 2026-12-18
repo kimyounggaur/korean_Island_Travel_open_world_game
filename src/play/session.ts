@@ -6,7 +6,7 @@
 import { level, nextExtreme, rate, type TideModel } from '../tide';
 import type { StampBook } from '../journal/stamps';
 import type { GameClock } from './clock';
-import { BOAT, DRAFT, MSG as BOAT_MSG, findDeep, findDry, nearWater, newBoat, stepBoat, type BoatState, type DepthFn } from './boat';
+import { BOAT, DRAFT, DRY_DEPTH, MSG as BOAT_MSG, findDeep, findDry, nearWater, newBoat, stepBoat, type BoatState, type DepthFn } from './boat';
 import { MSG as WALK_MSG, WALK, isMissed, moveVector, skipBlocked, stepWalk, warnHtml, warnInfo, type Walker } from './walk';
 import { ACT_T, HUD_T, STAMP_T } from '../ui/texts';
 
@@ -96,8 +96,20 @@ export class PlaySession {
   /** 지금 물 높이에서 (x, z) 자리의 물 깊이(m). 음수면 물 밖 */
   readonly depthAt: DepthFn = (x, z) => this.lv - this.cfg.heightAt(x, z);
 
-  /** 내릴 곳을 찾을 때 쓰는 깊이: 내리지 않는 구역은 깊은 물처럼 보여서 마른 땅으로 뽑히지 않는다 */
-  private readonly landDepthAt: DepthFn = (x, z) => (this.cfg.noLanding?.(x, z) ? 99 : this.depthAt(x, z));
+  /**
+   * 내릴 곳을 찾을 때 쓰는 깊이. 마른 땅으로 뽑히지 않는 자리는 깊은 물(99)처럼 보이게 한다:
+   * ① 내리지 않는 구역(noLanding) ② 배 자리(fx, fz)에서 곧게 가는 길이 구조물(윗길, 물 밖 더미)에 막히는 마른 땅.
+   * ②가 없으면 방파제 바로 옆에 뜬 배에서 내릴 때 윗길 건너편에 내려설 수 있다(항구 설계서 F-2-2 보강).
+   * 길 검사는 마른 후보에만 한다. 막는 함수(pathBlocked)가 없으면 예전과 같다.
+   */
+  private landDepthFrom(fx: number, fz: number): DepthFn {
+    const blocked = this.cfg.pathBlocked;
+    return (x, z) => {
+      if (this.cfg.noLanding?.(x, z)) return 99;
+      const d = this.depthAt(x, z);
+      return blocked && d < DRY_DEPTH && blocked(fx, fz, x, z, this.lv) ? 99 : d;
+    };
+  }
 
   private readonly limit = (): number => this.cfg.size * BOAT_LIMIT_FRAC;
 
@@ -260,7 +272,7 @@ export class PlaySession {
     if (this.mode === 'boat') {
       if (this.boat.push) return null;
       if (this.boat.grounded) return 'push';
-      if (Math.abs(this.boat.v) < WALK.landSpeed && findDry(this.landDepthAt, this.boat.x, this.boat.z, WALK.landRange)) return 'land';
+      if (Math.abs(this.boat.v) < WALK.landSpeed && findDry(this.landDepthFrom(this.boat.x, this.boat.z), this.boat.x, this.boat.z, WALK.landRange)) return 'land';
     } else {
       const d = Math.hypot(this.pl.x - this.boat.x, this.pl.z - this.boat.z);
       if (d < WALK.boardRange && nearWater(this.depthAt, this.pl.x, this.pl.z, WALK.boardNearWater)) return 'board';
@@ -282,7 +294,7 @@ export class PlaySession {
     const { events, model, clock } = this.cfg;
     const b = this.boat;
     if (k === 'land') {
-      const p = findDry(this.landDepthAt, b.x, b.z, WALK.landRange);
+      const p = findDry(this.landDepthFrom(b.x, b.z), b.x, b.z, WALK.landRange);
       if (!p) return null;
       this.pl.x = p.x;
       this.pl.z = p.z;
