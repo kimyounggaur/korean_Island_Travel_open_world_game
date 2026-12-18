@@ -181,6 +181,17 @@ describe('설계 원칙(AGENT_RULES)과 맞는지 스스로 점검', () => {
     expect(ALL.HUD_T.openMini).toContain('누르면 해도가 열려요');
   });
 
+  it('작은 해도를 끌 수도 있으므로, 다음 목표 안내는 작은 해도와 해도 단추를 함께 가리키고 낡은 "위쪽의 해도 단추"를 쓰지 않는다(M-4)', () => {
+    const next = ALL.GUIDE_T.next.msg;
+    expect(next).toContain('작은 해도');
+    expect(next).toContain('해도 단추');
+    expect(next).not.toContain('위쪽의 해도 단추');
+    expect(next.length).toBeLessThanOrEqual(160);
+    // 설정 글과 단추 이름도 같은 낱말('작은 해도')을 쓴다
+    expect(ALL.SET_T.mini).toContain('작은 해도');
+    expect(ALL.HUD_T.openMini).toContain('작은 해도');
+  });
+
   it('섬 카드와 시작 화면에 "실제와 다름"이 있고 해도 안내도 실제 항해용이 아니라고 밝힌다', () => {
     expect(ALL.MAP_T.note).toContain('실제 해도가 아니라서');
     expect(ALL.MAP_T.note).toContain('쓸 수 없고');
