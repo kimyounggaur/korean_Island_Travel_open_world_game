@@ -145,6 +145,33 @@ export const SHELTER_BASE_MIN_RANGE = 0.15;
 /** 윗길 판의 길이 */
 const CAP_LEN = 3.0;
 
+/** 항구 모델 네 종류(`public/models`의 파일 이름과 같다. 항구 상세 설계서 7-2) */
+export const HARBOR_MODEL_IDS = ['breakwater_cap', 'breakwater_armor', 'harbor_light', 'waiting_shelter'] as const;
+export type HarborModelId = (typeof HARBOR_MODEL_IDS)[number];
+
+/**
+ * 그 바다에서 쓰이는 항구 모델(7-4의 '받는 규칙').
+ * - `breakwater_cap`: 윗길 판이 하나라도 놓일 때(방파제가 있을 때), `breakwater_armor`: 테트라포드 더미가 놓일 때
+ * - `harbor_light`: 등대가 있을 때, `waiting_shelter`: 대합실이 있을 때
+ * 놓을 자리가 있는 모델만 받는 것과 같다(그 자리는 `harborPlacements`).
+ * 방파제도 대합실도 없는 바다(연습 바다, 방파제를 아직 놓지 않은 권역)는 아무것도 받지 않는다.
+ */
+export function harborModelsNeeded(plan: HarborPlan | null | undefined): Set<HarborModelId> {
+  const need = new Set<HarborModelId>();
+  if (!plan) return need;
+  if (plan.caps.length) need.add('breakwater_cap');
+  if (plan.armor.length) need.add('breakwater_armor');
+  if (plan.lights.length) need.add('harbor_light');
+  if (plan.shelters.length) need.add('waiting_shelter');
+  return need;
+}
+
+/** 받지 않을 항구 모델(`loadModels`의 skip) */
+export function harborModelsSkipped(plan: HarborPlan | null | undefined): HarborModelId[] {
+  const need = harborModelsNeeded(plan);
+  return HARBOR_MODEL_IDS.filter((id) => !need.has(id));
+}
+
 export const emptyPlan = (): HarborPlan => ({ boxes: [], drums: [], caps: [], armor: [], lights: [], shelters: [], clear: [] });
 export const isEmptyPlan = (p: HarborPlan): boolean => !p.boxes.length && !p.drums.length && !p.armor.length && !p.lights.length && !p.shelters.length;
 

@@ -6,6 +6,7 @@ export const MODEL_NAMES = [
   'coastal_boat', 'traveler', 'observation_buoy', 'observation_post',
   'pine_windswept', 'pine_round', 'shore_rock', 'pebble_patch',
   'pier_deck', 'pier_pile', 'mooring_bollard', 'rope_rail',
+  'breakwater_cap', 'breakwater_armor', 'harbor_light', 'waiting_shelter',
 ] as const;
 export type ModelId = typeof MODEL_NAMES[number];
 export type ModelSet = Partial<Record<ModelId, GLTF>>;
@@ -53,7 +54,7 @@ function isMesh(node: THREE.Object3D): node is THREE.Mesh {
 function prepare(gltf: GLTF, id: ModelId, sea: SeaUniforms) {
   const nodes = levels(gltf.scene);
   const isActor = id === 'coastal_boat' || id === 'traveler';
-  const wet = ['pier_pile','shore_rock','pebble_patch','observation_post'].includes(id);
+  const wet = ['pier_pile','shore_rock','pebble_patch','observation_post','breakwater_armor'].includes(id);
   const mats = new Set<THREE.Material>();
   nodes.forEach((node, i) => {
     if (!isActor && !isMesh(node)) throw new Error('Expected one mesh per prop LOD');
@@ -77,11 +78,14 @@ function prepare(gltf: GLTF, id: ModelId, sea: SeaUniforms) {
   }
 }
 
-/** 한 종류가 느리거나 손상되어도 나머지 모델과 게임 시작을 막지 않는다. */
-export async function loadModels(sea: SeaUniforms, use: (id: ModelId, model: GLTF) => void): Promise<ModelSet> {
+/**
+ * 한 종류가 느리거나 손상되어도 나머지 모델과 게임 시작을 막지 않는다.
+ * skip에 든 모델은 받지 않는다(그 바다에서 쓰지 않는 항구 모델, 항구 상세 설계서 7-4의 '받는 규칙').
+ */
+export async function loadModels(sea: SeaUniforms, use: (id: ModelId, model: GLTF) => void, skip?: ReadonlySet<ModelId>): Promise<ModelSet> {
   const loader = new GLTFLoader();
   const set: ModelSet = {};
-  const queue = [...MODEL_NAMES];
+  const queue = MODEL_NAMES.filter(id => !skip?.has(id));
   async function next() {
     while (queue.length) {
       const id = queue.shift()!;

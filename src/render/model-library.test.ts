@@ -74,8 +74,8 @@ describe('섬항해록 3D 모델', () => {
     }
   });
 
-  it('웹용 12종은 전체 배포 용량 목표 안에 들어간다', () => {
-    expect(new Set(MODEL_NAMES).size).toBe(12);
+  it('웹용 16종은 전체 배포 용량 목표 안에 들어간다', () => {
+    expect(new Set(MODEL_NAMES).size).toBe(16);
     expect(MODEL_NAMES.reduce((sum, id) => sum + statSync(`public/models/${id}.glb`).size, 0)).toBeLessThan(SIZE_LIMIT_BYTES);
   });
 

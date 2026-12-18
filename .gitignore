@@ -6,3 +6,4 @@ playwright-report/
 .env*.local
 data/**/raw/
 .DS_Store
+__pycache__/
