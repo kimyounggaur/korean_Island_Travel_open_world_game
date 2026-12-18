@@ -498,3 +498,192 @@ test('?harbor=test가 없으면 항구가 비어 있고 높이는 지형 그대�
   expect(r.near).toBe(false);
   expect(errors).toEqual([]);
 });
+
+// ===== F-2-3: 단순 도형, 해도 =====
+
+type SceneProbe = {
+  sea: {
+    scene: {
+      getObjectByName: (n: string) => { visible: boolean; parent: unknown; geometry?: { getAttribute: (n: string) => { count: number } } } | null;
+    };
+    info: () => { calls: number; triangles: number };
+  };
+  info: () => { calls: number; triangles: number };
+};
+
+const SHAPE_NAMES = ['harbor-solid', 'breakwater-caps', 'breakwater-armor', 'harbor-lights', 'shelters'] as const;
+
+/** 그리기가 한 프레임 이상 지나가기를 기다린다 */
+const frames = (page: Page, n = 3) =>
+  page.evaluate(
+    (k) =>
+      new Promise<void>((done) => {
+        let i = 0;
+        const tick = () => (++i >= k ? done() : requestAnimationFrame(tick));
+        requestAnimationFrame(tick);
+      }),
+    n,
+  );
+
+test('F-2-3-1. 시험 항구의 단순 도형 5가지가 장면에 있고 화면에 그려지며, 그리기와 삼각형이 목표 안이다', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', '그리기 수는 컴퓨터 화면 기준으로 잰다');
+  const errors = watchErrors(page);
+  await openHarbor(page);
+  await freeze(page, 'low');
+  // 방파제 가운데 구간 옆 22 m, 대합실과 방파제가 함께 보이는 자리에서 방파제를 바라보게 선다(걸어서)
+  await page.evaluate(() => {
+    const q = window.__iiv as unknown as Iiv;
+    const g = window.__hg!;
+    const from = g.at(20, 26);
+    const to = g.at(20, 0);
+    q.play.mode = 'walk';
+    q.play.pl.x = from.x;
+    q.play.pl.z = from.z;
+    q.play.pl.yaw = Math.atan2(to.x - from.x, to.z - from.z);
+    q.play.refresh();
+  });
+  await page.waitForTimeout(1500);
+  const r = await page.evaluate(() => {
+    const q = window.__iiv as unknown as SceneProbe;
+    const names = ['harbor-solid', 'breakwater-caps', 'breakwater-armor', 'harbor-lights', 'shelters'];
+    const parts = names.map((n) => {
+      const o = q.sea.scene.getObjectByName(n);
+      let shown = !!o;
+      for (let p = o as unknown as { visible: boolean; parent: unknown } | null; p; p = p.parent as typeof p) if (p.visible === false) shown = false;
+      return { n, exists: !!o, shown, verts: o?.geometry?.getAttribute('position').count ?? 0 };
+    });
+    const group = q.sea.scene.getObjectByName('harbor-shapes') as unknown as { visible: boolean };
+    return { parts, hasGroup: !!group };
+  });
+  expect(r.hasGroup).toBe(true);
+  for (const p of r.parts) {
+    expect(p.exists, p.n).toBe(true);
+    expect(p.shown, p.n).toBe(true);
+    expect(p.verts, p.n).toBeGreaterThan(0);
+  }
+  expect(r.parts.map((p) => p.n)).toEqual([...SHAPE_NAMES]);
+  console.log(`F-2-3 도형 삼각형(점 3개가 한 삼각형): ${r.parts.map((p) => `${p.n} ${p.verts / 3}`).join(' · ')} · 합 ${r.parts.reduce((a, p) => a + p.verts / 3, 0)}`);
+
+  // 정말로 그려지는가: 도형 묶음을 껐다 켜며 삼각형 수를 비교한다
+  const count = async (on: boolean) => {
+    await page.evaluate((v) => {
+      const q = window.__iiv as unknown as SceneProbe;
+      (q.sea.scene.getObjectByName('harbor-shapes') as unknown as { visible: boolean }).visible = v;
+    }, on);
+    await frames(page, 4);
+    return page.evaluate(() => (window.__iiv as unknown as SceneProbe).info());
+  };
+  const off = await count(false);
+  const on = await count(true);
+  console.log(`F-2-3 시험 항구 앞(썰물, 걸음): 그리기 ${on.calls}번 · 삼각형 ${on.triangles}개 (도형 끔: ${off.calls}번 · ${off.triangles}개)`);
+  expect(on.triangles - off.triangles, '도형이 화면에 그려진다').toBeGreaterThan(100);
+  expect(on.calls).toBeLessThanOrEqual(150);
+  expect(on.triangles).toBeLessThanOrEqual(300_000);
+  expect(errors).toEqual([]);
+});
+
+test('F-2-3-2. 시험 항구에서 높은 물에도 도형이 있고, 배를 타고 앞에서 봐도 목표 안이다', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', '그리기 수는 컴퓨터 화면 기준으로 잰다');
+  const errors = watchErrors(page);
+  await openHarbor(page);
+  await freeze(page, 'high');
+  await page.evaluate(() => {
+    const q = window.__iiv as unknown as Iiv;
+    const g = window.__hg!;
+    const from = g.at(22, 22);
+    const to = g.at(22, 0);
+    q.play.mode = 'boat';
+    q.play.boat.x = from.x;
+    q.play.boat.z = from.z;
+    q.play.boat.h = Math.atan2(to.x - from.x, to.z - from.z);
+    q.play.boat.v = 0;
+    q.play.refresh();
+  });
+  await page.waitForTimeout(1500);
+  await frames(page, 3);
+  const r = await page.evaluate(() => {
+    const q = window.__iiv as unknown as SceneProbe;
+    const solid = q.sea.scene.getObjectByName('harbor-solid');
+    return { solid: !!solid, ...q.info() };
+  });
+  console.log(`F-2-3 시험 항구 앞(밀물, 배): 그리기 ${r.calls}번 · 삼각형 ${r.triangles}개`);
+  expect(r.solid).toBe(true);
+  expect(r.calls).toBeLessThanOrEqual(150);
+  expect(r.triangles).toBeLessThanOrEqual(300_000);
+  expect(errors).toEqual([]);
+});
+
+/**
+ * 해도에 시설이 그려지는지: 같은 보기에서 시설이 있을 때와 (자료에서 잠시 뺀) 없을 때의 그림을 비교해
+ * 다르게 칠해진 점의 수를 센다. 색이나 화면 크기에 기대지 않는다. 시험이 끝나기 전에 자료를 되돌려 놓는다.
+ */
+const harborPixels = (page: Page) =>
+  page.evaluate(() => {
+    type Ui = { render: (n: unknown) => void; lastNow: unknown };
+    const q = window.__iiv as unknown as { mapSheet: { spec: { harbor?: unknown }; ui: Ui } };
+    const ui = q.mapSheet.ui;
+    const spec = q.mapSheet.spec;
+    const cv = document.getElementById('mapCv') as HTMLCanvasElement;
+    const grab = () => new Uint8ClampedArray(cv.getContext('2d')!.getImageData(0, 0, cv.width, cv.height).data);
+    ui.render(ui.lastNow);
+    const withHarbor = grab();
+    const saved = spec.harbor;
+    delete spec.harbor;
+    ui.render(ui.lastNow);
+    const without = grab();
+    if (saved !== undefined) spec.harbor = saved;
+    ui.render(ui.lastNow);
+    let n = 0;
+    for (let i = 0; i < withHarbor.length; i += 4)
+      if (Math.abs(withHarbor[i] - without[i]) > 8 || Math.abs(withHarbor[i + 1] - without[i + 1]) > 8 || Math.abs(withHarbor[i + 2] - without[i + 2]) > 8) n++;
+    return { n, had: saved !== undefined };
+  });
+
+test('F-2-3-3. 해도에 방파제 선과 기호 설명 세 줄이 나온다(?harbor=test)', async ({ page }) => {
+  const errors = watchErrors(page);
+  await openHarbor(page);
+  // 배를 시험 방파제 곁(오른쪽 22 m)에 세우고 해도를 연다
+  await page.evaluate(() => {
+    const q = window.__iiv as unknown as Iiv;
+    const s = window.__hg!.at(30, 22);
+    q.play.boat.x = s.x;
+    q.play.boat.z = s.z;
+    q.play.boat.v = 0;
+    q.play.refresh();
+  });
+  await page.locator('#bMap').click();
+  await expect(page.locator('#seaMap')).toHaveClass(/open/);
+  await page.waitForTimeout(800);
+  // '내 위치'로 가까이 당겨 선이 충분히 길게 보이게 한다
+  await page.locator('#mapHere').click();
+  for (let i = 0; i < 3; i++) await page.locator('#mapIn').click();
+  await page.waitForTimeout(600);
+  const r = await harborPixels(page);
+  console.log(`F-2-3 해도에서 시설 때문에 달라진 점 수: ${r.n}`);
+  expect(r.had).toBe(true);
+  expect(r.n, '방파제 선과 등대 점이 해도에 그려진다').toBeGreaterThan(40);
+  await page.locator('#mapLegendPanel summary').click();
+  for (const id of ['symBreakwater', 'symLight', 'symShelter']) await expect(page.locator('#' + id), id).toBeVisible();
+  await expect(page.locator('#symBreakwater')).toContainText('방파제');
+  await expect(page.locator('#symLight')).toContainText('등대');
+  await expect(page.locator('#symShelter')).toContainText('대합실');
+  await expect(page.locator('#symProposed')).toBeHidden(); // 시험 시설은 자리 확인이 끝난 것이다
+  expect(errors).toEqual([]);
+});
+
+test('F-2-3-4. ?harbor=test가 없으면 해도 자료에 시설이 없고 기호 설명 줄도 숨어 있다', async ({ page }) => {
+  const errors = watchErrors(page);
+  await openHarbor(page, '');
+  await page.locator('#bMap').click();
+  await expect(page.locator('#seaMap')).toHaveClass(/open/);
+  await page.waitForTimeout(800);
+  const r = await harborPixels(page);
+  expect(r.had).toBe(false); // 해도 자료에 harbor 항목이 없다
+  expect(r.n).toBe(0); // 그림도 달라질 것이 없다
+  await page.locator('#mapLegendPanel summary').click();
+  await expect(page.locator('#mapLegend')).toBeVisible(); // 서랍은 열렸다
+  for (const id of ['symBreakwater', 'symLight', 'symShelter', 'symProposed']) await expect(page.locator('#' + id), id).toBeHidden();
+  // 기존 기호 설명은 그대로 보인다
+  await expect(page.locator('.chart-symbols', { hasText: '내 위치' }).first()).toBeVisible();
+  expect(errors).toEqual([]);
+});

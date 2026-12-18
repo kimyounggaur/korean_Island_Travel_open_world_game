@@ -155,6 +155,16 @@ export function pierEnds(p: Pier): { x0: number; z0: number; x1: number; z1: num
   return { x0: p.x, z0: p.z, x1: p.x + dx * p.len, z1: p.z + dz * p.len };
 }
 
+/** 점 (x, z)에서 가장 가까운 선착장 뿌리와, 그 뿌리에서 본 방위(도, 북 0·동 90)와 거리(같은 단위). 선착장이 없으면 null. */
+export function nearestPierRoot(piers: readonly Pier[], x: number, z: number): { name: string; deg: number; dist: number } | null {
+  let best: { name: string; deg: number; dist: number } | null = null;
+  for (const p of piers) {
+    const dist = Math.hypot(x - p.x, z - p.z);
+    if (!best || dist < best.dist) best = { name: p.name, deg: dist === 0 ? 0 : bearingTo(p.x, p.z, x, z), dist };
+  }
+  return best;
+}
+
 /** 점(px, pz)에서 선분 (ax, az)–(bx, bz)까지의 거리 */
 export function distToSegment(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
   const ex = bx - ax;

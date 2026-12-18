@@ -10,6 +10,7 @@ import {
   headingFromBearing,
   isNoLanding,
   nearestCard,
+  nearestPierRoot,
   pierEnds,
   toGamePlaces,
   validatePlaces,
@@ -704,3 +705,28 @@ describe('대이작도 권역의 섬 카드 구역', () => {
     }
   });
 });
+
+describe('가장 가까운 선착장 뿌리에서의 방위와 거리', () => {
+  const piers = [
+    { id: 'a', name: '가 선착장', x: 0, z: 0, len: 100, dirDeg: 90 },
+    { id: 'b', name: '나 선착장', x: 1000, z: 500, len: 100, dirDeg: 0 },
+  ];
+  it('가장 가까운 뿌리를 고르고 방위는 북 0·동 90·남 180·서 270이다', () => {
+    expect(nearestPierRoot(piers, 0, -50)).toMatchObject({ name: '가 선착장', deg: 0, dist: 50 });
+    const east = nearestPierRoot(piers, 80, 0)!;
+    expect(east.deg).toBeCloseTo(90);
+    expect(east.dist).toBeCloseTo(80);
+    expect(nearestPierRoot(piers, 0, 30)!.deg).toBeCloseTo(180);
+    expect(nearestPierRoot(piers, -40, 0)!.deg).toBeCloseTo(270);
+    // 나 선착장 쪽 점은 나 선착장 뿌리 기준(남서쪽 45도 방향)
+    const near = nearestPierRoot(piers, 950, 550)!;
+    expect(near.name).toBe('나 선착장');
+    expect(near.deg).toBeCloseTo(225);
+    expect(near.dist).toBeCloseTo(Math.hypot(50, 50));
+  });
+  it('선착장이 없으면 null, 뿌리 위의 점은 거리 0', () => {
+    expect(nearestPierRoot([], 1, 2)).toBeNull();
+    expect(nearestPierRoot(piers, 0, 0)).toMatchObject({ dist: 0, deg: 0 });
+  });
+});
+

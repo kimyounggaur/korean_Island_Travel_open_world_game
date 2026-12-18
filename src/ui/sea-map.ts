@@ -42,6 +42,13 @@ export interface MapSpec {
   piers: { x0: number; z0: number; x1: number; z1: number }[];
   spots: MapSpot[];
   bars: MapBar[];
+  /** 방파제·대합실(게임 좌표). 시설이 없는 바다에서는 이 항목 자체가 없다. p는 자리를 확인하기 전인 시설. */
+  harbor?: MapHarbor;
+}
+
+export interface MapHarbor {
+  breakwaters: { pts: XZ[]; light: boolean; p: boolean }[];
+  shelters: { x: number; z: number; p: boolean }[];
 }
 
 export interface MapNow {
@@ -166,6 +173,7 @@ export const MINI_FONT = '"Do Hyeon","IBM Plex Sans KR",sans-serif';
 const C = {
   ink: '#3b2a0b', halo: '#f9edcf', spot: '#14515b', ring: '#14515b',
   selected: '#a33d24', stamp: '#8d4730', paper: '#f9ebcb',
+  breakwater: '#6f6a5f', light: '#2f7d3b', shelter: '#7a4a24',
 } as const;
 const FONT = CHART_FONT;
 /** 보통 1.5 CSS px 표본; 큰 화면에서는 약 210k 표본 예산에 맞춘다. */
@@ -661,6 +669,62 @@ export class SeaMapUi {
     this.decorativeDirty = false;
   }
 
+  /**
+   * 방파제는 종이색 바탕선 위에 회갈색 선(폭은 3 게임 m와 4 px 중 큰 쪽), 등대는 머리에 초록 점,
+   * 대합실은 가까이 볼 때만 작은 네모. 색만으로 구별하지 않도록 모양(선·점·네모)이 다르고,
+   * 자리를 확인하기 전인 시설은 점선과 속이 빈 모양으로 그린다. 눌러 고를 수는 없다.
+   */
+  private drawHarbor(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    const harbor = this.spec.harbor;
+    if (!harbor) return;
+    const P = (x: number, z: number): XZ => this.toPx(x, z);
+    const zoomed = this.v.k > fitView(this.spec.bounds, w, h).k * 2;
+    const widthPx = Math.max(4, this.v.k * 3);
+    ctx.save();
+    ctx.lineJoin = 'round';
+    for (const b of harbor.breakwaters) {
+      if (b.pts.length < 2) continue;
+      const px = b.pts.map(([x, z]) => P(x, z));
+      const trace = (): void => {
+        ctx.beginPath();
+        px.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      };
+      ctx.lineCap = 'butt';
+      ctx.setLineDash([]);
+      ctx.strokeStyle = C.paper; ctx.lineWidth = widthPx + 2.5; trace(); ctx.stroke();
+      ctx.strokeStyle = C.breakwater; ctx.lineWidth = widthPx;
+      ctx.setLineDash(b.p ? [7, 5] : []);
+      trace(); ctx.stroke();
+      ctx.setLineDash([]);
+      if (b.light) {
+        const [hx, hy] = px[px.length - 1];
+        ctx.lineCap = 'round'; ctx.lineWidth = 1.6; ctx.strokeStyle = C.light;
+        if (zoomed) {
+          for (let i = 0; i < 4; i++) {
+            const a = (Math.PI / 2) * i + Math.PI / 4;
+            ctx.beginPath();
+            ctx.moveTo(hx + Math.cos(a) * 5.4, hy + Math.sin(a) * 5.4);
+            ctx.lineTo(hx + Math.cos(a) * 8.6, hy + Math.sin(a) * 8.6);
+            ctx.stroke();
+          }
+        }
+        ctx.beginPath(); ctx.arc(hx, hy, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = b.p ? C.paper : C.light; ctx.fill();
+        ctx.lineWidth = b.p ? 1.6 : 1.2; ctx.strokeStyle = b.p ? C.light : C.paper; ctx.stroke();
+      }
+    }
+    if (zoomed) {
+      for (const s of harbor.shelters) {
+        const [x, y] = P(s.x, s.z);
+        ctx.fillStyle = C.paper; ctx.fillRect(x - 3.5, y - 3.5, 7, 7);
+        ctx.setLineDash(s.p ? [2.5, 2] : []);
+        ctx.strokeStyle = C.shelter; ctx.lineWidth = 1.6; ctx.strokeRect(x - 3, y - 3, 6, 6);
+        ctx.setLineDash([]);
+      }
+    }
+    ctx.restore();
+  }
+
   private drawOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, now: MapNow | null): void {
     const P = (x: number, z: number): XZ => this.toPx(x, z);
     const visible = (x: number, y: number): boolean => x >= 1 && x <= w - 1 && y >= 1 && y <= h - 1;
@@ -719,6 +783,7 @@ export class SeaMapUi {
       ctx.strokeStyle = '#745032'; ctx.lineWidth = 2.5; ctx.stroke();
       ctx.lineCap = 'butt';
     }
+    this.drawHarbor(ctx, w, h);
     const labelReqs: LabelReq[] = [];
     const labelInfo: Array<{ req: LabelReq; label: MapLabel; size: number }> = [];
     // 관측 핀 앵커는 그대로, 핀 몸체를 옮겨 플레이어 및 다른 핀과 충돌을 줄인다.

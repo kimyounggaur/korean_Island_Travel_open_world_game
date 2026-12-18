@@ -254,3 +254,92 @@ describe('리마스터 공통 좌표·정확한 물때 캐시', () => {
     expect(displacedAnchor(120, 100, 300, 200, [])).toEqual([120, 100]);
   });
 });
+
+describe('해도의 방파제·등대·대합실 그리기', () => {
+  const B = { x0: -100, x1: 100, z0: -100, z1: 100 };
+  type Call = { op: string; style?: string; width?: number; dash?: number[]; args?: number[] };
+  /** 그리기 명령을 기록하는 가짜 캔버스. 선을 그릴 때의 색·굵기·점선 상태를 함께 남긴다. */
+  function recorder(): { ctx: Record<string, unknown>; calls: Call[] } {
+    const calls: Call[] = [];
+    let dash: number[] = [];
+    const ctx: Record<string, unknown> = {
+      strokeStyle: '', fillStyle: '', lineWidth: 1, lineCap: 'butt', lineJoin: 'miter',
+      save: () => undefined, restore: () => undefined,
+      setLineDash: (d: number[]) => { dash = d; },
+      beginPath: () => calls.push({ op: 'begin' }),
+      moveTo: (x: number, y: number) => calls.push({ op: 'move', args: [x, y] }),
+      lineTo: (x: number, y: number) => calls.push({ op: 'line', args: [x, y] }),
+      arc: (x: number, y: number, r: number) => calls.push({ op: 'arc', args: [x, y, r] }),
+      stroke() { calls.push({ op: 'stroke', style: String(ctx.strokeStyle), width: Number(ctx.lineWidth), dash: [...dash] }); },
+      fill() { calls.push({ op: 'fill', style: String(ctx.fillStyle) }); },
+      fillRect: (x: number, y: number, w: number, h: number) => calls.push({ op: 'fillRect', args: [x, y, w, h] }),
+      strokeRect(x: number, y: number, w: number, h: number) { calls.push({ op: 'strokeRect', args: [x, y, w, h], style: String(ctx.strokeStyle), dash: [...dash] }); },
+    };
+    return { ctx, calls };
+  }
+  function draw(harbor: NonNullable<ConstructorParameters<typeof SeaMapUi>[1]['harbor']> | undefined, zoomIn = 1, size = 200) {
+    const spec = { bounds: B, labels: [], piers: [], spots: [], bars: [], ...(harbor ? { harbor } : {}) };
+    const ui = new SeaMapUi({} as HTMLCanvasElement, spec, () => -5);
+    const r = ui as unknown as { v: ReturnType<typeof fitView>; drawHarbor: (c: unknown, w: number, h: number) => void };
+    const fit = fitView(B, size, size);
+    r.v = { k: fit.k * zoomIn, ox: fit.ox, oz: fit.oz };
+    const rec = recorder();
+    r.drawHarbor(rec.ctx, size, size);
+    return rec.calls;
+  }
+
+  it('시설이 없으면 아무것도 그리지 않는다', () => {
+    expect(draw(undefined)).toEqual([]);
+    expect(draw({ breakwaters: [], shelters: [] })).toEqual([]);
+  });
+
+  it('방파제는 종이색 바탕선 위에 굵은 회갈색 선, 굵기는 3 게임 m와 4 px 중 큰 쪽', () => {
+    const calls = draw({ breakwaters: [{ pts: [[-50, 0], [0, 0], [40, 30]], light: false, p: false }], shelters: [] });
+    const strokes = calls.filter((c) => c.op === 'stroke');
+    expect(strokes).toHaveLength(2);
+    expect(strokes[0].style).toBe('#f9ebcb');
+    expect(strokes[1].style).toBe('#6f6a5f');
+    expect(strokes[0].width!).toBeCloseTo(strokes[1].width! + 2.5);
+    // 200 px에 게임 200 m: 1 px/m → 3 m = 3 px → 최소 4 px
+    expect(strokes[1].width).toBe(4);
+    expect(strokes[1].dash).toEqual([]);
+    // 가까이 보면(4배) 3 m가 12 px
+    const near = draw({ breakwaters: [{ pts: [[-50, 0], [0, 0]], light: false, p: false }], shelters: [] }, 4).filter((c) => c.op === 'stroke');
+    expect(near[1].width).toBeCloseTo(12);
+    // 세 점이면 꺾은선: 이동 1번, 선 2번(바탕선 + 위 선이 같은 길을 두 번 따라가므로 2배)
+    expect(calls.filter((c) => c.op === 'move')).toHaveLength(2);
+    expect(calls.filter((c) => c.op === 'line')).toHaveLength(4);
+  });
+
+  it('자리를 확인하기 전인 방파제는 점선', () => {
+    const strokes = draw({ breakwaters: [{ pts: [[-50, 0], [0, 0]], light: false, p: true }], shelters: [] }).filter((c) => c.op === 'stroke');
+    expect(strokes[0].dash).toEqual([]);
+    expect(strokes[1].dash!.length).toBeGreaterThan(0);
+  });
+
+  it('등대는 머리(마지막 점)에 반지름 3.2 px 초록 점, 가까이 볼 때만 빛살 네 줄', () => {
+    const bw = { pts: [[-50, 0], [0, 0]] as [number, number][], light: true, p: false };
+    const far = draw({ breakwaters: [bw], shelters: [] });
+    const dot = far.filter((c) => c.op === 'arc');
+    expect(dot).toHaveLength(1);
+    expect(dot[0].args![2]).toBeCloseTo(3.2);
+    expect(dot[0].args![0]).toBeCloseTo(100); // x=0 → 화면 가운데
+    expect(far.filter((c) => c.op === 'fill')[0].style).toBe('#2f7d3b');
+    const ray = (calls: Call[]) => calls.filter((c) => c.op === 'stroke' && c.width === 1.6 && c.style === '#2f7d3b').length;
+    expect(ray(far)).toBe(0);
+    expect(ray(draw({ breakwaters: [bw], shelters: [] }, 4))).toBe(4);
+    // 등대가 없는 방파제에는 점이 없다
+    expect(draw({ breakwaters: [{ ...bw, light: false }], shelters: [] }).filter((c) => c.op === 'arc')).toHaveLength(0);
+  });
+
+  it('대합실은 2배보다 가까이 볼 때만 6 px 네모, 점선 시설은 점선 테두리', () => {
+    const h = { breakwaters: [], shelters: [{ x: 0, z: 0, p: false }, { x: 20, z: 20, p: true }] };
+    expect(draw(h, 1.5).filter((c) => c.op === 'strokeRect')).toHaveLength(0);
+    const near = draw(h, 3).filter((c) => c.op === 'strokeRect');
+    expect(near).toHaveLength(2);
+    expect(near[0].args![2]).toBe(6);
+    expect(near[0].dash).toEqual([]);
+    expect(near[1].dash!.length).toBeGreaterThan(0);
+  });
+});
+

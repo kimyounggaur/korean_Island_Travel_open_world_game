@@ -5,7 +5,7 @@
 import sampleJson from '../../assets/terrain/practice-sea.outline.json';
 import oldHandDrawnJson from '../../assets/terrain/old/ijak-handdrawn.outline.json';
 import { validateOutline, type Island, type Outline, type Sandbar, type Vec2 } from '../world/outline';
-import { bearingDir, pierEnds, validatePlaces, type Places } from '../world/places';
+import { bearingDir, nearestPierRoot, pierEnds, validatePlaces, type Places } from '../world/places';
 import { heightAt } from '../world/terrain-gen';
 
 type Sel =
@@ -219,6 +219,53 @@ function drawPlaces(): void {
     g.fillStyle = '#ffe3b3';
     g.fillText(p.name, c + 6, d - 4);
   }
+  // 방파제(굵은 회색 선, 자리를 확인하기 전이면 점선), 등대(머리의 초록 점), 대합실(네모와 열린 앞면 쪽 짧은 선)
+  for (const w of places.breakwaters ?? []) {
+    const px = w.pts.map(([x, z]) => toScreen(x, z));
+    g.lineJoin = 'round';
+    g.lineCap = 'butt';
+    g.setLineDash(w.p ? [8, 6] : []);
+    g.strokeStyle = '#a8a89e';
+    g.lineWidth = Math.max(5, 12 * view.zoom);
+    g.beginPath();
+    px.forEach(([x, y], k) => (k ? g.lineTo(x, y) : g.moveTo(x, y)));
+    g.stroke();
+    g.setLineDash([]);
+    g.lineCap = 'round';
+    g.lineWidth = 1;
+    const [tx, ty] = px[0];
+    g.fillStyle = '#e4e4da';
+    g.fillText(`방파제 ${w.name}${w.p ? ' (확인 전)' : ''}`, tx + 8, ty - 8);
+    if (w.light) {
+      const [hx, hy] = px[px.length - 1];
+      g.fillStyle = '#58d36b';
+      g.strokeStyle = '#062a33';
+      g.lineWidth = 1.5;
+      g.beginPath();
+      g.arc(hx, hy, 6, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+      g.lineWidth = 1;
+    }
+  }
+  for (const v of places.shelters ?? []) {
+    const [a, b] = toScreen(v.x, v.z);
+    const [fx, fz] = bearingDir(v.dirDeg);
+    g.setLineDash(v.p ? [3, 3] : []);
+    g.fillStyle = 'rgba(255,240,200,.35)';
+    g.strokeStyle = '#ffe3b3';
+    g.lineWidth = 2;
+    g.fillRect(a - 6, b - 6, 12, 12);
+    g.strokeRect(a - 6, b - 6, 12, 12);
+    g.setLineDash([]);
+    g.beginPath();
+    g.moveTo(a + fx * 6, b + fz * 6);
+    g.lineTo(a + fx * 15, b + fz * 15);
+    g.stroke();
+    g.lineWidth = 1;
+    g.fillStyle = '#ffe3b3';
+    g.fillText(`${v.name}${v.p ? ' (확인 전)' : ''}`, a + 10, b - 8);
+  }
   for (const v of places.viewpoints) {
     const [a, b] = toScreen(v.x, v.z);
     const [c, d] = toScreen(v.lookX, v.lookZ);
@@ -421,7 +468,10 @@ function onMove(e: PointerEvent): void {
   const sy = e.clientY - r.top;
   const [wx, wz] = toWorld(sx, sy);
   // 마우스 자리(실제 m). 장소 파일의 x, z를 고칠 때 이 숫자를 읽는다. 위도·경도로 바꾸어 보여 주지 않는다.
-  $('mpos').textContent = `마우스 자리(m)  x ${Math.round(wx)} (동쪽 +) · z ${Math.round(wz)} (남쪽 +)`;
+  // 장소 파일을 겹쳐 둔 때에는 가장 가까운 선착장 뿌리에서 본 방위(북 0, 동 90)와 거리도 보여 준다(방파제 점을 잡을 때 쓴다).
+  const root = places ? nearestPierRoot(places.piers, wx, wz) : null;
+  const rootText = root ? ` · ${root.name} 뿌리에서 방위 ${Math.round(root.deg) % 360}도 · 거리 ${Math.round(root.dist)} m` : '';
+  $('mpos').textContent = `마우스 자리(m)  x ${Math.round(wx)} (동쪽 +) · z ${Math.round(wz)} (남쪽 +)${rootText}`;
   if (!drag) return;
   switch (drag.kind) {
     case 'pan':
@@ -722,7 +772,15 @@ function wire(): void {
       const errs = validatePlaces(j, { size: o.size });
       if (errs.length) return status('장소 파일에 고칠 것이 있습니다:\n- ' + errs.join('\n- '));
       places = j as Places;
-      status(`장소 파일을 겹쳐 봅니다: 선착장 ${places.piers.length}, 관측 지점 ${places.viewpoints.length}, 이름표 ${places.labels.length}, 내리지 않는 구역 ${places.noLanding?.length ?? 0}. 숫자는 파일에서 고치세요.`);
+      const bws = places.breakwaters ?? [];
+      const shs = places.shelters ?? [];
+      const draftCount = bws.filter((q) => q.p).length + shs.filter((q) => q.p).length;
+      status(
+        `장소 파일을 겹쳐 봅니다: 선착장 ${places.piers.length}, 관측 지점 ${places.viewpoints.length}, 이름표 ${places.labels.length}, 내리지 않는 구역 ${places.noLanding?.length ?? 0}, ` +
+          `방파제 ${bws.length}, 등대 ${bws.filter((q) => q.light).length}, 대합실 ${shs.length}` +
+          (draftCount ? `, 확인 전(점선) ${draftCount}` : '') +
+          '. 숫자는 파일에서 고치세요.',
+      );
       draw();
     } catch {
       status('장소 파일(JSON)을 읽지 못했습니다.');

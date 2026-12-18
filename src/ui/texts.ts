@@ -276,6 +276,7 @@ export const MAP_T = {
   /** 전면 해도의 공통 고정 글(index.html) */
   chartUi: {
     here: '내 위치', legend: '범례', shape: '물 깊이와 지형', bar: '모래톱 자리',
+    breakwater: '방파제', light: '등대', shelter: '대합실', proposed: '점선은 자리를 확인하기 전인 시설',
     complete: '항해록 기록 완료', placeList: '장소 목록', emptySpots: '이 바다에는 관측 지점이 없습니다.',
     places: '섬 · 모래톱', emptyPlaces: '표시할 섬 · 모래톱이 없습니다.',
     warning: '게임 속 가상의 해도 · 실제 항해에 사용할 수 없습니다.',
