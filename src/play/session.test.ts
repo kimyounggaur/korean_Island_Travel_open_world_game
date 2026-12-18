@@ -461,12 +461,44 @@ describe('항구 시설: 튕김 안내, 걷기 문, 배 길 검사', () => {
     });
     it('내린 뒤 닻 자리: 배가 이미 깊은 곳이면 그 자리에 둔다(제자리는 검사하지 않는다)', () => {
       const land = (x: number) => (x > 10 ? 6 : -12);
-      const { s } = build({ t: LOW_T, heightAt: land, pathBlocked: () => true });
+      // 내릴 자리(동쪽 마른 땅)로 가는 길만 열려 있고 나머지는 모두 막힌다. 깊은 곳으로 옮길 길이 없으니 닻은 제자리에 남는다
+      const { s } = build({ t: LOW_T, heightAt: land, pathBlocked: (_x0, _z0, x1) => !(x1 > 10) });
       s.reset({ x: 0, z: 0, h: 0 });
       expect(s.evalAct()).toBe('land');
       expect(s.doAct()).toBe('land');
       expect([s.boat.x, s.boat.z]).toEqual([0, 0]);
       expect(s.mode).toBe('walk');
+    });
+    describe('내리기: 가는 길이 막히는 마른 땅은 버린다(항구 설계서 F-2-2 보강)', () => {
+      // 동쪽 9 m 밖(x > 9)과 서쪽 13 m 밖(x < −13)이 마른 땅이다. 배는 깊은 바다 한가운데(0, 0)
+      const banks = (x: number) => (x > 9 || x < -13 ? 6 : -12);
+      it('막히지 않으면 가장 가까운 동쪽에 내린다', () => {
+        const { s } = build({ t: LOW_T, heightAt: banks });
+        s.reset({ x: 0, z: 0, h: 0 });
+        expect(s.doAct()).toBe('land');
+        expect(s.pl.x).toBeGreaterThan(9);
+      });
+      it('동쪽 길이 막히면 더 먼 서쪽에 내린다. 길은 마른 땅 후보만 묻고, 시작 자리는 배다', () => {
+        const calls: number[][] = [];
+        const { s } = build({ t: LOW_T, heightAt: banks, pathBlocked: blockEast(calls) });
+        s.reset({ x: 0, z: 0, h: 0 });
+        expect(s.evalAct()).toBe('land');
+        expect(s.doAct()).toBe('land');
+        expect(s.mode).toBe('walk');
+        expect(s.pl.x).toBeLessThan(-13);
+        expect(calls.length).toBeGreaterThan(0);
+        expect(calls.every((c) => c[0] === 0 && c[1] === 0)).toBe(true); // 시작 자리는 배 자리
+        // 내릴 자리 후보는 마른 땅만 묻는다(깊은 바다 후보는 묻지 않는다). 닻 자리 찾기가 묻는 제자리(길이 0)는 제외
+        expect(calls.filter((c) => c[2] !== 0 || c[3] !== 0).every((c) => c[2] > 9 || c[2] < -13)).toBe(true);
+        expect(calls[0][4]).toBeCloseTo(s.lv, 9); // 지금 물 높이를 넘김
+      });
+      it('모든 길이 막히면 내릴 수 없다(행동 단추가 "내리기"가 되지 않는다)', () => {
+        const { s } = build({ t: LOW_T, heightAt: banks, pathBlocked: () => true });
+        s.reset({ x: 0, z: 0, h: 0 });
+        expect(s.evalAct()).not.toBe('land');
+        expect(s.doAct()).toBeNull();
+        expect(s.mode).toBe('boat');
+      });
     });
     it('항목이 없으면 지금과 같다(막지 않는다)', () => {
       const { s } = build({ t: LOW_T, heightAt: shoal });

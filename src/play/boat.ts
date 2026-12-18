@@ -9,6 +9,9 @@ export const TAU = Math.PI * 2;
 /** 배가 물에 잠기는 깊이(m). 물 깊이가 이보다 얕으면 갈 수 없다. */
 export const DRAFT = 0.7;
 
+/** 이보다 물 깊이가 낮으면(−0.06 m) 마른 땅으로 친다. 내릴 자리 찾기와 그 길 검사가 같은 기준을 쓴다. */
+export const DRY_DEPTH = -0.06;
+
 export const BOAT = {
   /** 앞으로 가속(m/s²), 뒤로 가속 */
   accelFwd: 4.6,
@@ -126,7 +129,7 @@ export function findDry(depthAt: DepthFn, x: number, z: number, maxR: number): {
       const a = (TAU * i) / n;
       const px = x + Math.cos(a) * r;
       const pz = z + Math.sin(a) * r;
-      if (depthAt(px, pz) < -0.06 && r < bd) {
+      if (depthAt(px, pz) < DRY_DEPTH && r < bd) {
         bd = r;
         best = { x: px, z: pz };
       }
