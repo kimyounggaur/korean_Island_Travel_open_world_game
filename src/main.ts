@@ -20,6 +20,7 @@ import { BOAT_LIMIT_FRAC, PlaySession, type Start } from './play/session';
 import { PlayInput } from './play/input';
 import { CameraRig, camFloor, followPose } from './play/camera';
 import { findDeep } from './play/boat';
+import { Track } from './play/track';
 import { StampBook } from './journal/stamps';
 import { Journal } from './journal/journal';
 import { ChartVisits, chartRecordState } from './journal/chart-records';
@@ -94,6 +95,8 @@ const toaster = new Toaster($('toast'));
 const stamps = new StampBook();
 const actors = new Actors();
 const trails = new Trails(sea.U.uLight);
+/** 지나온 길(구상 08, M-2): 15 m마다 점 하나, 400개까지. 3D 물결·발자국(trails)과는 따로이고 기기에 저장하지 않는다 */
+const track = new Track();
 const loadedModels: ModelId[] = [];
 let coast: CoastalBatches | undefined;
 sea.scene.add(actors.group, trails.group);
@@ -282,12 +285,18 @@ function refreshMap(): void {
   if (!mapSheet || !play || !$('seaMap').classList.contains('open')) return;
   const at = play.at;
   if (mapTabs?.current === 'all' && incheon) {
-    const nowText = MAPT.now(play.lv, play.rt) + (region?.id === 'ijak' ? '' : ' · ' + INC_T.unaligned);
+    // 이 바다가 인천 전체 지도에 놓여 있으면(권역 설명에 chart가 있으면) 내 표시·지형·길을 그리고, 아니면 아무것도 그리지 않는다
+    const placed = !!region?.chart;
+    const nowText = MAPT.now(play.lv, play.rt) + (placed ? '' : ' · ' + INC_T.unaligned);
     if ($('incNow').textContent !== nowText) $('incNow').textContent = nowText;
-    incheon.refresh(region?.id === 'ijak' ? { x: at.x, z: at.z, h: play.boat.h, walking: play.mode === 'walk' } : null);
+    incheon.refresh(placed ? { x: at.x, z: at.z, h: play.boat.h, walking: play.mode === 'walk', lv: play.lv, track } : null);
     return;
   }
-  mapSheet.refresh({ x: at.x, z: at.z, h: play.boat.h, lv: play.lv, walking: play.mode === 'walk' }, play.rt);
+  const walking = play.mode === 'walk';
+  mapSheet.refresh(
+    { x: at.x, z: at.z, h: play.boat.h, lv: play.lv, walking, boat: walking ? { x: play.boat.x, z: play.boat.z, h: play.boat.h } : null, track },
+    play.rt,
+  );
 }
 
 /**
@@ -298,7 +307,19 @@ function refreshMini(): void {
   const p = play;
   if (!miniUi || !p || !started || !settings.value.miniMap || input.sheetOpen || photo?.isOpen) return;
   const at = p.at;
-  miniUi.render({ x: at.x, z: at.z, h: p.boat.h, lv: p.lv, walking: p.mode === 'walk' });
+  const walking = p.mode === 'walk';
+  miniUi.render({
+    x: at.x,
+    z: at.z,
+    h: p.boat.h,
+    lv: p.lv,
+    walking,
+    // 범위가 바뀌는 시간은 실제 시계로 잰다(보기만 하는 일이라 게임 시간과 상관없다). 흔들림 줄이기에서는 바로 바뀐다
+    t: performance.now() / 1000,
+    calm: effectiveCalm(settings.value, osReduceMotion),
+    boat: walking ? { x: p.boat.x, z: p.boat.z, h: p.boat.h } : null,
+    track,
+  });
 }
 
 /** Close one open global-map drawer or selection before closing the whole chart. */
@@ -328,6 +349,7 @@ function toggleMap(): void {
   photo?.close();
   play?.refresh();
   openSheet('seaMap');
+  incheon?.reopen(); // '인천 전체'를 확대해 둔 채 닫았다면 열 때 내 자리를 가운데로 맞춘다(전체 보기면 그대로)
   refreshMap();
 }
 
@@ -399,6 +421,7 @@ function resetPlay(): void {
   photo?.close();
   play.reset(startPose);
   trails.clear();
+  track.clear();
   input.camYaw = 0;
   input.camPitch = 0;
   high = false;
@@ -441,7 +464,10 @@ function syncButtons(): void {
 function doAct(): void {
   if (!started || !play || photo?.isOpen) return;
   const k = play.doAct();
-  if (k === 'land' || k === 'board') input.camYaw = 0;
+  if (k === 'land' || k === 'board') {
+    input.camYaw = 0;
+    track.cut(); // 자리가 단번에 바뀌었다: 지나온 길은 여기서 끊고 새 선으로 시작한다
+  }
   syncButtons();
 }
 
@@ -569,6 +595,7 @@ function wireUi(): void {
   hud.onShot(() => photo?.doShot());
   hud.onRestartFromBoat(() => {
     play?.restartFromBoat();
+    track.cut();
     input.camYaw = 0;
     rig.snap();
     syncButtons();
@@ -600,6 +627,7 @@ function updatePlay(dt: number, lv: number): void {
     const steps = Math.max(1, Math.ceil(dt / .05));
     const command = photo?.isOpen || photo?.fullAsking || clock.skipping ? { x: 0, y: 0 } : input.read();
     for (let i = 0; i < steps; i++) p.update(dt / steps, command, input.camYaw);
+    track.record(p.at.x, p.at.z);
   }
   const b = p.boat;
   const by = actors.placeBoat(b.x, b.z, b.h, lv, heightAtFn(b.x, b.z), simT);
@@ -794,8 +822,8 @@ async function init(): Promise<void> {
       localMap: $('incLocal'),
     },
     buildItems(registry, loadChart(registry)),
-    { areaHalf: hf.size / 2, asOf: registry.asOf, aligned: region?.id === 'ijak', onCard: openChartCard,
-      onLocalMap: () => { mapTabs?.show('sea'); refreshMap(); } },
+    { areaHalf: hf.size / 2, asOf: registry.asOf, origin: region?.chart ? [region.chart.x, region.chart.z] : null, terrain: { heightAt: hAt },
+      onCard: openChartCard, onLocalMap: () => { mapTabs?.show('sea'); refreshMap(); } },
   );
   mapTabs = new MapTabs({ tabSea: $('mapTabSea'), tabAll: $('mapTabAll'), paneSea: $('mapSeaPane'), paneAll: $('mapAllPane') }, () => {
     incheon?.cancelPointer();
@@ -964,6 +992,7 @@ async function init(): Promise<void> {
       },
       mapSheet,
       mini: miniUi,
+      track,
       miniRefresh: () => {
         play?.refresh();
         refreshMini();

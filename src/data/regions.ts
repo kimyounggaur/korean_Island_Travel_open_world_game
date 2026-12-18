@@ -5,6 +5,7 @@
  *   - 물때 장소의 역할: 큰 모래톱(풀등)과 바닷길(목섬 바닷길)이 지형 파일의 어느 모래톱인가
  *   - 안내 말풍선: 기본 글(대이작도 이야기)을 쓸지, 이 권역의 글을 쓸지
  *   - 시작 물때 어긋남(시간)
+ *   - 해도 '인천 전체' 지도 위의 자리(chart): 이 바다의 한가운데가 그 지도의 어느 점인지(게임 m 정수 둘). 안 적으면 그 지도에 이 바다를 그리지 않는다
  * 새 권역을 더하는 길(코드 로직은 고치지 않는다):
  *   1) 지형 파일 한 벌을 만든다: public/terrain/<지형 이름>.json·.u16·.places.json (npm run terrain:build)
  *   2) 이 파일에 권역 설명을 하나 더하고 REGIONS 목록 끝에 넣는다
@@ -14,6 +15,7 @@
  * 도장의 이름과 번호(bar-found, road-found), 항해록 빈 화면 글, 풍경 배치에서 대이작도 장소 이름을 직접 쓰는 곳(world/coastal-plan.ts).
  * 이 파일에는 실제 위도·경도와 실제 날짜를 쓰지 않는다(AGENT_RULES 10).
  */
+import { CHART_LIMIT } from './incheon-chart';
 import type { CardKind, Grade, NoteKey } from './island-facts';
 
 /** 안내 말풍선의 이름들(play/guide.ts가 흐름 순서대로 한 번씩 낸다). 권역 설명이 글을 바꿀 수 있는 것들이다. */
@@ -54,6 +56,16 @@ export interface TideRoles {
   readonly road: string | null;
 }
 
+/**
+ * 해도 '인천 전체' 지도 위의 자리. 이 권역 지형 파일의 한가운데 (0, 0)이 그 지도의 어느 점에 놓이는지를 게임 m 정수로 적는다
+ * (동쪽이 +x, 남쪽이 +z). '인천 전체' 지도는 대이작도 권역의 한가운데를 원점으로 하므로 대이작도 권역은 (0, 0)이다.
+ * 실제 위도·경도가 아니다(AGENT_RULES 10).
+ */
+export interface RegionChartSpot {
+  readonly x: number;
+  readonly z: number;
+}
+
 export interface RegionSpec {
   /** 권역 번호(영문 소문자·숫자·붙임표) */
   readonly id: string;
@@ -66,6 +78,11 @@ export interface RegionSpec {
   readonly guide: 'default' | GuideOverrides;
   /** 시작 시각을 앞뒤로 옮기는 값(시간). npm run tide:start가 안내한다. 어긋남이 없으면 0 */
   readonly startShiftH: number;
+  /**
+   * 해도 '인천 전체' 지도 위의 자리(RegionChartSpot). 안 적으면(연습 바다처럼 그 지도에 놓을 수 없는 바다)
+   * '인천 전체'에 지금 바다 네모·내 표시·지형을 그리지 않고 '지금 바다로'·'내 위치로' 단추를 감춘다
+   */
+  readonly chart?: RegionChartSpot;
 }
 
 /** 대이작도 권역(1단계 데모). 이 값은 예전에 코드에 박혀 있던 것을 그대로 옮긴 것이다 */
@@ -83,6 +100,7 @@ export const IJAK = {
   tide: { bar: '풀등', road: '목섬 바닷길' },
   guide: 'default',
   startShiftH: 0,
+  chart: { x: 0, z: 0 },
 } as const satisfies RegionSpec;
 
 /** 연습 바다: 카드 없이 모래톱 하나만 있는 바다(?terrain=practice-sea). 설명 파일만 더해서 불러오는 보기이기도 하다 */
@@ -136,7 +154,7 @@ const ID_RE = /^[a-z][a-z0-9-]*$/;
 const KINDS: readonly string[] = ['island', 'tideway'];
 const NOTE_KEYS: readonly string[] = ['protect', 'tide', 'coast'];
 const TIDE_NOTES: readonly string[] = ['tide', 'tideRoad'];
-const REGION_KEYS: readonly string[] = ['id', 'name', 'terrain', 'cards', 'tide', 'guide', 'startShiftH'];
+const REGION_KEYS: readonly string[] = ['id', 'name', 'terrain', 'cards', 'tide', 'guide', 'startShiftH', 'chart'];
 const CARD_KEYS: readonly string[] = ['id', 'name', 'kind', 'grade', 'keywords', 'notes', 'registryId', 'tideNote'];
 
 const isStr = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
@@ -209,6 +227,18 @@ export function validateRegion(j: unknown): string[] {
 
   if (typeof j.startShiftH !== 'number' || !Number.isFinite(j.startShiftH) || Math.abs(j.startShiftH) > 12) {
     e.push('startShiftH(시작 물때 어긋남, 시간)는 -12~12 사이 숫자여야 합니다. 어긋남이 없으면 0');
+  }
+
+  if (j.chart !== undefined) {
+    if (!isObj(j.chart)) e.push('chart(인천 전체 지도 위의 자리)는 { x: 정수, z: 정수 } 꼴이어야 합니다. 지도에 놓을 수 없는 바다는 chart 항목을 아예 빼 주세요');
+    else {
+      for (const k of Object.keys(j.chart)) if (k !== 'x' && k !== 'z') e.push(`chart.${k}는 알 수 없는 항목입니다(x와 z만 씁니다)`);
+      for (const k of ['x', 'z'] as const) {
+        const v = j.chart[k];
+        if (typeof v !== 'number' || !Number.isInteger(v)) e.push(`chart.${k}는 게임 m 정수여야 합니다. 소수점이 있거나 숫자가 아닌 값은 실제 위도·경도처럼 보이므로 쓰지 않습니다(AGENT_RULES 10)`);
+        else if (Math.abs(v) > CHART_LIMIT) e.push(`chart.${k}가 범위(±${CHART_LIMIT})를 벗어났습니다`);
+      }
+    }
   }
 
   const text = JSON.stringify(j);

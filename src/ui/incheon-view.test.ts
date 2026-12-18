@@ -110,6 +110,22 @@ describe('섬 목록 합치기', () => {
     const wide = chartBounds(buildItems(reg([isl('A')]), chart([['A', -30000, 4000]])), 1250);
     expect(wide.x0).toBeLessThan(-30000);
   });
+
+  it('바다의 한가운데 자리(center)를 주면 네모가 그 둘레로 옮겨 들어간다. 안 주면 원점이다(전과 같다)', () => {
+    const none = buildItems(reg([isl('A')]), chart([]));
+    // 점이 없을 때: 범위는 네모에 5% 여유를 더한 것이라 center만큼 그대로 옮겨진다
+    const o = chartBounds(none, 1250);
+    const m = chartBounds(none, 1250, [4000, -3000]);
+    expect(m.x0 - o.x0).toBeCloseTo(4000, 6);
+    expect(m.x1 - o.x1).toBeCloseTo(4000, 6);
+    expect(m.z0 - o.z0).toBeCloseTo(-3000, 6);
+    expect(m.z1 - o.z1).toBeCloseTo(-3000, 6);
+    expect(chartBounds(none, 1250, [0, 0])).toEqual(o);
+    // 네모가 멀리 있어도 범위는 점들과 네모를 모두 담는다
+    const far = chartBounds(buildItems(reg([isl('A')]), chart([['A', 100, 50]])), 1250, [20000, 0]);
+    expect(far.x1).toBeGreaterThan(21250);
+    expect(far.x0).toBeLessThan(100);
+  });
 });
 
 describe('확대·이동', () => {

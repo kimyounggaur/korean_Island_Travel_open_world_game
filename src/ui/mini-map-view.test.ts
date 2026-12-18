@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BOAT } from '../play/boat';
-import { MINI, fitLabelX, miniBase, miniFrame, miniKey, miniToPx, northMark, pickLabels, placeLabels, rectsOverlap, wedgePoints, type LabelIn, type Rect } from './mini-map-view';
+import { ARROW, MINI, RangeEase, easeRange, edgeArrow, fitLabelX, labelBox, miniBase, miniFrame, miniKey, miniToPx, northMark, pickLabels, placeLabels, rangeFor, rectsOverlap, wedgePoints, type LabelIn, type Rect } from './mini-map-view';
+import { WALK } from '../play/walk';
 
 describe('작은 해도: 보는 틀', () => {
   it('가운데에서 가장자리까지가 range이고, 칸 하나는 화면 2 px다', () => {
@@ -304,6 +305,76 @@ describe('작은 해도: 이름표가 북쪽 표시를 피한다', () => {
       }
     }
   });
+
+  it('덮으면 안 되는 자리(reserved)가 없으면 예전과 똑같이 놓는다', () => {
+    const avoid = northMark(160).box;
+    const items: LabelIn[] = [
+      { name: '가', x: 60, y: 80, w: 30 },
+      { name: '나', x: 70, y: 84, w: 30 },
+      { name: '다', x: 30, y: 140, w: 30 },
+    ];
+    expect(placeLabels(items, 160, avoid, MINI.maxLabels, 3, [])).toEqual(placeLabels(items, 160, avoid));
+  });
+
+  it('걷는 사람 점(가운데) 위에 놓일 이름표는 점 위나 아래로 비켜서, 점을 덮지 않고 이름표 자리는 그대로 남는다', () => {
+    const size = 158;
+    const avoid = northMark(size).box;
+    const dot: Rect = { l: size / 2 - 8, r: size / 2 + 8, t: size / 2 - 8, b: size / 2 + 8 };
+    const out = placeLabels([{ name: '풀등', x: size / 2, y: size / 2, w: 24 }], size, avoid, MINI.maxLabels, 3, [dot]);
+    expect(out).toHaveLength(1);
+    expect(out[0].name).toBe('풀등');
+    expect(out[0].x).toBe(size / 2);
+    const b = labelBox(out[0].x, out[0].y, 24);
+    expect(rectsOverlap(b, dot)).toBe(false);
+    // 점에서 멀리 달아나지 않는다(이름표 한 줄 높이 안쪽)
+    expect(Math.abs(out[0].y - size / 2)).toBeLessThanOrEqual(8 + 7 + 1 + 1e-9);
+    // 점과 겹치지 않는 이름표는 건드리지 않는다
+    const far = placeLabels([{ name: '가', x: 30, y: 120, w: 24 }], size, avoid, MINI.maxLabels, 3, [dot]);
+    expect(far).toEqual([{ name: '가', x: 30, y: 120 }]);
+  });
+
+  it('위아래로 비켜 갈 자리가 그림 안에 없으면 그 이름표는 그리지 않는다', () => {
+    const size = 60;
+    const avoid = northMark(size).box;
+    const wall: Rect = { l: 0, r: size, t: 0, b: size };
+    expect(placeLabels([{ name: '가', x: 30, y: 30, w: 20 }], size, avoid, MINI.maxLabels, 3, [wall])).toEqual([]);
+  });
+
+  it('여러 덮으면 안 되는 자리(점과 세워 둔 배)가 있어도 어떤 자리에서든 겹치지 않는다', () => {
+    let seed = 18122026;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    for (const size of [98, 102, 158]) {
+      const avoid = northMark(size).box;
+      for (let n = 0; n < 400; n++) {
+        const cx = size / 2;
+        const bx = 12 + rnd() * (size - 24);
+        const by = 12 + rnd() * (size - 24);
+        const reserved: Rect[] = [
+          { l: cx - 8, r: cx + 8, t: cx - 8, b: cx + 8 },
+          { l: bx - ARROW.half, r: bx + ARROW.half, t: by - ARROW.half, b: by + ARROW.half },
+        ];
+        const items: LabelIn[] = Array.from({ length: 1 + Math.floor(rnd() * 5) }, (_, i) => ({
+          name: `이름${i}`,
+          // 일부러 가운데와 세워 둔 배 가까이에 많이 놓는다
+          x: rnd() < 0.5 ? cx + (rnd() - 0.5) * 20 : bx + (rnd() - 0.5) * 20,
+          y: rnd() < 0.5 ? cx + (rnd() - 0.5) * 20 : by + (rnd() - 0.5) * 20,
+          w: 22 + Math.floor(rnd() * 30),
+        }));
+        const out = placeLabels(items, size, avoid, 5, 3, reserved);
+        const boxes = out.map((o) => labelBox(o.x, o.y, items.find((it) => it.name === o.name)!.w));
+        for (let i = 0; i < boxes.length; i++) {
+          expect(rectsOverlap(boxes[i], avoid)).toBe(false);
+          for (const r of reserved) expect(rectsOverlap(boxes[i], r)).toBe(false);
+          expect(boxes[i].t).toBeGreaterThanOrEqual(0);
+          expect(boxes[i].b).toBeLessThanOrEqual(size);
+          for (let j = i + 1; j < boxes.length; j++) expect(rectsOverlap(boxes[i], boxes[j])).toBe(false);
+        }
+      }
+    }
+  });
 });
 
 describe('작은 해도: 배 쐐기', () => {
@@ -337,5 +408,243 @@ describe('작은 해도: 배 쐐기', () => {
     const b = wedgePoints(0.5, 2)[1];
     expect(b[0]).toBeCloseTo(a[0] * 2, 9);
     expect(b[1]).toBeCloseTo(a[1] * 2, 9);
+  });
+});
+
+describe('작은 해도: 걸을 때의 범위(M-2)', () => {
+  it('배는 250 m, 걸을 때는 90 m다', () => {
+    expect(rangeFor(false)).toBe(250);
+    expect(rangeFor(true)).toBe(90);
+    expect(MINI.rangeWalk).toBeLessThan(MINI.range);
+  });
+
+  it('걸을 때 같은 그림 크기에서 1 m가 더 길게 보인다(104 px에서 약 0.58 px/m, 사람 걸음 2.8 m/s는 1초에 약 1.6 px)', () => {
+    const f = miniFrame(104, rangeFor(true));
+    expect(f.k).toBeCloseTo(0.5778, 3);
+    expect(WALK.speed * f.k).toBeCloseTo(1.62, 2);
+    expect(f.k).toBeGreaterThan(miniFrame(104, rangeFor(false)).k);
+  });
+
+  it('범위가 달라지면 바탕을 다시 칠하는 열쇠도 달라진다(전환 중에는 매번 칠한다)', () => {
+    const a = miniFrame(104, 250);
+    const b = miniFrame(104, 90);
+    expect(miniKey(a, miniBase(a, 0, 0), 0)).not.toBe(miniKey(b, miniBase(b, 0, 0), 0));
+  });
+});
+
+describe('작은 해도: 범위가 부드럽게 바뀐다(M-2)', () => {
+  it('시작은 from, 끝은 to이고, 0.4초 이상 지나면 to다', () => {
+    expect(easeRange(250, 90, 0)).toBe(250);
+    expect(easeRange(250, 90, MINI.zoomSec)).toBe(90);
+    expect(easeRange(250, 90, 5)).toBe(90);
+    expect(easeRange(90, 250, 0)).toBe(90);
+    expect(easeRange(90, 250, 9)).toBe(250);
+  });
+
+  it('도중 값은 두 값 사이에 있고, 가까이 갈 때는 계속 줄고 멀리 갈 때는 계속 는다', () => {
+    let prev = 250;
+    for (let t = 0.02; t < MINI.zoomSec; t += 0.02) {
+      const r = easeRange(250, 90, t);
+      expect(r).toBeLessThan(prev);
+      expect(r).toBeGreaterThan(90);
+      prev = r;
+    }
+    prev = 90;
+    for (let t = 0.02; t < MINI.zoomSec; t += 0.02) {
+      const r = easeRange(90, 250, t);
+      expect(r).toBeGreaterThan(prev);
+      expect(r).toBeLessThan(250);
+      prev = r;
+    }
+  });
+
+  it('로그 눈금에서 섞으므로 한가운데(0.2초)는 두 값의 곱의 제곱근이다', () => {
+    expect(easeRange(250, 90, MINI.zoomSec / 2)).toBeCloseTo(Math.sqrt(250 * 90), 6);
+    expect(easeRange(90, 250, MINI.zoomSec / 2)).toBeCloseTo(Math.sqrt(250 * 90), 6);
+  });
+
+  it('처음과 끝에서는 느리고 가운데에서 가장 빠르다(처음 0.1초에 줄어든 양이 가운데 0.1초보다 작다)', () => {
+    const a = easeRange(250, 90, 0) - easeRange(250, 90, 0.1);
+    const mid = easeRange(250, 90, 0.15) - easeRange(250, 90, 0.25);
+    const end = easeRange(250, 90, 0.3) - easeRange(250, 90, 0.4);
+    expect(a).toBeLessThan(mid);
+    expect(end).toBeLessThan(mid);
+  });
+
+  it('걸린 시간이 0 이하이거나 시작 시각 앞이면 안전하게 돌려준다', () => {
+    expect(easeRange(250, 90, 0.1, 0)).toBe(90);
+    expect(easeRange(250, 90, 0.1, -1)).toBe(90);
+    expect(easeRange(250, 90, -3)).toBe(250);
+    expect(easeRange(250, 250, 0.1)).toBe(250);
+  });
+
+  it('RangeEase: 처음에는 배 범위이고 목표가 같으면 가만히 있다', () => {
+    const e = new RangeEase();
+    expect(e.update(100, 250)).toBe(250);
+    expect(e.moving).toBe(false);
+    expect(e.value).toBe(250);
+  });
+
+  it('RangeEase: 목표가 바뀌면 0.4초 동안 부드럽게 바뀌고 끝나면 멈춘다', () => {
+    const e = new RangeEase();
+    e.update(10, 250);
+    expect(e.update(10, 90)).toBe(250); // 바뀐 바로 그 순간은 아직 그대로
+    expect(e.moving).toBe(true);
+    const mid = e.update(10.2, 90);
+    expect(mid).toBeLessThan(250);
+    expect(mid).toBeGreaterThan(90);
+    expect(e.moving).toBe(true);
+    expect(e.update(10.4, 90)).toBe(90);
+    expect(e.moving).toBe(false);
+    expect(e.update(99, 90)).toBe(90);
+  });
+
+  it('RangeEase: 바뀌는 도중에 목표가 또 바뀌어도 값이 튀지 않고 지금 값에서 다시 출발한다', () => {
+    const e = new RangeEase();
+    e.update(0, 250);
+    e.update(1, 90);
+    const before = e.update(1.2, 90);
+    const after = e.update(1.2, 250); // 배에 다시 올랐다
+    expect(after).toBeCloseTo(before, 6);
+    expect(e.update(1.3, 250)).toBeGreaterThan(before);
+    expect(e.update(1.6, 250)).toBe(250);
+  });
+
+  it('RangeEase: 흔들림 줄이기(immediate)면 바로 목표이고, 진행 중이던 전환도 끝낸다', () => {
+    const e = new RangeEase();
+    e.update(0, 90, true);
+    expect(e.value).toBe(90);
+    expect(e.moving).toBe(false);
+    e.update(5, 250);
+    expect(e.update(5.1, 250)).toBeLessThan(250);
+    expect(e.update(5.1, 250, true)).toBe(250);
+    expect(e.moving).toBe(false);
+    expect(e.update(5.2, 90, true)).toBe(90);
+  });
+
+  it('RangeEase: 시계가 거꾸로 가도 값은 출발 값에서 벗어나지 않는다', () => {
+    const e = new RangeEase();
+    e.update(10, 250);
+    e.update(10, 90);
+    expect(e.update(9, 90)).toBe(250);
+  });
+});
+
+describe('작은 해도: 돌아갈 배를 가리키는 가장자리 화살표(M-2)', () => {
+  const f = miniFrame(104, rangeFor(true)); // 폰 세로·컴퓨터가 아닌 중간 크기, 걸을 때 범위
+  const half = f.size / 2 - ARROW.pad;
+  const reach = half / f.k; // 이 거리(m)보다 멀면 화살표(가장 가까운 변 기준)
+
+  it('안쪽에 들어오는 자리와 제자리는 화살표가 없다(배를 직접 그린다)', () => {
+    expect(edgeArrow(f, 0, 0)).toBeNull();
+    expect(edgeArrow(f, reach * 0.9, 0)).toBeNull();
+    expect(edgeArrow(f, 0, -reach * 0.9)).toBeNull();
+    expect(edgeArrow(f, reach * 0.7, reach * 0.7)).toBeNull();
+    expect(edgeArrow(f, reach, 0)).toBeNull(); // 딱 안쪽 줄 위
+  });
+
+  it('바깥이면 방향(bearing)이 동·남·서·북과 대각선을 정확히 가리킨다(0=동, π/2=남, −π/2=북)', () => {
+    const d = reach * 3;
+    const cases: [number, number, number][] = [
+      [d, 0, 0],
+      [0, d, Math.PI / 2],
+      [-d, 0, Math.PI],
+      [0, -d, -Math.PI / 2],
+      [d, d, Math.PI / 4],
+      [-d, d, (3 * Math.PI) / 4],
+      [-d, -d, (-3 * Math.PI) / 4],
+      [d, -d, -Math.PI / 4],
+    ];
+    for (const [dx, dz, want] of cases) {
+      const a = edgeArrow(f, dx, dz);
+      expect(a, `${dx},${dz}`).not.toBeNull();
+      expect(a!.angle).toBeCloseTo(want, 9);
+    }
+  });
+
+  it('화살표는 가운데에서 배 쪽으로 쏜 선이 안쪽 네모와 만나는 자리에 놓인다', () => {
+    const east = edgeArrow(f, reach * 4, 0)!;
+    expect(east.x).toBeCloseTo(f.size - ARROW.pad, 9);
+    expect(east.y).toBeCloseTo(f.size / 2, 9);
+    const south = edgeArrow(f, 0, reach * 2)!;
+    expect(south.x).toBeCloseTo(f.size / 2, 9);
+    expect(south.y).toBeCloseTo(f.size - ARROW.pad, 9);
+    const west = edgeArrow(f, -reach * 5, 0)!;
+    expect(west.x).toBeCloseTo(ARROW.pad, 9);
+    const north = edgeArrow(f, 0, -reach * 5)!;
+    expect(north.y).toBeCloseTo(ARROW.pad, 9);
+    // 비스듬한 쪽: 가운데에서 같은 방향에 있다
+    const dx = reach * 3;
+    const dz = reach * 1.5;
+    const a = edgeArrow(f, dx, dz)!;
+    expect((a.y - f.size / 2) / (a.x - f.size / 2)).toBeCloseTo(dz / dx, 9);
+    expect(a.x).toBeCloseTo(f.size - ARROW.pad, 9);
+  });
+
+  it('어떤 방향에서도 화살표가 그림 안쪽 줄 안에 있다', () => {
+    for (let deg = 0; deg < 360; deg += 7) {
+      const r = (deg * Math.PI) / 180;
+      const a = edgeArrow(f, Math.cos(r) * 400, Math.sin(r) * 400)!;
+      expect(a.x).toBeGreaterThanOrEqual(ARROW.pad - 1e-9);
+      expect(a.x).toBeLessThanOrEqual(f.size - ARROW.pad + 1e-9);
+      expect(a.y).toBeGreaterThanOrEqual(ARROW.pad - 1e-9);
+      expect(a.y).toBeLessThanOrEqual(f.size - ARROW.pad + 1e-9);
+    }
+  });
+
+  it('거리가 멀어져도 자리와 방향은 같다(거리 숫자도, 거리에 따른 변화도 없다)', () => {
+    const a = edgeArrow(f, 300, 100)!;
+    const b = edgeArrow(f, 3000, 1000)!;
+    expect(b.x).toBeCloseTo(a.x, 9);
+    expect(b.y).toBeCloseTo(a.y, 9);
+    expect(b.angle).toBeCloseTo(a.angle, 9);
+    expect(Object.keys(a).sort()).toEqual(['angle', 'x', 'y']);
+  });
+
+  it('숫자가 아닌 값은 화살표를 만들지 않는다', () => {
+    expect(edgeArrow(f, Number.NaN, 5)).toBeNull();
+    expect(edgeArrow(f, 5, Number.NaN)).toBeNull();
+  });
+
+  it('북쪽 표시와 겹치는 자리(오른쪽 위)의 화살표는 방향은 그대로 두고 자리만 비킨다', () => {
+    const north = northMark(f.size).box;
+    // 정북동쪽으로 먼 배: 안쪽 네모의 오른쪽 위 모서리에 놓이려 해서 북쪽 표시와 겹친다
+    const raw = edgeArrow(f, 1000, -1000)!;
+    expect(rectsOverlap({ l: raw.x - ARROW.half, r: raw.x + ARROW.half, t: raw.y - ARROW.half, b: raw.y + ARROW.half }, north)).toBe(true);
+    const a = edgeArrow(f, 1000, -1000, north)!;
+    expect(rectsOverlap({ l: a.x - ARROW.half, r: a.x + ARROW.half, t: a.y - ARROW.half, b: a.y + ARROW.half }, north)).toBe(false);
+    expect(a.angle).toBeCloseTo(raw.angle, 9);
+    expect(a.x).toBeGreaterThanOrEqual(ARROW.pad - 1e-9);
+    expect(a.y).toBeGreaterThanOrEqual(ARROW.pad - 1e-9);
+    // 오른쪽 줄 위쪽(동쪽에서 약간 북쪽)도 아래로 비킨다
+    const r2 = edgeArrow(f, 1000, -300, north)!;
+    expect(rectsOverlap({ l: r2.x - ARROW.half, r: r2.x + ARROW.half, t: r2.y - ARROW.half, b: r2.y + ARROW.half }, north)).toBe(false);
+    expect(r2.y).toBeLessThanOrEqual(f.size - ARROW.pad + 1e-9);
+  });
+
+  it('북쪽 표시와 겹치지 않는 방향은 비키는 값을 주어도 자리가 같다', () => {
+    const north = northMark(f.size).box;
+    for (const [dx, dz] of [[400, 0], [0, 400], [-400, 0], [-300, -300], [300, 300]] as const) {
+      expect(edgeArrow(f, dx, dz, north)).toEqual(edgeArrow(f, dx, dz));
+    }
+  });
+
+  it('세 크기(98·102·158 px)에서 북쪽 표시를 피한 화살표가 어떤 방향에서도 북쪽 표시와 겹치지 않는다', () => {
+    for (const size of [98, 102, 158]) {
+      const g = miniFrame(size, rangeFor(true));
+      const north = northMark(size).box;
+      for (let deg = 0; deg < 360; deg += 3) {
+        const r = (deg * Math.PI) / 180;
+        const a = edgeArrow(g, Math.cos(r) * 500, Math.sin(r) * 500, north)!;
+        const box = { l: a.x - ARROW.half, r: a.x + ARROW.half, t: a.y - ARROW.half, b: a.y + ARROW.half };
+        expect(rectsOverlap(box, north), `${size}px ${deg}°`).toBe(false);
+      }
+    }
+  });
+
+  it('배를 세워 둘 수 있는 가장 먼 곳(내리기 때 배 앞의 탈 수 있는 거리 110 m)에서는 화살표가 나오고, 가까운 곳에서는 배를 직접 그린다', () => {
+    const g = miniFrame(104, rangeFor(true));
+    expect(edgeArrow(g, WALK.boardRange, 0)).not.toBeNull();
+    expect(edgeArrow(g, 40, 0)).toBeNull();
   });
 });

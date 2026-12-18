@@ -80,9 +80,13 @@ export function listOrder(items: readonly ChartItem[]): ChartItem[] {
 /** 등급을 정한(확인 전이 아닌) 섬의 수 */
 export const decidedCount = (items: readonly ChartItem[]): number => items.filter((i) => i.status !== 'draft').length;
 
-/** 지금 바다의 네모(±half)와 모든 대표점이 들어오는 범위 */
-export function chartBounds(items: readonly ChartItem[], half: number): Bounds {
-  const pts: XZ[] = [[-half, -half], [half, half]];
+/**
+ * 지금 바다의 네모(center 둘레 ±half)와 모든 대표점이 들어오는 범위.
+ * center는 이 바다의 한가운데가 '인천 전체' 지도에 놓인 자리다(권역 설명의 chart). 안 적으면 원점(대이작도 권역)이다
+ */
+export function chartBounds(items: readonly ChartItem[], half: number, center: XZ = [0, 0]): Bounds {
+  const [cx, cz] = center;
+  const pts: XZ[] = [[cx - half, cz - half], [cx + half, cz + half]];
   for (const it of items) if (it.at) pts.push(it.at);
   return mapBounds(pts, 0.05);
 }

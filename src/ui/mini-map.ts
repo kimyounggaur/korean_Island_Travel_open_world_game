@@ -1,15 +1,29 @@
 /**
- * 작은 해도(미니맵): 놀이 화면 오른쪽 위에 늘 떠 있는 작은 지도(구상 08, M-1).
+ * 작은 해도(미니맵): 놀이 화면 오른쪽 위에 늘 떠 있는 작은 지도(구상 08, M-1·M-2).
  * 북쪽이 위로 고정이고, 지금 놀고 있는 몸(배 또는 사람)이 늘 한가운데에 있다.
+ * 배를 탈 때는 가운데에서 가장자리까지 250 m, 걸을 때는 90 m를 보여 주고, 바뀔 때 0.4초 동안 부드럽게 옮겨 간다(흔들림 줄이기에서는 바로).
+ * 걷는 동안에는 세워 둔 배를 따로 그리고, 배가 그림 밖이면 가장자리에 그쪽을 가리키는 화살표(거리 숫자 없음)를 그린다.
+ * 지나온 길은 점선으로 그린다(보이는 범위 안만 보인다).
  * 바탕(늘 마른 땅·드러난 모래·배가 걸리는 얕은 곳·얕은 물·깊은 물·해안선)은 해도(sea-map.ts)와 같은 색칠을 작은 그림 한 장에 미리 칠해 두고,
- * 그리는 때마다 그 그림을 밀어 붙인다. 다시 칠하는 때는 물높이가 0.05 m 넘게 바뀌었거나 가운데가 칸 하나를 넘었을 때뿐이다.
- * 그 위의 것(선착장·관측 지점·모래톱 자리·배가 갈 수 있는 끝·이름표·북쪽·내 모양)은 그릴 때마다 새로 그린다.
+ * 그리는 때마다 그 그림을 밀어 붙인다. 다시 칠하는 때는 물높이가 0.05 m 넘게 바뀌었거나 가운데가 칸 하나를 넘었거나 범위가 바뀌는 중일 때뿐이다.
+ * 그 위의 것(선착장·관측 지점·모래톱 자리·배가 갈 수 있는 끝·지나온 길·이름표·세워 둔 배·북쪽·내 모양)은 그릴 때마다 새로 그린다.
  * 좌표는 모두 게임 m이고, 축척 막대와 좌표 숫자는 적지 않는다. 계산은 mini-map-view.ts의 순수 함수가 한다.
  * 이 파일은 화면 시험(tests/e2e/minimap.spec.ts)으로 확인한다.
  */
+import type { TrackView } from '../play/track';
 import { MINI_C as C, MINI_FONT as FONT, classify, paintCells, type MapSpec } from './sea-map';
-import { MINI, miniBase, miniFrame, miniKey, miniToPx, northMark, pickLabels, placeLabels, wedgePoints, type MiniBase, type MiniFrame } from './mini-map-view';
+import { ARROW, MINI, RangeEase, edgeArrow, miniBase, miniFrame, miniKey, miniToPx, northMark, pickLabels, placeLabels, rangeFor, wedgePoints, type EdgeArrow, type MiniBase, type MiniFrame, type Rect } from './mini-map-view';
 import { MAP_T } from './texts';
+import { strokeTrack } from './track-draw';
+
+/** 세워 둔 배를 그리는 자리: 화살표(그림 밖)이거나 제 자리의 쐐기(그림 안) */
+interface AnchorSpot {
+  arrow: EdgeArrow | null;
+  x: number;
+  y: number;
+  /** 이름표가 덮지 않아야 하는 네모 */
+  box: Rect;
+}
 
 export interface MiniNow {
   /** 지금 놀고 있는 몸의 자리(게임 m). 그림의 가운데가 된다 */
@@ -19,8 +33,16 @@ export interface MiniNow {
   h: number;
   /** 물 높이(m) */
   lv: number;
-  /** 걷는 중이면 쐐기 대신 점으로 그린다 */
+  /** 걷는 중이면 쐐기 대신 점으로 그리고, 범위를 90 m로 좁힌다 */
   walking: boolean;
+  /** 시각(초). 범위가 바뀌는 시간을 재는 데만 쓴다 */
+  t: number;
+  /** 흔들림 줄이기(기기의 동작 줄이기 포함): 범위가 바로 바뀐다 */
+  calm?: boolean;
+  /** 걷는 중에 세워 둔 배의 자리·방향. 배를 타고 있으면 없다 */
+  boat?: { x: number; z: number; h: number } | null;
+  /** 지나온 길(점선). 없으면 그리지 않는다 */
+  track?: TrackView | null;
 }
 
 export class MiniMapUi {
@@ -28,6 +50,7 @@ export class MiniMapUi {
   private key = '';
   private frame: MiniFrame | null = null;
   private at = { x: 0, z: 0 };
+  private readonly ease = new RangeEase();
   /** 시험용: 바탕을 칠한 횟수와 그린 횟수 */
   repaints = 0;
   draws = 0;
@@ -53,6 +76,16 @@ export class MiniMapUi {
     return { ...this.at };
   }
 
+  /** 마지막으로 그린 때의 범위(가운데에서 가장자리까지, 게임 m). 아직 그리지 못했으면 배 범위 */
+  get range(): number {
+    return this.frame?.range ?? MINI.range;
+  }
+
+  /** 범위가 바뀌는 중인가(시험용) */
+  get zooming(): boolean {
+    return this.ease.moving;
+  }
+
   /** 게임 좌표 → 그림 안의 CSS px(마지막으로 그린 틀 기준). 아직 그리지 못했으면 null */
   toPx(x: number, z: number): [number, number] | null {
     return this.frame ? miniToPx(this.frame, this.at.x, this.at.z, x, z) : null;
@@ -71,7 +104,7 @@ export class MiniMapUi {
       cv.width = px;
       cv.height = px;
     }
-    const f = miniFrame(size);
+    const f = miniFrame(size, this.ease.update(now.t, rangeFor(now.walking), now.calm === true));
     const b = miniBase(f, now.x, now.z);
     const key = miniKey(f, b, now.lv);
     if (key !== this.key || !this.base) this.paintBase(b, now.lv, key);
@@ -162,6 +195,9 @@ export class MiniMapUi {
       ctx.stroke();
     }
 
+    // 지나온 길: 점선(그림 밖은 캔버스가 알아서 자른다). 끊어진 곳 없이 지금 자리까지 이어 그린다
+    strokeTrack(ctx, now.track, { x: now.x, z: now.z }, P, { color: C.track, width: 2.2, gap: 4.6 });
+
     // 이름표: 가까운 것부터 둘까지. 북쪽 표시나 다른 이름표와 겹치면 비키거나 건너뛴다. 종이색 테두리를 둘러 읽기 쉽게
     const north = northMark(S);
     ctx.textAlign = 'center';
@@ -172,12 +208,20 @@ export class MiniMapUi {
       const [x, y] = P(l.x, l.z);
       return { name: l.name, x, y, w: ctx.measureText(l.name).width };
     });
-    for (const l of placeLabels(cand, S, north.box)) {
+    // 걷는 중에는 걷는 사람 점과 세워 둔 배(또는 화살표)를 이름표가 덮지 않게 그 자리를 비워 둔다(배를 탈 때는 예전과 같다)
+    const anchor = this.anchorSpot(f, now, north.box);
+    const reserved: Rect[] = [];
+    if (now.walking) reserved.push({ l: S / 2 - 8, r: S / 2 + 8, t: S / 2 - 8, b: S / 2 + 8 });
+    if (anchor) reserved.push(anchor.box);
+    for (const l of placeLabels(cand, S, north.box, MINI.maxLabels, 3, reserved)) {
       ctx.strokeStyle = C.halo;
       ctx.strokeText(l.name, l.x, l.y);
       ctx.fillStyle = C.ink;
       ctx.fillText(l.name, l.x, l.y);
     }
+
+    // 걷는 중에 세워 둔 배(돌아갈 곳): 그림 안이면 방향 쐐기로, 그림 밖이면 가장자리에서 그쪽을 가리키는 화살표로(거리 숫자 없음)
+    if (anchor && now.boat) this.drawAnchoredBoat(ctx, now.boat, anchor);
 
     // 나: 배는 방향 쐐기, 걷는 사람은 점. 늘 한가운데
     ctx.save();
@@ -213,5 +257,45 @@ export class MiniMapUi {
     ctx.strokeStyle = C.halo;
     ctx.strokeText(MAP_T.north, nx, ny + 21);
     ctx.fillText(MAP_T.north, nx, ny + 21);
+  }
+
+  /** 걷는 중에 세워 둔 배를 어디에 그릴지: 그림 안이면 제 자리(쐐기), 밖이면 가장자리 화살표. 이름표가 피할 네모도 함께 돌려준다 */
+  private anchorSpot(f: MiniFrame, now: MiniNow, avoid: Rect): AnchorSpot | null {
+    const boat = now.boat;
+    if (!now.walking || !boat) return null;
+    const arrow = edgeArrow(f, boat.x - now.x, boat.z - now.z, avoid);
+    if (arrow) {
+      const h = ARROW.half;
+      return { arrow, x: arrow.x, y: arrow.y, box: { l: arrow.x - h, r: arrow.x + h, t: arrow.y - h, b: arrow.y + h } };
+    }
+    const [x, y] = miniToPx(f, now.x, now.z, boat.x, boat.z);
+    return { arrow: null, x, y, box: { l: x - 12, r: x + 12, t: y - 12, b: y + 12 } };
+  }
+
+  private drawAnchoredBoat(ctx: CanvasRenderingContext2D, boat: { h: number }, spot: AnchorSpot): void {
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.translate(spot.x, spot.y);
+    if (spot.arrow) {
+      // 화살표: 끝이 +x 쪽(방향각만큼 돌린다)
+      ctx.rotate(spot.arrow.angle);
+      ctx.moveTo(10, 0);
+      ctx.lineTo(-7, -8.5);
+      ctx.lineTo(-3, 0);
+      ctx.lineTo(-7, 8.5);
+      ctx.closePath();
+    } else {
+      const pts = wedgePoints(boat.h, 0.8);
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.closePath();
+    }
+    ctx.fillStyle = C.anchor;
+    ctx.fill();
+    ctx.strokeStyle = '#fff8ea';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.restore();
   }
 }
