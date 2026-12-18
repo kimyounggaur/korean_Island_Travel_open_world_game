@@ -26,11 +26,16 @@ import {
   validatePlaces,
   type CardZone,
   type NoLandingZone,
+  type Breakwater,
   type Pier,
   type PlaceLabel,
   type Places,
   type Viewpoint,
+  toGamePlaces,
 } from '../src/world/places';
+import { PROTOTYPE_MODEL } from '../src/tide/model';
+import { checkHarborOnTerrain } from '../src/world/harbor';
+import { planBreakwater, type BreakwaterHint } from './lib/harbor-hint';
 import { IJAK_ISLANDS, MOKSEOM, NO_LANDING_MARGIN_M } from './lib/outline-from-dem';
 
 const IN = process.argv[2] ?? 'assets/terrain/ijak.outline.json';
@@ -238,6 +243,41 @@ const cards: CardZone[] = [
 // '④ 바다에서 보는 섬': 배로 다가가 보기만 하고 [내리기]는 나오지 않는다. 섬 윤곽 둘레 NO_LANDING_MARGIN_M(실제 m) 안.
 const noLanding: NoLandingZone[] = IJAK_ISLANDS.filter((s) => s.viewOnly).map((s) => ({ id: s.id, name: s.name, margin: NO_LANDING_MARGIN_M, poly: ring(s.id) }));
 
+// ───────────────────────── 방파제 ─────────────────────────
+// 항구 상세 설계서 9-1: 사람이 지도에서 어림잡은 값(부록 A)을 꺾은선으로 바꾼다. 단위는 실제 m이고, 실제 위도·경도는 어디에도 쓰지 않는다.
+// 모든 자리는 사람이 편집기에서 보고 맞다고 하기 전의 '제안'(p: true)이다.
+//  - 대이작항: 여객선 선착장 동쪽 약 110 m에서 시작해 북동쪽(진북 기준 약 56도)으로 약 130 m 뻗는 곧은 방파제(꺾임 없음).
+//    항공영상에서 구조물 중심선을 따라 어림 잰 값이고 준공도면 치수가 아니다. 테트라포드는 사진에서 뚜렷하게 보이지 않아 '없음'으로 시작하고,
+//    확인되면 `armor`만 바꾼다. 등대는 바다 쪽 끝의 초록 불빛(5초에 한 번)이다.
+const HIGH_WATER = PROTOTYPE_MODEL.z0 + PROTOTYPE_MODEL.terms.reduce((sum, c) => sum + Math.abs(c.amp), 0);
+const BREAKWATER_HINTS: BreakwaterHint[] = [
+  {
+    id: 'daeijak-bw',
+    name: '대이작항 방파제',
+    pier: 'ijak-pier',
+    startBearing: '동',
+    startDist: 110,
+    dirDeg: 56,
+    len: 130,
+    armor: 'none',
+    light: { color: 'green', sec: 5 },
+  },
+];
+const breakwaters: Breakwater[] = [];
+const bwReports: ReturnType<typeof planBreakwater>['report'][] = [];
+for (const hint of BREAKWATER_HINTS) {
+  const pier = piers.find((q) => q.id === hint.pier);
+  if (!pier) throw new Error(`방파제 ${hint.id}의 기준 선착장 ${hint.pier}이(가) 없습니다`);
+  try {
+    const plan = planBreakwater(hint, pier, H, HIGH_WATER);
+    breakwaters.push(plan.breakwater);
+    bwReports.push(plan.report);
+  } catch (e) {
+    console.error(`방파제 ${hint.id}을(를) 만들지 못해 멈춥니다: ${(e as Error).message}`);
+    process.exit(1);
+  }
+}
+
 // ───────────────────────── 쓰기 ─────────────────────────
 const places: Places = {
   format: 'iiv-places',
@@ -246,18 +286,29 @@ const places: Places = {
     '윤곽에서 계산한 첫 제안(AI). 선착장은 해안선 가까운 자리에서 바다 쪽으로 놓은 세 곳이다(큰풀안은 부두로 확인되지 않은 해변이라 선착장을 두지 않았다). ' +
     '출발점과 부표는 큰풀안 해변 앞의 기준점에서 바다 쪽으로, 가장 낮은 썰물에도 배가 뜨는 깊은 곳을 골랐고, ' +
     '전망 지점은 대상이 보이는 자리로 골랐다. 내리지 않는 구역은 바다에서 보는 섬 다섯 곳의 둘레 ' +
-    `${NO_LANDING_MARGIN_M} m다. 사람이 편집기에서 보고 숫자를 직접 고쳐도 된다. 측량 좌표와 지도 그림은 쓰지 않았다.`,
+    `${NO_LANDING_MARGIN_M} m다. 사람이 편집기에서 보고 숫자를 직접 고쳐도 된다. 측량 좌표와 지도 그림은 쓰지 않았다. ` +
+    '방파제(대이작항)는 사람이 항공영상을 보고 어림잡은 방위와 거리를 선착장 기준으로 옮긴 제안(p)이다.',
   start: { ...start, heading },
   piers,
   viewpoints,
   labels,
   cards,
   noLanding,
+  breakwaters,
 };
 const errs = validatePlaces(places, { size: outline.size });
 if (errs.length) {
   console.error('만든 장소 파일이 검사를 통과하지 못했습니다:');
   for (const e of errs) console.error(' - ' + e);
+  process.exit(1);
+}
+// 지형과 맞는지 미리 본다(3-3). 진짜 검사는 지형을 만들 때(scripts/build-terrain.ts)에 방금 만든 지형으로 한다. 여기서는 같은 윤곽의 땅 높이 함수를 게임 좌표로 감싸 넘긴다.
+const GAME_SCALE = 0.25;
+const harborCheck = checkHarborOnTerrain(toGamePlaces(places, GAME_SCALE), (x, z) => H(x / GAME_SCALE, z / GAME_SCALE), { highWater: HIGH_WATER });
+for (const w of harborCheck.warnings) console.warn(' ! 경고: ' + w);
+if (harborCheck.errors.length) {
+  console.error('방파제가 지형과 맞지 않아 아무 파일도 만들지 않았습니다:');
+  for (const e of harborCheck.errors) console.error(' - ' + e);
   process.exit(1);
 }
 const row = (o: object) => '    ' + JSON.stringify(o);
@@ -266,7 +317,7 @@ const text =
   `{\n  "format": "iiv-places",\n  "version": 1,\n  "notes": ${JSON.stringify(places.notes)},\n` +
   `  "start": ${JSON.stringify(places.start)},\n` +
   `  "piers": ${list(places.piers)},\n  "viewpoints": ${list(places.viewpoints)},\n  "labels": ${list(places.labels)},\n` +
-  `  "cards": ${list(cards)},\n  "noLanding": ${list(noLanding)}\n}\n`;
+  `  "cards": ${list(cards)},\n  "noLanding": ${list(noLanding)},\n  "breakwaters": ${list(breakwaters)}\n}\n`;
 mkdirSync(dirname(OUT), { recursive: true });
 writeFileSync(OUT, text);
 
@@ -288,4 +339,9 @@ for (const v of viewpoints) {
 }
 for (const c of cards) console.log(`  카드 구역 ${c.id}: 점 ${c.poly.length}개, 둘레에서 ${c.range} m`);
 for (const l of labels) console.log(`  이름표 ${l.name}: (${l.x}, ${l.z}) 땅 높이 ${H(l.x, l.z).toFixed(1)} m`);
+for (const [i, b] of breakwaters.entries()) {
+  const q = bwReports[i];
+  console.log(`  방파제 ${b.id}: 점 ${b.pts.map((t) => `(${t[0]}, ${t[1]})`).join(' → ')}, 전체 ${Math.round(q.totalLen)} m, 뿌리 땅 ${q.rootGround.toFixed(1)} m(물가에서 ${q.rootInland} m 안쪽${q.noStep ? ', 뿌리 한 단 없음' : ''}), 머리 땅 ${q.headGround.toFixed(1)} m, 어림 시작점이 ${q.startWasLand ? '뭍' : '바다'}였고 물가까지 ${q.shoreMoved} m, 테트라포드 ${b.armor}, 등대 ${b.light ? `${b.light.color} ${b.light.sec}초` : '없음'}`);
+}
+console.log(`  지형 검사(미리): 오류 ${harborCheck.errors.length}, 경고 ${harborCheck.warnings.length}`);
 for (const q of noLanding) console.log(`  내리지 않는 구역 ${q.name}: 점 ${q.poly.length}개, 둘레에서 ${q.margin} m`);

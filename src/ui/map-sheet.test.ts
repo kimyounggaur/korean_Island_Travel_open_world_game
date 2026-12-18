@@ -6,6 +6,11 @@ import { CELL, mapAspect } from './sea-map';
 
 const ijak = JSON.parse(readFileSync('assets/terrain/ijak.places.json', 'utf8')) as Places;
 const gp = toGamePlaces(ijak, 0.25);
+/** 방파제와 대합실을 뺀 같은 장소(연습 바다와 같은 '시설 없는 바다') */
+const withoutHarbor = (g: ReturnType<typeof toGamePlaces>) => {
+  const { breakwaters: _b, shelters: _s, ...rest } = g;
+  return rest;
+};
 // 실제 지형 파일의 크기(게임 m)와 모래톱 자리: 손으로 적지 않고 만들어진 파일에서 읽는다
 const meta = JSON.parse(readFileSync('public/terrain/ijak.json', 'utf8')) as { size: number; sandbars: { id: string; name: string; x: number; z: number }[] };
 const SIZE = meta.size;
@@ -141,11 +146,18 @@ describe('해도의 방파제·대합실 자료', () => {
   const bw2 = { id: 'bw-b', name: 'bw-b', pts: [[-100, -120], [-90, -100]] as [number, number][], armor: 'none' as const, p: true };
   const sh = { id: 'sh-a', name: '대합실', x: 280, z: 390, dirDeg: 90 };
 
-  it('시설이 없으면 harbor 항목 자체가 없다(기존 장소 파일·연습 바다)', () => {
-    const spec = buildMapSpec(gp, BARS, SIZE);
+  it('시설이 없으면 harbor 항목 자체가 없다(연습 바다처럼 시설이 없는 장소 파일)', () => {
+    const spec = buildMapSpec(withoutHarbor(gp), BARS, SIZE);
     expect('harbor' in spec).toBe(false);
     expect('harbor' in buildMapSpec(null, [], SIZE)).toBe(false);
     expect('harbor' in buildMapSpec({ ...gp, breakwaters: [], shelters: [] }, BARS, SIZE)).toBe(false);
+  });
+
+  it('대이작도 권역(F-4-1): 대이작항 방파제 한 줄이 제안(p)과 등대로 실린다', () => {
+    const spec = buildMapSpec(gp, BARS, SIZE);
+    expect(spec.harbor?.breakwaters).toHaveLength(1);
+    expect(spec.harbor?.breakwaters[0]).toMatchObject({ light: true, p: true });
+    expect(spec.harbor?.shelters).toEqual([]);
   });
 
   it('방파제는 점 목록·등대 여부·p를, 대합실은 자리와 p를 그대로 싣는다', () => {
@@ -159,7 +171,7 @@ describe('해도의 방파제·대합실 자료', () => {
 
   it('해도 범위에 방파제의 모든 점과 대합실이 들어온다(다른 표시가 없을 때는 시설이 범위를 정한다)', () => {
     const far = { ...bw, pts: [[1100, 1000], [1140, 1000], [1160, 1030]] as [number, number][] };
-    const bare = { ...gp, cards: [], labels: [], piers: [], viewpoints: [], noLanding: [] };
+    const bare = { ...withoutHarbor(gp), cards: [], labels: [], piers: [], viewpoints: [], noLanding: [] };
     const none = buildMapSpec(bare, [], SIZE).bounds;
     expect(none.x1 - none.x0).toBeCloseTo(SIZE * 0.6); // 아무것도 없으면 기본 범위
     const spec = buildMapSpec({ ...bare, breakwaters: [far], shelters: [{ ...sh, x: 1090, z: 990 }] }, [], SIZE);

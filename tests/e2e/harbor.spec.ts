@@ -20,6 +20,7 @@ type Iiv = {
     keepOut: (x: number, z: number) => boolean;
     near: (x: number, z: number, r: number) => boolean;
   };
+  places: { breakwaters?: { id: string; pts: [number, number][] }[] };
   testHarbor: { breakwater: { pts: [number, number][] } | null; shelter: Pt | null; check: { errors: string[] } | null } | null;
   play: {
     mode: 'boat' | 'walk';
@@ -475,9 +476,9 @@ test('7. 얹힌 배를 밀어낼 때 방파제를 건너뛰지 않는다(물 높
   expect(r.crossed, JSON.stringify(r)).toBe(0);
 });
 
-test('?harbor=test가 없으면 항구가 비어 있고 높이는 지형 그대로다', async ({ page }) => {
+test('시설이 없는 바다(연습 바다)는 항구가 비어 있고 높이는 지형 그대로다', async ({ page }) => {
   const errors = watchErrors(page);
-  await openHarbor(page, '');
+  await openHarbor(page, '?terrain=practice-sea');
   const r = await page.evaluate(() => {
     const q = window.__iiv as unknown as Iiv;
     const pts: [number, number][] = [[-375, -258], [-355, -256], [0, 0], [500, -300], [-1100, -130]];
@@ -673,9 +674,9 @@ test('F-2-3-3. 해도에 방파제 선과 기호 설명 세 줄이 나온다(?ha
   expect(errors).toEqual([]);
 });
 
-test('F-2-3-4. ?harbor=test가 없으면 해도 자료에 시설이 없고 기호 설명 줄도 숨어 있다', async ({ page }) => {
+test('F-2-3-4. 시설이 없는 바다(연습 바다)는 해도 자료에 시설이 없고 기호 설명 줄도 숨어 있다', async ({ page }) => {
   const errors = watchErrors(page);
-  await openHarbor(page, '');
+  await openHarbor(page, '?terrain=practice-sea');
   await page.locator('#bMap').click();
   await expect(page.locator('#seaMap')).toHaveClass(/open/);
   await page.waitForTimeout(800);
@@ -687,5 +688,57 @@ test('F-2-3-4. ?harbor=test가 없으면 해도 자료에 시설이 없고 기�
   for (const id of ['symBreakwater', 'symLight', 'symShelter', 'symProposed']) await expect(page.locator('#' + id), id).toBeHidden();
   // 기존 기호 설명은 그대로 보인다
   await expect(page.locator('.chart-symbols', { hasText: '내 위치' }).first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+// ===== F-4-1: 대이작도 권역의 방파제(대이작항) =====
+
+test('F-4-1-1. 대이작도 권역에는 방파제 하나가 있고, 그 둘레만 높이가 바뀐다(?harbor=test 없이)', async ({ page }) => {
+  const errors = watchErrors(page);
+  await openHarbor(page, '');
+  const r = await page.evaluate(() => {
+    const q = window.__iiv as unknown as Iiv;
+    const far: [number, number][] = [[0, 0], [500, -300], [-1100, -130], [-376, -258]];
+    const [root, head] = q.places.breakwaters!.map((b) => b.pts)[0];
+    const mid: [number, number] = [(root[0] + head[0]) / 2, (root[1] + head[1]) / 2];
+    return {
+      empty: q.harbor.empty,
+      test: q.testHarbor,
+      count: q.places.breakwaters!.length,
+      id: q.places.breakwaters![0].id,
+      far: far.every(([x, z]) => q.harbor.heightAt(x, z) === q.heightAt(x, z)),
+      raised: q.harbor.raisedAt(mid[0], mid[1]) > -1e6,
+      higher: q.harbor.heightAt(mid[0], mid[1]) > q.heightAt(mid[0], mid[1]) + 1,
+      nearMid: q.harbor.near(mid[0], mid[1], 5),
+      nearFar: q.harbor.near(0, 0, 50),
+      start: q.harbor.heightAt(q.play.boat.x, q.play.boat.z) === q.heightAt(q.play.boat.x, q.play.boat.z),
+    };
+  });
+  expect(r.empty).toBe(false);
+  expect(r.test).toBeNull();
+  expect(r.count).toBe(1);
+  expect(r.id).toBe('daeijak-bw');
+  expect(r.far).toBe(true);
+  expect(r.raised).toBe(true);
+  expect(r.higher).toBe(true);
+  expect(r.nearMid).toBe(true);
+  expect(r.nearFar).toBe(false);
+  expect(r.start).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('F-4-1-2. 대이작도 권역의 해도에 방파제 선과 기호 설명이 나오고 위치는 제안(p)으로 표시된다', async ({ page }) => {
+  const errors = watchErrors(page);
+  await openHarbor(page, '');
+  await page.locator('#bMap').click();
+  await expect(page.locator('#seaMap')).toHaveClass(/open/);
+  await page.waitForTimeout(800);
+  const r = await harborPixels(page);
+  expect(r.had).toBe(true);
+  await page.locator('#mapLegendPanel summary').click();
+  await expect(page.locator('#symBreakwater')).toBeVisible();
+  await expect(page.locator('#symLight')).toBeVisible();
+  await expect(page.locator('#symShelter')).toBeHidden(); // 대합실은 아직 없다
+  await expect(page.locator('#symProposed')).toBeVisible(); // 자리는 제안이다
   expect(errors).toEqual([]);
 });

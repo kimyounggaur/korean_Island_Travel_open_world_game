@@ -169,5 +169,18 @@ export function coastalPlan(trees: TreeSpec[], piers: PierPlan[], places: Places
     const s=t.sx;
     add(shoreRandom()<.38?'pine_windswept':'pine_round',t.x,ground(t.x,t.z)-.3,t.z,shoreRandom()*Math.PI*2,s,t.sy,s,.79+.25*t.shade);
   }
+  clearAroundHarbor(plan, harbor?.clear);
   return plan;
+}
+
+/** 방파제·대합실 둘레에서 빼는 바위·자갈·나무(항구 설계서 6-7). 항구가 없으면 아무것도 빼지 않는다. */
+const CLEARED: readonly PropId[] = ['shore_rock','pebble_patch','pine_round','pine_windswept'];
+
+/**
+ * 난수를 다 쓴 '뒤에' 원 안의 것을 뺀다. 뽑는 도중에 건너뛰면 난수가 밀려 원 밖의 것까지 달라지기 때문이다.
+ * 원의 경계는 안쪽만 뺀다(중심에서 r보다 가까운 것). 빠진 자리는 다시 채우지 않는다.
+ */
+function clearAroundHarbor(plan: Scenery, circles: readonly { x: number; z: number; r: number }[] | undefined): void {
+  if (!circles?.length) return;
+  for (const id of CLEARED) plan[id] = plan[id].filter(p => !circles.some(c => Math.hypot(p.x - c.x, p.z - c.z) < c.r));
 }

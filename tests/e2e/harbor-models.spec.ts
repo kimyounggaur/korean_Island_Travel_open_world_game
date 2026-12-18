@@ -3,7 +3,8 @@ import { expect, test, type Page } from '@playwright/test';
 // F-3: 항구 모델 4종(윗길 판, 테트라포드 더미, 방파제 등대, 간이 대합실)이 게임에 들어온 모습을 본다.
 // - 시험 항구(?harbor=test, 개발 서버에서만)에서는 4개를 모두 받고 단순 도형 넷이 감춰지며 모델이 그려진다.
 // - 모델 파일 받기가 끊어지면 단순 도형으로 열린다.
-// - 방파제도 대합실도 없는 바다(연습 바다, 덕적도 권역, 아직 시설을 놓지 않은 대이작도 권역)는 4개를 받지 않는다.
+// - 방파제도 대합실도 없는 바다(연습 바다, 덕적도 권역)는 4개를 받지 않는다.
+// - 대이작도 권역(F-4-1: 방파제 하나, 테트라포드 없음, 등대 하나)은 윗길 판과 등대만 받아 14개이고, 더미와 대합실은 받지 않는다.
 // - /tools/model-viewer.html에서 4종이 열리고 세 단계가 바뀐다.
 const HARBOR_MODELS = ['breakwater_cap', 'breakwater_armor', 'harbor_light', 'waiting_shelter'] as const;
 const SHAPE_OF: Record<(typeof HARBOR_MODELS)[number], string> = {
@@ -205,7 +206,6 @@ test('F-3-3. 한 모델 파일만 깨져도 그 모델의 단순 도형만 남�
 
 test.describe('받는 규칙: 시설이 없는 바다는 항구 모델을 받지 않는다', () => {
   for (const [label, query] of [
-    ['대이작도 권역(아직 방파제를 놓지 않음)', ''],
     ['연습 바다', '?terrain=practice-sea'],
     ['덕적도 권역', '?terrain=deokjeok'],
   ] as const) {
@@ -232,6 +232,32 @@ test.describe('받는 규칙: 시설이 없는 바다는 항구 모델을 받지
       expect(errors).toEqual([]);
     });
   }
+
+  test('대이작도 권역(방파제 하나, 테트라포드 없음, 등대 하나)은 윗길 판과 등대만 받아 14개다', async ({ page }, info) => {
+    test.skip(info.project.name !== 'desktop', '받은 파일 목록은 한 번이면 된다');
+    const errors = watchErrors(page);
+    const seen = trackModels(page);
+    const names = await open(page, '');
+    await page.locator('#go').click();
+    await page.waitForTimeout(800);
+    expect(new Set(names).size).toBe(14);
+    expect(names).toContain('breakwater_cap');
+    expect(names).toContain('harbor_light');
+    expect(names).not.toContain('breakwater_armor');
+    expect(names).not.toContain('waiting_shelter');
+    expect(seen).not.toContain('breakwater_armor');
+    expect(seen).not.toContain('waiting_shelter');
+    expect(new Set(seen).size).toBe(14);
+    const r = await page.evaluate((ids) => {
+      const q = window.__iiv as unknown as Iiv;
+      return ids.map((id) => q.scenery[id].length);
+    }, [...HARBOR_MODELS]);
+    expect(r[0]).toBeGreaterThan(5); // 윗길 판
+    expect(r[1]).toBe(0); // 테트라포드 더미(어림표에서 '없음')
+    expect(r[2]).toBe(1); // 등대
+    expect(r[3]).toBe(0); // 대합실
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe('모형 도감(/tools/model-viewer.html)', () => {

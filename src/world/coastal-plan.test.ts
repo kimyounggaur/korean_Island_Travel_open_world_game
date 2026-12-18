@@ -120,9 +120,11 @@ describe('항구 모델의 배치(F-3)', () => {
     expect(hp.waiting_shelter).toHaveLength(1);
     const withPlan = coastalPlan(trees, piers, places, ground, hPlan);
     for (const id of HARBOR_MODEL_IDS) expect(withPlan[id]).toEqual(hp[id]);
-    // 해안 모형 여덟 종류는 항구 배치와 상관없이 같다
-    for (const id of ['shore_rock', 'pebble_patch', 'pine_round', 'pine_windswept', 'pier_deck', 'pier_pile', 'rope_rail', 'mooring_bollard'] as const) {
-      expect(withPlan[id]).toEqual(plan[id]);
+    // 선착장 모형 네 종류는 항구 배치와 상관없이 같다
+    for (const id of ['pier_deck', 'pier_pile', 'rope_rail', 'mooring_bollard'] as const) expect(withPlan[id]).toEqual(plan[id]);
+    // 바위·자갈·해송은 빼는 원(F-4-1, 6-7) 밖만 같다
+    for (const id of ['shore_rock', 'pebble_patch', 'pine_round', 'pine_windswept'] as const) {
+      expect(withPlan[id]).toEqual(plan[id].filter(p => !hPlan.clear.some(c => Math.hypot(p.x - c.x, p.z - c.z) < c.r)));
     }
   });
 
@@ -193,6 +195,52 @@ describe('항구 모델의 배치(F-3)', () => {
   });
 });
 
+describe('방파제 둘레 비우기(6-7, F-4-1)', () => {
+  const CLEARED = ['shore_rock', 'pebble_patch', 'pine_round', 'pine_windswept'] as const;
+  const harborPlan = planHarbor(places, ground);
+  const withHarbor = coastalPlan(trees, piers, places, ground, harborPlan);
+  const inCircle = (p: Placement) => harborPlan.clear.some(c => Math.hypot(p.x - c.x, p.z - c.z) < c.r);
+
+  it('빼는 원이 있다: 방파제 가운데선을 따라 3 m쯤마다 반지름 6 m', () => {
+    expect(harborPlan.clear.length).toBeGreaterThan(5);
+    for (const c of harborPlan.clear) expect(c.r).toBe(6);
+  });
+
+  it('원 안의 바위·자갈·나무는 모두 빠지고, 원 밖의 것은 자리·크기·방향·순서가 하나도 다르지 않다', () => {
+    let removed = 0;
+    for (const id of CLEARED) {
+      expect(withHarbor[id].filter(inCircle), id).toEqual([]);
+      expect(withHarbor[id], id).toEqual(plan[id].filter(p => !inCircle(p)));
+      removed += plan[id].length - withHarbor[id].length;
+    }
+    // 대이작항 방파제 뿌리 둘레에는 바위 둘과 자갈 하나가 있었다(시험이 아무것도 안 빼는 시험이 아님을 확인)
+    expect(removed).toBeGreaterThan(0);
+    expect(removed).toBeLessThan(10);
+  });
+
+  it('빼는 것은 이 네 종류뿐이다. 선착장, 항구 모델, 목섬의 해송 세 그루는 그대로다', () => {
+    for (const id of Object.keys(plan) as (keyof typeof plan)[]) {
+      if ((CLEARED as readonly string[]).includes(id)) continue;
+      if ((HARBOR_MODEL_IDS as readonly string[]).includes(id)) continue;
+      expect(withHarbor[id], id).toEqual(plan[id]);
+    }
+    const island = places.labels.find(p => p.name === '목섬')!;
+    expect(withHarbor.pine_windswept.filter(p => Math.hypot(p.x - island.x, p.z - island.z) < 10)).toHaveLength(3);
+  });
+
+  it('원이 없으면(항구 없음, 빈 배치) 아무것도 빼지 않는다', () => {
+    expect(coastalPlan(trees, piers, places, ground, null)).toEqual(plan);
+    expect(coastalPlan(trees, piers, places, ground, { ...harborPlan, clear: [] })).toEqual({ ...withHarbor, ...Object.fromEntries(CLEARED.map(id => [id, plan[id]])) });
+  });
+
+  it('난수는 원과 상관없이 똑같이 쓴다: 원 밖의 배치 지문이 항구가 없을 때와 같다', () => {
+    const fp = (p: Record<(typeof CLEARED)[number], Placement[]>, keep: (q: Placement) => boolean) =>
+      CLEARED.map(id => p[id].filter(keep).map(q => [q.x, q.y, q.z, q.yaw, q.sx, q.sy, q.sz, q.shade].map(v => v.toFixed(4)).join(',')).join(';')).join('|');
+    const outside = (q: Placement) => !inCircle(q);
+    expect(createHash('sha256').update(fp(withHarbor, outside)).digest('hex')).toBe(createHash('sha256').update(fp(plan, outside)).digest('hex'));
+  });
+});
+
 describe('항구 모델 받는 규칙(7-4)', () => {
   it('방파제도 대합실도 없으면 네 모델 모두 받지 않는다', () => {
     expect(harborModelsNeeded(null).size).toBe(0);
@@ -217,9 +265,18 @@ describe('항구 모델 받는 규칙(7-4)', () => {
     expect([...harborModelsNeeded(shOnly)]).toEqual(['waiting_shelter']);
   });
 
-  it('지금 대이작도 권역의 자료에는 방파제도 대합실도 없어 항구 모델을 받지 않는다', () => {
-    expect(places.breakwaters ?? []).toEqual([]);
+  it('지금 대이작도 권역의 자료에는 방파제 하나(테트라포드 없음, 등대 있음)뿐이라 윗길 판과 등대 모델만 받는다(F-4-1)', () => {
+    expect((places.breakwaters ?? []).map(b => b.id)).toEqual(['daeijak-bw']);
+    expect(places.breakwaters?.[0].armor).toBe('none');
     expect(places.shelters ?? []).toEqual([]);
-    expect(harborModelsSkipped(planHarbor(places, ground))).toEqual([...HARBOR_MODEL_IDS]);
+    expect(harborModelsSkipped(planHarbor(places, ground))).toEqual(['breakwater_armor', 'waiting_shelter']);
+  });
+
+  it('연습 바다와 덕적도 권역처럼 방파제도 대합실도 없는 자료는 항구 모델을 받지 않는다', () => {
+    const practice = toGamePlaces(JSON.parse(readFileSync('public/terrain/practice-sea.places.json', 'utf8')) as Places, 0.25);
+    expect(practice.breakwaters ?? []).toEqual([]);
+    expect(practice.shelters ?? []).toEqual([]);
+    expect(harborModelsSkipped(planHarbor(practice, ground))).toEqual([...HARBOR_MODEL_IDS]);
+    expect(harborModelsSkipped(planHarbor(null, ground))).toEqual([...HARBOR_MODEL_IDS]);
   });
 });

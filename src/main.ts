@@ -16,6 +16,7 @@ import { coastalPlan } from './world/coastal-plan';
 import { makeHarbor } from './world/harbor';
 import { harborModelsSkipped, planHarbor } from './world/harbor-plan';
 import { CoastalBatches } from './render/coastal-batches';
+import { HarborLamp } from './render/harbor-lamp';
 import { surfaceHeight } from './render/coastal-grid';
 import { Trails } from './render/trails';
 import { BOAT_LIMIT_FRAC, PlaySession, type Start } from './play/session';
@@ -101,6 +102,8 @@ const trails = new Trails(sea.U.uLight);
 const track = new Track();
 const loadedModels: ModelId[] = [];
 let coast: CoastalBatches | undefined;
+/** 등대 불빛(항구 설계서 6-5). 불빛이 있는 항구가 없으면 만들어지지 않는다 */
+let lamp: HarborLamp | undefined;
 sea.scene.add(actors.group, trails.group);
 const input = new PlayInput(canvas, $('stick'), $('knob'));
 const hud = new PlayHud();
@@ -693,6 +696,8 @@ function frame(dt: number): void {
   sea.setTimeOfDay(clock.hourOfDay(), moonBrightness(t));
   actors.animate(sea.camera.position, dt, simT, play?.mode === 'walk' ? play.depthAt(play.pl.x, play.pl.z) : 0);
   coast?.update(sea.camera.position);
+  // 불빛은 화면 시간(simT, 실제 초)으로 깜빡인다. 바다 시간은 압축돼 있어 쓰지 않는다.
+  lamp?.update(sea.camera, simT, sea.U.uLight.value, actors.calm, sea.renderer.domElement.height);
   const chartOpen = $('seaMap').classList.contains('open');
   sea.render(dt, !chartOpen);
   if (!chartOpen) labels.update(sea.camera, innerWidth, innerHeight);
@@ -795,6 +800,10 @@ async function init(): Promise<void> {
   const piers = (gp?.piers ?? []).map((p) => planPier(p, hAt));
   const harborPlan = planHarbor(harborPlaces, hAt);
   const fallback = sea.setProps(trees, piers, harborPlan);
+  if (lamp?.points) sea.scene.remove(lamp.points);
+  lamp?.dispose();
+  lamp = harborPlan.lights.length ? new HarborLamp(harborPlan.lights) : undefined;
+  if (lamp?.points) sea.scene.add(lamp.points);
   labels.set(labelSpecs(gp, hAt));
   actors.setMarkers(markerSpecs(gp, hAt), hAt);
   obsSpots = obsSpotList(gp, hAt);
@@ -1032,6 +1041,7 @@ async function init(): Promise<void> {
       audio,
       settings,
       calmState: () => ({ uCalm: sea.U.uCalm.value, actors: actors.calm }),
+      lamp: () => lamp?.state() ?? null,
       boatRot: () => actors.boat.rotation.toArray(),
       road: road ?? null,
       region: region?.id ?? null,

@@ -22,7 +22,7 @@ test.beforeEach(async ({page}) => {
   await page.route(/fonts\.(googleapis|gstatic)\.com/, r=>r.abort());
 });
 
-test('기본 권역은 12종 로딩(항구 모델 4종은 받지 않음), 거리별 선체, 관측 사진과 항해록',async({page},info)=>{
+test('기본 권역은 14종 로딩(기본 12종 + 방파제 윗길 판·등대, 더미·대합실은 받지 않음), 거리별 선체, 관측 사진과 항해록',async({page},info)=>{
   test.setTimeout(180_000);
   const errors:string[]=[];
   page.on('pageerror', e=>errors.push(e.message));
@@ -30,7 +30,7 @@ test('기본 권역은 12종 로딩(항구 모델 4종은 받지 않음), 거리
   await page.goto('/');
   await page.waitForFunction(()=>window.__iiv?.ready);
   const assets=await page.evaluate(()=>(window.__iiv as unknown as Probe).assetsReady);
-  expect(new Set(assets).size).toBe(12);
+  expect(new Set(assets).size).toBe(14);
   await page.locator('#go').click();
   const inspect = () => page.evaluate(async()=>{
     const q=window.__iiv as unknown as Probe;
@@ -81,7 +81,7 @@ test('선체 파일 하나가 깨져도 간이 선박으로 출항할 수 있다
   await page.goto('/');
   await page.waitForFunction(()=>window.__iiv?.ready);
   const names=await page.evaluate(()=>(window.__iiv as unknown as Probe).assetsReady);
-  expect(names).toHaveLength(11);
+  expect(names).toHaveLength(13);
   expect(names).not.toContain('coastal_boat');
   await page.locator('#go').click();
   await expect(page.locator('#act')).toBeVisible();
