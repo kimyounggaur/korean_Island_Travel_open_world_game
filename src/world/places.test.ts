@@ -13,7 +13,13 @@ import {
   pierEnds,
   toGamePlaces,
   validatePlaces,
+  distToPolyline,
+  polylineDistance,
+  segmentsDistance,
+  segmentsTouch,
+  type Breakwater,
   type Places,
+  type Shelter,
 } from './places';
 import { heightAt, signedDistance } from './terrain-gen';
 
@@ -110,6 +116,197 @@ describe('게임 좌표로 바꾸기', () => {
     expect(g.piers[0]).toMatchObject({ x: 25, z: -50, len: 40, dirDeg: 192 });
     expect(g.viewpoints[0]).toMatchObject({ x: 10, z: -20, lookX: 100, lookZ: 200, lowLevel: -2.4, highLevel: 1.5 });
     expect(g.start.heading).toBe(90);
+  });
+});
+
+/** 방파제·대합실 항목(docs/09_항구시설_상세설계서 3-2). 틀린 보기마다 표의 문장이 하나만 나와야 한다. */
+describe('방파제와 대합실 항목 검사(validatePlaces)', () => {
+  // 설계서 3-1의 보기와 같은 숫자(지어낸 값). base()의 선착장은 (0, 0)에서 남쪽으로 100 m
+  const bwOk = (): Breakwater => ({ id: 'daeijak-bw', name: '대이작항 방파제', pts: [[100, -40], [100, -152], [156, -208]], armor: 'right', light: { color: 'green', sec: 5 }, p: true });
+  const shOk = (): Shelter => ({ id: 'ijak-shelter', name: '대합실', x: 60, z: -10, dirDeg: 0, p: true });
+  const withBw = (o: Partial<Breakwater> | Breakwater[]): Places => ({ ...base(), breakwaters: Array.isArray(o) ? o : [{ ...bwOk(), ...o }] });
+  const withSh = (o: Partial<Shelter> | Shelter[], bws = false): Places => ({ ...base(), ...(bws ? { breakwaters: [bwOk()] } : {}), shelters: Array.isArray(o) ? o : [{ ...shOk(), ...o }] });
+  const only = (p: unknown, msg: string, opts: { size?: number } = {}) => expect(validatePlaces(p, opts)).toEqual([msg]);
+
+  it('설계서 3-1의 보기는 통과한다(둘 다 없어도, 있어도)', () => {
+    expect(validatePlaces(base())).toEqual([]);
+    expect(validatePlaces({ ...base(), breakwaters: [bwOk()], shelters: [shOk()] })).toEqual([]);
+    expect(validatePlaces({ ...base(), breakwaters: [], shelters: [] })).toEqual([]);
+  });
+  it('breakwaters, shelters는 목록이어야 한다', () => {
+    only({ ...base(), breakwaters: 'x' }, 'breakwaters가 목록이 아닙니다');
+    only({ ...base(), shelters: {} }, 'shelters가 목록이 아닙니다');
+  });
+  it('방파제 id: 비어 있거나 겹치면', () => {
+    only(withBw({ id: ' ' }), 'breakwater의 id가 비어 있습니다');
+    only(withBw([bwOk(), { ...bwOk(), pts: [[300, -40], [300, -152]] }]), 'breakwater id가 겹칩니다: daeijak-bw');
+    expect(validatePlaces(withBw([bwOk(), { ...bwOk(), id: 'other', pts: [[300, -40], [300, -152]] }]))).toEqual([]);
+  });
+  it('방파제 name이 비어 있으면', () => {
+    only(withBw({ name: '' }), 'breakwaters[0].name이 비어 있습니다');
+  });
+  it('pts: 점 2~6개, 점마다 숫자 두 개', () => {
+    const pts = (n: number): [number, number][] => Array.from({ length: n }, (_, i) => [100, -40 - 40 * i]);
+    only(withBw({ pts: pts(1) }), 'breakwaters[0].pts는 점 2~6개여야 합니다');
+    only(withBw({ pts: pts(7) }), 'breakwaters[0].pts는 점 2~6개여야 합니다');
+    only(withBw({ pts: 5 as unknown as [number, number][] }), 'breakwaters[0].pts는 점 2~6개여야 합니다');
+    expect(validatePlaces(withBw({ pts: pts(2) }))).toEqual([]);
+    expect(validatePlaces(withBw({ pts: pts(6) }))).toEqual([]);
+    only(withBw({ pts: [[100, -40], ['a', 3]] as unknown as [number, number][] }), 'breakwaters[0].pts의 점은 [x, z] 숫자 쌍이어야 합니다');
+    only(withBw({ pts: [[100, -40], [100, NaN]] }), 'breakwaters[0].pts의 점은 [x, z] 숫자 쌍이어야 합니다');
+    only(withBw({ pts: [[100, -40], [100, -80, 3]] as unknown as [number, number][] }), 'breakwaters[0].pts의 점은 [x, z] 숫자 쌍이어야 합니다');
+  });
+  it('모든 점이 권역 안', () => {
+    only(withBw({}), 'breakwaters[0]가 권역 밖입니다', { size: 300 }); // (156, −208)이 ±150 밖
+    expect(validatePlaces(withBw({}), { size: 1000 })).toEqual([]);
+  });
+  it('구간 길이 16~400 m', () => {
+    only(withBw({ pts: [[100, -40], [100, -55]] }), 'breakwaters[0]: 구간 길이는 16~400 m여야 합니다');
+    only(withBw({ pts: [[100, -40], [100, -441]] }), 'breakwaters[0]: 구간 길이는 16~400 m여야 합니다');
+    expect(validatePlaces(withBw({ pts: [[100, -40], [100, -56]] }))).toEqual([]); // 16 m
+    expect(validatePlaces(withBw({ pts: [[100, -40], [100, -440]] }))).toEqual([]); // 400 m
+  });
+  it('꺾임은 60도 이하', () => {
+    only(withBw({ pts: [[100, -40], [100, -152], [190, -152]] }), 'breakwaters[0]: 꺾임은 60도 이하여야 합니다'); // 90도
+    const turn = (deg: number): [number, number][] => [[100, -40], [100, -152], [100 + 100 * Math.sin((deg * Math.PI) / 180), -152 - 100 * Math.cos((deg * Math.PI) / 180)]];
+    expect(validatePlaces(withBw({ pts: turn(60) }))).toEqual([]); // 딱 60도
+    only(withBw({ pts: turn(61) }), 'breakwaters[0]: 꺾임은 60도 이하여야 합니다');
+    expect(validatePlaces(withBw({ pts: [[100, -40], [100, -152], [100, -264]] }))).toEqual([]); // 곧은 선
+  });
+  it('이웃하지 않은 구간이 만나면 "선이 스스로 만납니다"', () => {
+    // 60도씩 다섯 구간으로 돌아 가운데 구간들 너머에서 첫 구간을 가른다
+    let [x, z] = [500, 500];
+    const pts: [number, number][] = [[x, z]];
+    [200, 60, 60, 80, 130].forEach((len, k) => {
+      x += len * Math.cos((60 * k * Math.PI) / 180);
+      z += len * Math.sin((60 * k * Math.PI) / 180);
+      pts.push([x, z]);
+    });
+    only(withBw({ pts }), 'breakwaters[0]: 선이 스스로 만납니다');
+    expect(validatePlaces(withBw({ pts: pts.slice(0, 5) }))).toEqual([]); // 마지막 구간을 빼면 만나지 않는다
+  });
+  it('armor는 네 낱말 가운데 하나', () => {
+    for (const a of ['left', 'right', 'both', 'none']) expect(validatePlaces(withBw({ armor: a as Breakwater['armor'] }))).toEqual([]);
+    only(withBw({ armor: 'up' as Breakwater['armor'] }), 'breakwaters[0].armor는 "left", "right", "both", "none" 중 하나여야 합니다');
+    only(withBw({ armor: undefined }), 'breakwaters[0].armor는 "left", "right", "both", "none" 중 하나여야 합니다');
+  });
+  it('light는 {color: "green", sec: 2~30}', () => {
+    const msg = 'breakwaters[0].light는 {color: "green", sec: 2~30}이어야 합니다';
+    expect(validatePlaces(withBw({ light: undefined }))).toEqual([]);
+    expect(validatePlaces(withBw({ light: { color: 'green', sec: 2 } }))).toEqual([]);
+    expect(validatePlaces(withBw({ light: { color: 'green', sec: 30 } }))).toEqual([]);
+    only(withBw({ light: { color: 'red', sec: 5 } as unknown as Breakwater['light'] }), msg);
+    only(withBw({ light: { color: 'green', sec: 1.9 } }), msg);
+    only(withBw({ light: { color: 'green', sec: 31 } }), msg);
+    only(withBw({ light: { color: 'green' } as unknown as Breakwater['light'] }), msg);
+    only(withBw({ light: 'green' as unknown as Breakwater['light'] }), msg);
+  });
+  it('p는 참·거짓', () => {
+    expect(validatePlaces(withBw({ p: false }))).toEqual([]);
+    expect(validatePlaces(withBw({ p: undefined }))).toEqual([]);
+    only(withBw({ p: 'yes' as unknown as boolean }), 'breakwaters[0].p는 true 또는 false여야 합니다');
+    only(withSh({ p: 1 as unknown as boolean }), 'shelters[0].p는 true 또는 false여야 합니다');
+  });
+  it('방파제 선이 선착장 선에서 16 m 이상 떨어져야 한다', () => {
+    const near = (x: number): Partial<Breakwater> => ({ pts: [[x, 20], [x, 132]] }); // 선착장은 x = 0, z 0~100
+    only(withBw(near(15.9)), 'breakwaters[0]: 선착장 p와 너무 가깝습니다(16 m 이상)');
+    expect(validatePlaces(withBw(near(16.01)))).toEqual([]); // 선착장 방향이 sin·cos로 계산돼 딱 16.00은 소수점 오차가 끼므로 조금 더 띄운다
+    // 선착장 끝 너머도 선분 거리로 잰다: 끝(0, 100)에서 (10, 110)은 14.1 m
+    only(withBw({ pts: [[10, 110], [10, 222]] }), 'breakwaters[0]: 선착장 p와 너무 가깝습니다(16 m 이상)');
+  });
+  it('방파제끼리 16 m 이상 떨어져야 한다(나중 것에 알린다)', () => {
+    const a: Breakwater = { ...bwOk(), id: 'a', pts: [[100, -40], [100, -152]] };
+    const b = (x: number): Breakwater => ({ ...a, id: 'b', pts: [[x, -40], [x, -152]] });
+    only(withBw([a, b(110)]), 'breakwaters[1]: 방파제 a와 너무 가깝습니다(16 m 이상)');
+    only(withBw([a, b(115.5)]), 'breakwaters[1]: 방파제 a와 너무 가깝습니다(16 m 이상)'); // 15.5 m
+    expect(validatePlaces(withBw([a, b(116.01)]))).toEqual([]);
+  });
+  it('대합실: id, name, x·z, 권역, dirDeg', () => {
+    only(withSh({ id: '' }), 'shelter의 id가 비어 있습니다');
+    only(withSh([shOk(), { ...shOk(), x: 300 }]), 'shelter id가 겹칩니다: ijak-shelter');
+    only(withSh({ name: ' ' }), 'shelters[0].name이 비어 있습니다');
+    only(withSh({ x: 'a' as unknown as number }), 'shelters[0]의 x, z가 숫자가 아닙니다');
+    only(withSh({ z: NaN }), 'shelters[0]의 x, z가 숫자가 아닙니다');
+    only(withSh({ x: 400 }), 'shelters[0]가 권역 밖입니다', { size: 600 });
+    for (const d of [-1, 360, NaN]) only(withSh({ dirDeg: d }), 'shelters[0].dirDeg는 0 이상 360 미만이어야 합니다');
+    for (const d of [0, 359.9]) expect(validatePlaces(withSh({ dirDeg: d }))).toEqual([]);
+  });
+  it('대합실 가운데는 선착장 선에서 20 m, 방파제 선에서 24 m 이상', () => {
+    only(withSh({ x: 19.9, z: 50 }), 'shelters[0]: 선착장 p와 너무 가깝습니다(20 m 이상)');
+    expect(validatePlaces(withSh({ x: 20.01, z: 50 }))).toEqual([]);
+    only(withSh({ x: 123.9, z: -100 }, true), 'shelters[0]: 방파제 daeijak-bw와 너무 가깝습니다(24 m 이상)');
+    expect(validatePlaces(withSh({ x: 124.01, z: -100 }, true))).toEqual([]);
+  });
+  it('대합실끼리는 가운데가 40 m 이상(나중 것에 알린다)', () => {
+    const a: Shelter = { ...shOk(), id: 'a' };
+    only(withSh([a, { ...a, id: 'b', x: a.x + 39.9 }]), 'shelters[1]: 대합실 a와 겹칩니다(40 m 이상)');
+    expect(validatePlaces(withSh([a, { ...a, id: 'b', x: a.x + 40 }]))).toEqual([]);
+  });
+  it('선착장 숫자가 틀려 선이 없으면 거리 검사는 건너뛰고 다른 문제만 알린다', () => {
+    const p = { ...withBw({}), piers: [{ id: 'p', name: '부두', x: 'a', z: 0, len: 100, dirDeg: 180 }] } as unknown as Places;
+    expect(validatePlaces(p)).toEqual(['piers[0]의 x, z가 숫자가 아닙니다']);
+  });
+  it('이름 검사: 장소 파일의 이름에 회사·기관·가게 이름이 없다(AGENT_RULES 15, 17)', () => {
+    // 낱말 목록은 docs/문구점검표.md의 17번 점검과 같은 뜻이다. 새 항목(방파제 name, 대합실 name)도 같은 눈으로 본다.
+    const banned = /주식회사|㈜|\(주\)|유한회사|공사|공단|관리소|해양경찰|해경|경찰|소방|부대|사령부|레이더|편의점|슈퍼|마트|식당|횟집|민박|펜션|모텔|카페|상회|약국|보건소|우체국|학교|교회|성당|해양수산부|수협/;
+    const names = (p: Places) => [...p.piers, ...p.viewpoints, ...p.labels, ...(p.noLanding ?? []), ...(p.breakwaters ?? []), ...(p.shelters ?? [])].map((q) => q.name);
+    for (const pl of [ijak, practice, { ...base(), breakwaters: [bwOk()], shelters: [shOk()] }]) for (const n of names(pl)) expect(n, n).not.toMatch(banned);
+    expect(names({ ...base(), breakwaters: [bwOk()], shelters: [shOk()] })).toContain('대합실');
+  });
+});
+
+describe('방파제·대합실의 기하 도우미', () => {
+  it('선분 만남과 거리', () => {
+    expect(segmentsTouch([0, 0], [10, 10], [0, 10], [10, 0])).toBe(true); // 가위 모양
+    expect(segmentsTouch([0, 0], [10, 0], [10, 0], [20, 5])).toBe(true); // 끝이 닿음
+    expect(segmentsTouch([0, 0], [10, 0], [5, 0], [15, 0])).toBe(true); // 겹침
+    expect(segmentsTouch([0, 0], [10, 0], [11, 0], [20, 0])).toBe(false); // 같은 선 위지만 떨어짐
+    expect(segmentsTouch([0, 0], [10, 0], [0, 1], [10, 1])).toBe(false);
+    expect(segmentsDistance([0, 0], [10, 0], [0, 3], [10, 3])).toBeCloseTo(3, 9);
+    expect(segmentsDistance([0, 0], [10, 0], [13, 4], [20, 4])).toBeCloseTo(5, 9); // 끝끼리
+    expect(segmentsDistance([0, 0], [10, 10], [0, 10], [10, 0])).toBe(0);
+  });
+  it('꺾은선 사이, 점에서 꺾은선까지의 거리', () => {
+    const a: [number, number][] = [[0, 0], [10, 0], [10, 10]];
+    expect(polylineDistance(a, [[20, 5], [30, 5]])).toBeCloseTo(10, 9);
+    expect(distToPolyline(a, 5, 4)).toBeCloseTo(4, 9);
+    expect(distToPolyline(a, 14, 12)).toBeCloseTo(Math.hypot(4, 2), 9);
+  });
+});
+
+describe('게임 좌표로 바꾸기: 방파제와 대합실', () => {
+  const p: Places = { ...base(), breakwaters: [{ id: 'b', name: '방파제', pts: [[100, -40], [100, -152], [156, -208]], armor: 'right', light: { color: 'green', sec: 5 }, p: true }], shelters: [{ id: 's', name: '대합실', x: 60, z: -10, dirDeg: 45, p: true }] };
+  it('점과 대합실의 자리만 scale배, 방향·테트라포드 쪽·불빛·p는 그대로', () => {
+    const g = toGamePlaces(p, 0.25);
+    expect(g.breakwaters![0].pts).toEqual([[25, -10], [25, -38], [39, -52]]);
+    expect(g.breakwaters![0]).toMatchObject({ id: 'b', name: '방파제', armor: 'right', light: { color: 'green', sec: 5 }, p: true });
+    expect(g.shelters![0]).toMatchObject({ id: 's', name: '대합실', x: 15, z: -2.5, dirDeg: 45, p: true });
+  });
+  it('원본은 바뀌지 않는다', () => {
+    toGamePlaces(p, 0.25);
+    expect(p.breakwaters![0].pts[0]).toEqual([100, -40]);
+    expect(p.shelters![0].x).toBe(60);
+  });
+  it('항목이 없으면 결과에도 없다(키 자체가 없다)', () => {
+    const g = toGamePlaces(base(), 0.25);
+    expect('breakwaters' in g).toBe(false);
+    expect('shelters' in g).toBe(false);
+    expect('breakwaters' in toGamePlaces(ijak, 0.25)).toBe(false);
+  });
+  it('하나만 있어도 그것만 바뀐다', () => {
+    const g = toGamePlaces({ ...base(), shelters: p.shelters }, 0.25);
+    expect('breakwaters' in g).toBe(false);
+    expect(g.shelters![0].z).toBe(-2.5);
+  });
+});
+
+describe('지금 있는 장소 파일은 새 항목이 없어도 그대로 통과한다', () => {
+  it('ijak, practice-sea: 검사 통과, 새 목록은 없다', () => {
+    for (const f of [ijak, practice]) {
+      expect(validatePlaces(f)).toEqual([]);
+      expect('breakwaters' in f || 'shelters' in f).toBe(false);
+    }
+    expect(validatePlaces(ijak, { size: ijakOutline.size })).toEqual([]);
   });
 });
 

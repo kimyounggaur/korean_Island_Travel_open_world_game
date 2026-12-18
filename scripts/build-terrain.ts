@@ -9,8 +9,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { validateOutline, type Outline } from '../src/world/outline';
 import { buildGrid } from '../src/world/terrain-gen';
-import { HEIGHT_RANGE, encodeU16, type HeightfieldMeta } from '../src/world/heightfield';
-import { validatePlaces } from '../src/world/places';
+import { HEIGHT_RANGE, Heightfield, decodeU16, encodeU16, type HeightfieldMeta } from '../src/world/heightfield';
+import { checkHarborOnTerrain } from '../src/world/harbor';
+import { toGamePlaces, validatePlaces, type Places } from '../src/world/places';
+import { PROTOTYPE_MODEL } from '../src/tide/model';
 
 const args = process.argv.slice(2);
 const flag = (name: string, def: number) => {
@@ -20,6 +22,8 @@ const flag = (name: string, def: number) => {
 const [input = 'assets/terrain/practice-sea.outline.json', outPrefix = 'public/terrain/practice-sea'] = args.filter((a) => !a.startsWith('--'));
 const n = flag('n', 512);
 const scale = flag('scale', 0.25);
+/** 가장 높은 물(m). 물때 모형이 낼 수 있는 가장 큰 높이(지금 4.03). 방파제·대합실 검사가 쓴다 */
+const highWater = flag('high-water', PROTOTYPE_MODEL.z0 + PROTOTYPE_MODEL.terms.reduce((sum, c) => sum + Math.abs(c.amp), 0));
 
 const outline = JSON.parse(readFileSync(input, 'utf8')) as Outline;
 const errors = validateOutline(outline);
@@ -36,9 +40,11 @@ if (!(n >= 64 && n <= 2048)) {
 // 장소 파일(<윤곽 이름>.places.json)이 윤곽 옆에 있으면 검사해서 게임이 읽는 자리(public)로 함께 옮긴다.
 const placesIn = input.replace(/\.outline\.json$/, '') + '.places.json';
 let placesText: string | null = null;
+let places: Places | null = null;
 if (existsSync(placesIn)) {
   placesText = readFileSync(placesIn, 'utf8');
-  const pe = validatePlaces(JSON.parse(placesText), { size: outline.size });
+  places = JSON.parse(placesText) as Places;
+  const pe = validatePlaces(places, { size: outline.size });
   if (pe.length) {
     console.error(`장소 파일 ${placesIn}에 문제가 있습니다:`);
     for (const e of pe) console.error(' - ' + e);
@@ -68,6 +74,17 @@ const meta: HeightfieldMeta = {
   source: input,
   sandbars: outline.sandbars.map((b) => ({ id: b.id, name: b.name, crest: b.crest, x: b.cx * scale, z: b.cz * scale })),
 };
+// 방파제·대합실이 방금 만든 지형과 맞는지 본다(게임이 읽는 u16 값 그대로). 오류가 있으면 아무 파일도 쓰지 않고 멈춘다.
+if (places && (places.breakwaters?.length || places.shelters?.length)) {
+  const hf = new Heightfield(meta, decodeU16(u16, meta.hmin, meta.hmax));
+  const check = checkHarborOnTerrain(toGamePlaces(places, scale), (x, z) => hf.heightAt(x, z), { highWater });
+  for (const w of check.warnings) console.warn(' ! 경고: ' + w);
+  if (check.errors.length) {
+    console.error(`방파제·대합실이 지형과 맞지 않아 아무 파일도 만들지 않았습니다(${placesIn}):`);
+    for (const er of check.errors) console.error(' - ' + er);
+    process.exit(1);
+  }
+}
 mkdirSync(dirname(outPrefix), { recursive: true });
 writeFileSync(`${outPrefix}.u16`, Buffer.from(u16.buffer, u16.byteOffset, u16.byteLength));
 writeFileSync(`${outPrefix}.json`, JSON.stringify(meta, null, 1) + '\n');
