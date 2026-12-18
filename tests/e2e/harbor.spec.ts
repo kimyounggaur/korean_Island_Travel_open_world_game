@@ -20,7 +20,9 @@ type Iiv = {
     keepOut: (x: number, z: number) => boolean;
     near: (x: number, z: number, r: number) => boolean;
   };
-  places: { breakwaters?: { id: string; pts: [number, number][] }[] };
+  places: { breakwaters?: { id: string; pts: [number, number][]; light?: { color: string; sec: number } }[] };
+  scenery: Record<string, unknown[]>;
+  info: () => { calls: number; triangles: number };
   testHarbor: { breakwater: { pts: [number, number][] } | null; shelter: Pt | null; check: { errors: string[] } | null } | null;
   play: {
     mode: 'boat' | 'walk';
@@ -693,37 +695,91 @@ test('F-2-3-4. 시설이 없는 바다(연습 바다)는 해도 자료에 시설
 
 // ===== F-4-1: 대이작도 권역의 방파제(대이작항) =====
 
-test('F-4-1-1. 대이작도 권역에는 방파제 하나가 있고, 그 둘레만 높이가 바뀐다(?harbor=test 없이)', async ({ page }) => {
+test('F-4-1-1. 대이작도 권역에는 방파제 셋(대이작항, 승봉리항, 벌안항)이 있고, 그 둘레만 높이가 바뀐다(?harbor=test 없이)', async ({ page }) => {
   const errors = watchErrors(page);
   await openHarbor(page, '');
   const r = await page.evaluate(() => {
     const q = window.__iiv as unknown as Iiv;
-    const far: [number, number][] = [[0, 0], [500, -300], [-1100, -130], [-376, -258]];
-    const [root, head] = q.places.breakwaters!.map((b) => b.pts)[0];
-    const mid: [number, number] = [(root[0] + head[0]) / 2, (root[1] + head[1]) / 2];
+    const bws = q.places.breakwaters!;
+    // 방파제 셋의 어디에서도 150 m(게임 m) 넘게 떨어진 자리들: 출발점 둘레와 바다 한가운데
+    const far: [number, number][] = [[0, 0], [-1100, -130], [-376, -258], [-120, 300], [150, -60]];
+    const farFromAll = far.filter(([x, z]) => bws.every((b) => b.pts.every(([px, pz]) => Math.hypot(px - x, pz - z) > 150)));
     return {
       empty: q.harbor.empty,
       test: q.testHarbor,
-      count: q.places.breakwaters!.length,
-      id: q.places.breakwaters![0].id,
-      far: far.every(([x, z]) => q.harbor.heightAt(x, z) === q.heightAt(x, z)),
-      raised: q.harbor.raisedAt(mid[0], mid[1]) > -1e6,
-      higher: q.harbor.heightAt(mid[0], mid[1]) > q.heightAt(mid[0], mid[1]) + 1,
-      nearMid: q.harbor.near(mid[0], mid[1], 5),
+      ids: bws.map((b) => b.id),
+      farUsed: farFromAll.length,
+      far: farFromAll.every(([x, z]) => q.harbor.heightAt(x, z) === q.heightAt(x, z)),
+      each: bws.map((b) => {
+        const [root, head] = b.pts;
+        const mid: [number, number] = [(root[0] + head[0]) / 2, (root[1] + head[1]) / 2];
+        return {
+          id: b.id,
+          raised: q.harbor.raisedAt(mid[0], mid[1]) > -1e6,
+          higher: q.harbor.heightAt(mid[0], mid[1]) > q.heightAt(mid[0], mid[1]) + 1,
+          nearMid: q.harbor.near(mid[0], mid[1], 5),
+        };
+      }),
       nearFar: q.harbor.near(0, 0, 50),
       start: q.harbor.heightAt(q.play.boat.x, q.play.boat.z) === q.heightAt(q.play.boat.x, q.play.boat.z),
     };
   });
   expect(r.empty).toBe(false);
   expect(r.test).toBeNull();
-  expect(r.count).toBe(1);
-  expect(r.id).toBe('daeijak-bw');
+  expect(r.ids).toEqual(['daeijak-bw', 'seungbong-bw', 'beoran-bw']);
+  expect(r.farUsed).toBeGreaterThanOrEqual(3);
   expect(r.far).toBe(true);
-  expect(r.raised).toBe(true);
-  expect(r.higher).toBe(true);
-  expect(r.nearMid).toBe(true);
+  for (const e of r.each) {
+    expect(e.raised, `${e.id} 가운데는 높아져 있다`).toBe(true);
+    expect(e.higher, `${e.id} 가운데는 바닥보다 1 m 넘게 높다`).toBe(true);
+    expect(e.nearMid, `${e.id} 가운데는 항구 시설 둘레다`).toBe(true);
+  }
   expect(r.nearFar).toBe(false);
   expect(r.start).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+// ===== F-4-2: 승봉리항과 벌안항(AI 어림, 제안) =====
+
+test('F-4-2-1. 승봉리항·벌안항 앞에서 방파제 윗길 판이 장면에 있고, 걸어서 보아도 오류 없이 그려지고 그리기 횟수와 삼각형이 목표 안이다', async ({ page }) => {
+  const errors = watchErrors(page);
+  await openHarbor(page, '');
+  const names: Record<string, string> = { 'seungbong-bw': '승봉리항', 'beoran-bw': '벌안항' };
+  for (const id of Object.keys(names)) {
+    const r = await page.evaluate((bid) => {
+      const q = window.__iiv as unknown as Iiv;
+      const bw = q.places.breakwaters!.find((b) => b.id === bid)!;
+      const [root, head] = bw.pts;
+      // 윗길 판 모델의 자리: 이 방파제의 선에서 12 m 안에 있는 것
+      const caps = (q.scenery.breakwater_cap as { x: number; z: number }[]).filter((c) => {
+        const dx = head[0] - root[0];
+        const dz = head[1] - root[1];
+        const t = Math.max(0, Math.min(1, ((c.x - root[0]) * dx + (c.z - root[1]) * dz) / (dx * dx + dz * dz)));
+        return Math.hypot(c.x - root[0] - t * dx, c.z - root[1] - t * dz) < 12;
+      });
+      const len = Math.hypot(head[0] - root[0], head[1] - root[1]);
+      const ux = (head[0] - root[0]) / len;
+      const uz = (head[1] - root[1]) / len;
+      const mid: [number, number] = [root[0] + ux * len * 0.5, root[1] + uz * len * 0.5];
+      // 걸어서 방파제 위에서 머리 쪽을 본다
+      q.clock.comp = 0;
+      q.setT(q.nextExtreme(1.13, 'low') ?? q.clock.t);
+      q.play.refresh();
+      q.play.mode = 'walk';
+      q.play.pl.x = mid[0];
+      q.play.pl.z = mid[1];
+      q.play.pl.yaw = Math.atan2(head[0] - mid[0], head[1] - mid[1]);
+      q.play.refresh();
+      return { id: bid, caps: caps.length, len, light: bw.light ?? null };
+    }, id);
+    expect(r.caps, `${names[id]}: 윗길 판 모델이 이 방파제 선을 따라 놓였다`).toBeGreaterThan(3);
+    expect(r.light, `${names[id]}에는 등대를 두지 않았다(설치·점등이 확인되기 전)`).toBeNull();
+    expect(r.len).toBeGreaterThan(15); // 게임 m(실제 m의 1/4): 벌안항 81 m → 20, 승봉리항 127 m → 32
+    await page.waitForTimeout(1800);
+    const info = await page.evaluate(() => (window.__iiv as unknown as Iiv).info());
+    expect(info.calls, `${names[id]} 앞 그리기 횟수`).toBeLessThan(150);
+    expect(info.triangles, `${names[id]} 앞 삼각형 수`).toBeLessThan(300000);
+  }
   expect(errors).toEqual([]);
 });
 

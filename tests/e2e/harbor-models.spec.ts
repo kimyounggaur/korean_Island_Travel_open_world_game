@@ -233,7 +233,7 @@ test.describe('받는 규칙: 시설이 없는 바다는 항구 모델을 받지
     });
   }
 
-  test('대이작도 권역(방파제 하나, 테트라포드 없음, 등대 하나)은 윗길 판과 등대만 받아 14개다', async ({ page }, info) => {
+  test('대이작도 권역(방파제 셋, 테트라포드 없음, 등대 하나)은 윗길 판과 등대만 받아 14개다', async ({ page }, info) => {
     test.skip(info.project.name !== 'desktop', '받은 파일 목록은 한 번이면 된다');
     const errors = watchErrors(page);
     const seen = trackModels(page);

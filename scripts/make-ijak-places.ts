@@ -262,6 +262,31 @@ const BREAKWATER_HINTS: BreakwaterHint[] = [
     armor: 'none',
     light: { color: 'green', sec: 5 },
   },
+  // 승봉리항과 벌안항은 사람이 값을 주지 않아(표의 칸이 모두 '미확인') 사용자가 '어림으로 놓음'(결정 4의 다)을 골랐다(2026-12-18).
+  // AI가 지형만 보고 정한 어림이고 실제 구조물의 자리가 아니다. 어림 규칙(설계서 10장 F-4-2): 기준 선착장 뿌리에서 선착장 방향에 직각으로
+  // 옆으로 간 곳에서 시작해 선착장과 나란히(벗어남 20도 이하) 바다 쪽으로 뻗고, 선착장 선과의 사이가 80~160 m이고, 모양·지형 검사가
+  // 오류 0·경고 0이며, 방파제 선 둘레 40 m 안에서 높은 물에 2 m 넘게 잠기는 자리의 비율이 가장 큰 후보를 고른다. 길이는 승봉리항 100 m(어림),
+  // 벌안항 70 m(표에 적힌 신설 계획 길이). 테트라포드는 모르니 '없음', 등대는 설치·점등이 확인되지 않아 두지 않는다.
+  {
+    id: 'seungbong-bw',
+    name: '승봉리항 방파제',
+    pier: 'seungbong-pier',
+    startBearing: 200,
+    startDist: 80,
+    dirDeg: 290,
+    len: 100,
+    armor: 'none',
+  },
+  {
+    id: 'beoran-bw',
+    name: '벌안항 방파제',
+    pier: 'soijak-pier',
+    startBearing: 308,
+    startDist: 120,
+    dirDeg: 38,
+    len: 70,
+    armor: 'none',
+  },
 ];
 const breakwaters: Breakwater[] = [];
 const bwReports: ReturnType<typeof planBreakwater>['report'][] = [];
@@ -287,7 +312,8 @@ const places: Places = {
     '출발점과 부표는 큰풀안 해변 앞의 기준점에서 바다 쪽으로, 가장 낮은 썰물에도 배가 뜨는 깊은 곳을 골랐고, ' +
     '전망 지점은 대상이 보이는 자리로 골랐다. 내리지 않는 구역은 바다에서 보는 섬 다섯 곳의 둘레 ' +
     `${NO_LANDING_MARGIN_M} m다. 사람이 편집기에서 보고 숫자를 직접 고쳐도 된다. 측량 좌표와 지도 그림은 쓰지 않았다. ` +
-    '방파제(대이작항)는 사람이 항공영상을 보고 어림잡은 방위와 거리를 선착장 기준으로 옮긴 제안(p)이다.',
+    '방파제(대이작항)는 사람이 항공영상을 보고 어림잡은 방위와 거리를 선착장 기준으로 옮긴 제안(p)이다. ' +
+    '승봉리항과 벌안항의 방파제는 사람이 값을 주지 않아 AI가 지형만 보고 선착장 옆에 어림으로 놓은 제안(p)이고 실제 자리와 다를 수 있다.',
   start: { ...start, heading },
   piers,
   viewpoints,

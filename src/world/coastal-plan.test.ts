@@ -265,9 +265,10 @@ describe('항구 모델 받는 규칙(7-4)', () => {
     expect([...harborModelsNeeded(shOnly)]).toEqual(['waiting_shelter']);
   });
 
-  it('지금 대이작도 권역의 자료에는 방파제 하나(테트라포드 없음, 등대 있음)뿐이라 윗길 판과 등대 모델만 받는다(F-4-1)', () => {
-    expect((places.breakwaters ?? []).map(b => b.id)).toEqual(['daeijak-bw']);
-    expect(places.breakwaters?.[0].armor).toBe('none');
+  it('지금 대이작도 권역의 자료에는 방파제 셋(모두 테트라포드 없음, 등대는 대이작항만)뿐이라 윗길 판과 등대 모델만 받는다(F-4-1, F-4-2)', () => {
+    expect((places.breakwaters ?? []).map(b => b.id)).toEqual(['daeijak-bw', 'seungbong-bw', 'beoran-bw']);
+    expect((places.breakwaters ?? []).every(b => b.armor === 'none')).toBe(true);
+    expect((places.breakwaters ?? []).filter(b => b.light).map(b => b.id)).toEqual(['daeijak-bw']);
     expect(places.shelters ?? []).toEqual([]);
     expect(harborModelsSkipped(planHarbor(places, ground))).toEqual(['breakwater_armor', 'waiting_shelter']);
   });

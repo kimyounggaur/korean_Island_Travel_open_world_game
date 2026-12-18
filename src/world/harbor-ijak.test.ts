@@ -20,14 +20,16 @@ const ground = (x: number, z: number) => hf.heightAt(x, z);
 const HIGH = PROTOTYPE_MODEL.z0 + PROTOTYPE_MODEL.terms.reduce((sum, c) => sum + Math.abs(c.amp), 0);
 const LOW = PROTOTYPE_MODEL.z0 - PROTOTYPE_MODEL.terms.reduce((sum, c) => sum + Math.abs(c.amp), 0);
 const gp = toGamePlaces(source, meta.scale);
-const withHarbor = makeHarbor(gp, ground);
+/** 방파제 하나만 있는 항구(그 방파제만의 영향을 보려고) */
+const onlyHarbor = (id: string) => makeHarbor({ ...gp, breakwaters: gp.breakwaters!.filter((b) => b.id === id) }, ground);
+const daeijakOnly = onlyHarbor('daeijak-bw');
 const withoutHarbor = makeHarbor({ ...gp, breakwaters: [] }, ground);
 const bw = source.breakwaters![0];
 const pierReal = source.piers.find((p) => p.id === 'ijak-pier')!;
 
 describe('대이작항 방파제의 자료', () => {
-  it('방파제는 한 줄이고 곧은 선, 테트라포드 없음, 머리에 초록 5초 등대, 제안(p) 표시다', () => {
-    expect(source.breakwaters).toHaveLength(1);
+  it('방파제는 세 줄(대이작항, 승봉리항, 벌안항 차례)이고, 대이작항은 곧은 선, 테트라포드 없음, 머리에 초록 5초 등대, 제안(p) 표시다', () => {
+    expect(source.breakwaters!.map((b) => b.id)).toEqual(['daeijak-bw', 'seungbong-bw', 'beoran-bw']);
     expect(bw.id).toBe('daeijak-bw');
     expect(bw.pts).toHaveLength(2);
     expect(bw.armor).toBe('none');
@@ -118,14 +120,14 @@ describe('방파제가 뱃길을 막지 않는다(출발점 → 대이작 선착
 
   it('물이 +2 m 이상이면 출발점에서 선착장 앞까지 배로 갈 수 있고, 방파제가 있어도 없을 때와 같다', () => {
     for (const lv of [2, HIGH]) {
-      expect(reachable(withHarbor, lv).seen[cellAt(front.x, front.z)], `물 ${lv} 방파제 있음`).toBe(1);
+      expect(reachable(daeijakOnly, lv).seen[cellAt(front.x, front.z)], `물 ${lv} 방파제 있음`).toBe(1);
       expect(reachable(withoutHarbor, lv).seen[cellAt(front.x, front.z)], `물 ${lv} 방파제 없음`).toBe(1);
     }
   });
 
   it('방파제 때문에 갈 수 없게 되는 물은 방파제가 차지한 칸뿐이다(물이 −2, 0, +1, +2, 높은 물)', () => {
     for (const lv of [-2, 0, 1, 2, HIGH]) {
-      const a = reachable(withHarbor, lv);
+      const a = reachable(daeijakOnly, lv);
       const b = reachable(withoutHarbor, lv);
       let occupied = 0;
       let isolated = 0;
@@ -171,7 +173,7 @@ describe('가장 낮은 물에서 항구 안에서 밖으로 나가기(14장의 
   }
 
   it('선착장 앞 항구 안에서 가장 낮은 물에 얹힌 배를 밀어낼 곳을 찾는 자리의 수는 방파제 때문에 줄지 않는다', () => {
-    const a = pushStats(withHarbor, 2, LOW, 60);
+    const a = pushStats(daeijakOnly, 2, LOW, 60);
     const b = pushStats(withoutHarbor, 2, LOW, 60);
     expect(a.total).toBeGreaterThan(300);
     expect(a.grounded).toBe(a.total); // 가장 낮은 물에는 모두 얹힌다
@@ -186,16 +188,149 @@ describe('가장 낮은 물에서 항구 안에서 밖으로 나가기(14장의 
     const head = gp.breakwaters![0].pts[1];
     for (let x = head[0] - 25; x <= head[0] + 25; x += 3)
       for (let z = head[1] - 25; z <= head[1] + 25; z += 3) {
-        if (Math.hypot(x - head[0], z - head[1]) > 25 || HIGH - withHarbor.heightAt(x, z) < DRAFT) continue;
+        if (Math.hypot(x - head[0], z - head[1]) > 25 || HIGH - daeijakOnly.heightAt(x, z) < DRAFT) continue;
         total++;
-        const depth = (px: number, pz: number) => LOW - withHarbor.heightAt(px, pz);
+        const depth = (px: number, pz: number) => LOW - daeijakOnly.heightAt(px, pz);
         const filtered = (px: number, pz: number) => {
           const d = depth(px, pz);
-          return d >= need && withHarbor.boatPathBlocked(x, z, px, pz, LOW) ? -99 : d;
+          return d >= need && daeijakOnly.boatPathBlocked(x, z, px, pz, LOW) ? -99 : d;
         };
         if (findDeep(filtered, x, z, need, WALK.pushSearch)) found++;
       }
     expect(total).toBeGreaterThan(50);
     expect(found).toBe(0);
+  });
+});
+
+/**
+ * 승봉리항과 벌안항(F-4-2): 사람이 값을 주지 않아(표의 칸이 모두 '미확인') 사용자가 '어림으로 놓음'을 골랐다.
+ * AI가 지형만 보고 기준 선착장 옆에 곧은 방파제 하나씩을 놓은 제안(p)이다. 시험은 '어림 규칙대로 놓였는가'와 '놀이를 해치지 않는가'를 본다.
+ */
+const SMALL_PORTS = [
+  { id: 'seungbong-bw', pierId: 'seungbong-pier', startBearing: 200, startDist: 80, dirDeg: 290, len: 100 },
+  { id: 'beoran-bw', pierId: 'soijak-pier', startBearing: 308, startDist: 120, dirDeg: 38, len: 70 },
+] as const;
+
+/** 선 AB에서 점 P까지의 가장 짧은 거리 */
+function distToSeg(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz || 1)));
+  return Math.hypot(px - ax - t * dx, pz - az - t * dz);
+}
+
+describe.each(SMALL_PORTS)('$id (어림, F-4-2)', ({ id, pierId, startBearing, startDist, dirDeg, len }) => {
+  const b = source.breakwaters!.find((q) => q.id === id)!;
+  const pierR = source.piers.find((p) => p.id === pierId)!;
+  const only = onlyHarbor(id);
+
+  it('곧은 한 줄이고, 테트라포드는 모름이라 없음, 등대는 확인 전이라 없음, 제안(p) 표시다', () => {
+    expect(b).toBeDefined();
+    expect(b.pts).toHaveLength(2);
+    expect(b.armor).toBe('none');
+    expect(b.light).toBeUndefined();
+    expect(b.p).toBe(true);
+  });
+
+  it('어림 규칙대로다: 선착장 옆에서 시작해 선착장과 나란히(벗어남 20도 이하) 뻗고, 선착장 선과 80 m 이상 떨어진다', () => {
+    const [root, head] = b.pts;
+    // 시작 자리: 선착장 뿌리에서 어림 방위·거리로 간 점에서 물가와 뿌리를 찾느라 움직인 만큼(60 + 30 m) 안
+    const [sx, sz] = bearingDir(startBearing);
+    const guess = [pierR.x + sx * startDist, pierR.z + sz * startDist];
+    expect(Math.hypot(root[0] - guess[0], root[1] - guess[1])).toBeLessThan(90);
+    // 방향: 어림 방위 ±2도(반올림), 그리고 선착장 방향과 20도 이하로 다르다
+    const brg = bearingTo(root[0], root[1], head[0], head[1]);
+    const off = (a: number, c: number) => Math.min(Math.abs(a - c), 360 - Math.abs(a - c));
+    expect(off(brg, dirDeg)).toBeLessThan(2);
+    expect(off(brg, pierR.dirDeg)).toBeLessThanOrEqual(20);
+    // 길이: 물가에서 머리까지 어림 길이에 뿌리가 물가에서 뭍 쪽으로 들어간 만큼(60 m 안)을 더한 길이
+    const total = Math.hypot(head[0] - root[0], head[1] - root[1]);
+    expect(total).toBeGreaterThanOrEqual(len);
+    expect(total).toBeLessThanOrEqual(len + 60);
+    // 선착장 선과의 사이(실제 m): 방파제 선 위의 점에서 선착장 선분까지의 가장 짧은 거리
+    const e = pierEnds(pierR);
+    let gap = Infinity;
+    for (let t = 0; t <= 1.0001; t += 0.05) gap = Math.min(gap, distToSeg(root[0] + (head[0] - root[0]) * t, root[1] + (head[1] - root[1]) * t, e.x0, e.z0, e.x1, e.z1));
+    expect(gap).toBeGreaterThanOrEqual(80 - 3);
+    expect(gap).toBeLessThanOrEqual(160);
+  });
+
+  it('높은 물에도 낮은 물에도 뱃길이 막히지 않는다: 출발점에서 이 선착장 앞까지 닿는 칸과 갇히는 칸이 방파제 때문에 달라지지 않는다', () => {
+    const pierG = gp.piers.find((p) => p.id === pierId)!;
+    const end = pierEnds(pierG);
+    const [dx, dz] = bearingDir(pierG.dirDeg);
+    const front = { x: end.x1 + dx * 8, z: end.z1 + dz * 8 };
+    const R = Math.ceil((Math.hypot(front.x - gp.start.x, front.z - gp.start.z) + 120) / 10) * 10;
+    const step = 6;
+    const N = Math.floor((2 * R) / step) + 1;
+    const reach = (h: Harbor, lv: number) => {
+      const x0 = gp.start.x - R;
+      const z0 = gp.start.z - R;
+      const afloat = new Uint8Array(N * N);
+      for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) if (lv - h.heightAt(x0 + i * step, z0 + j * step) >= DRAFT) afloat[j * N + i] = 1;
+      const seen = new Uint8Array(N * N);
+      const si = Math.round(R / step);
+      const q: number[] = [si, si];
+      seen[si * N + si] = 1;
+      for (let k = 0; k < q.length; k += 2) {
+        const i = q[k];
+        const j = q[k + 1];
+        for (let a = -1; a <= 1; a++)
+          for (let c = -1; c <= 1; c++) {
+            const ni = i + a;
+            const nj = j + c;
+            if ((!a && !c) || ni < 0 || nj < 0 || ni >= N || nj >= N || seen[nj * N + ni] || !afloat[nj * N + ni]) continue;
+            seen[nj * N + ni] = 1;
+            q.push(ni, nj);
+          }
+      }
+      return { seen, afloat };
+    };
+    const cell = Math.round((front.z - (gp.start.z - R)) / step) * N + Math.round((front.x - (gp.start.x - R)) / step);
+    for (const lv of [-2, 0, 1, 2, HIGH]) {
+      const a = reach(only, lv);
+      const c = reach(withoutHarbor, lv);
+      if (lv >= 2) expect(c.seen[cell], `물 ${lv}에서 방파제가 없어도 선착장 앞에 닿아야 이 시험이 뜻이 있다`).toBe(1);
+      expect(a.seen[cell], `물 ${lv}에서 선착장 앞에 닿는지(방파제 ${a.seen[cell]}, 없을 때 ${c.seen[cell]})`).toBe(c.seen[cell]);
+      let occupied = 0;
+      let isolated = 0;
+      for (let k = 0; k < c.seen.length; k++) {
+        if (!c.seen[k]) continue;
+        if (!a.afloat[k]) occupied++;
+        else if (!a.seen[k]) isolated++;
+      }
+      expect(isolated, `물 ${lv}에서 방파제에 갇힌 칸`).toBe(0);
+      expect(occupied, `물 ${lv}에서 방파제가 차지한 칸(6 m 칸)`).toBeLessThan(40);
+    }
+  });
+
+  it('가장 낮은 물에 얹힌 배를 밀어낼 곳을 찾는 자리의 수는 방파제 때문에 줄지 않는다(선착장 앞 60 m 안)', () => {
+    const pierG = gp.piers.find((p) => p.id === pierId)!;
+    const end = pierEnds(pierG);
+    const [dx, dz] = bearingDir(pierG.dirDeg);
+    const front = { x: end.x1 + dx * 8, z: end.z1 + dz * 8 };
+    const need = DRAFT + WALK.pushMargin;
+    const stats = (h: Harbor) => {
+      let total = 0;
+      let found = 0;
+      for (let x = front.x - 60; x <= front.x + 60; x += 3)
+        for (let z = front.z - 60; z <= front.z + 60; z += 3) {
+          if (Math.hypot(x - front.x, z - front.z) > 60 || 2 - h.heightAt(x, z) < DRAFT) continue;
+          total++;
+          const depth = (px: number, pz: number) => LOW - h.heightAt(px, pz);
+          if (!isGrounded(depth(x, z))) continue;
+          const filtered = (px: number, pz: number) => {
+            const d = depth(px, pz);
+            return d >= need && h.boatPathBlocked(x, z, px, pz, LOW) ? -99 : d;
+          };
+          if (findDeep(filtered, x, z, need, WALK.pushSearch)) found++;
+        }
+      return { total, found };
+    };
+    const a = stats(only);
+    const c = stats(withoutHarbor);
+    expect(a.total).toBeGreaterThan(300); // 지금 잰 값: 승봉리항 793곳, 벌안항 571곳
+    expect(a.found).toBe(c.found);
+    expect(a.found / a.total).toBeGreaterThan(0.4); // 지금 잰 값: 승봉리항 52%, 벌안항 85%
   });
 });

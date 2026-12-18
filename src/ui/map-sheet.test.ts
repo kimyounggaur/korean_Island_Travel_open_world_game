@@ -153,10 +153,11 @@ describe('해도의 방파제·대합실 자료', () => {
     expect('harbor' in buildMapSpec({ ...gp, breakwaters: [], shelters: [] }, BARS, SIZE)).toBe(false);
   });
 
-  it('대이작도 권역(F-4-1): 대이작항 방파제 한 줄이 제안(p)과 등대로 실린다', () => {
+  it('대이작도 권역(F-4-1, F-4-2): 방파제 셋이 모두 제안(p)으로 실리고, 등대는 대이작항만 있다', () => {
     const spec = buildMapSpec(gp, BARS, SIZE);
-    expect(spec.harbor?.breakwaters).toHaveLength(1);
-    expect(spec.harbor?.breakwaters[0]).toMatchObject({ light: true, p: true });
+    expect(spec.harbor?.breakwaters).toHaveLength(3);
+    expect(spec.harbor?.breakwaters.map((b) => b.p)).toEqual([true, true, true]);
+    expect(spec.harbor?.breakwaters.map((b) => b.light)).toEqual([true, false, false]);
     expect(spec.harbor?.shelters).toEqual([]);
   });
 
