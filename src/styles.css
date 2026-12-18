@@ -403,7 +403,7 @@ html[data-calm="1"] *,html[data-calm="1"] *::before,html[data-calm="1"] *::after
 #seaMap .chart-record{font-weight:600;color:#315e43}
 @media(max-width:600px) and (orientation:portrait){
   #seaMap.sheet>header{grid-template-columns:1fr auto;gap:6px;padding-inline:max(8px,env(safe-area-inset-left)) max(8px,env(safe-area-inset-right))}
-  #seaMap.sheet>header h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #seaMap.sheet>header h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   #seaMap .tabs button{padding:5px 8px;font-size:calc(13px * var(--rt))}
   #seaMap .chart-search span{display:none}
   #seaMap .chart-search{width:44px;padding:0}

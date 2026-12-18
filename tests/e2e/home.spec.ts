@@ -76,7 +76,7 @@ test('처음부터 대이작도 권역이 열리고, 나무·선착장·이름�
   expect(p.crest).toBe(-2);
   expect(p.scale).toBeCloseTo(0.25);
   expect(p.places).not.toBeNull();
-  expect(p.piers).toBe(4);
+  expect(p.piers).toBe(3); // 큰풀안은 부두가 아니라 해변이라 선착장이 세 곳(F-1)
   expect(p.places!.viewpoints).toHaveLength(3);
   expect(p.trees).toBeGreaterThanOrEqual(150);
   expect(p.trees).toBeLessThanOrEqual(400);

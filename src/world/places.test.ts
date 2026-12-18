@@ -154,8 +154,8 @@ describe('대이작도 권역의 장소(윤곽의 높이 지형으로 확인)', 
   const LW = -4.03; // 사리 간조
   const DRAFT = 0.7;
 
-  it('이름이 있는 선착장 넷, 관측 지점 셋, 이름표 열(섬 아홉 + 풀등)', () => {
-    expect(ijak.piers.map((p) => p.name)).toEqual(['대이작 선착장', '큰풀안 부두', '소이작 선착장', '승봉도 선착장']);
+  it('이름이 있는 선착장 셋(큰풀안에는 부두가 없다), 관측 지점 셋, 이름표 열(섬 아홉 + 풀등)', () => {
+    expect(ijak.piers.map((p) => p.name)).toEqual(['대이작 선착장', '소이작 선착장', '승봉도 선착장']);
     expect(ijak.viewpoints).toHaveLength(3);
     expect(ijak.labels.map((l) => l.name).sort()).toEqual(
       ['대이작도', '소이작도', '승봉도', '목섬', '사승봉도', '상공경도', '금도', '하공경도', '벌안(벌도)', '풀등'].sort(),
@@ -171,7 +171,7 @@ describe('대이작도 권역의 장소(윤곽의 높이 지형으로 확인)', 
   });
 
   it('선착장 뿌리는 해안선에서 20 m 안쪽 이내(바다 쪽으로 뻗는다)', () => {
-    const owner: Record<string, string> = { 'ijak-pier': 'daeijakdo', 'keunpulan-pier': 'daeijakdo', 'soijak-pier': 'soijakdo', 'seungbong-pier': 'seungbongdo' };
+    const owner: Record<string, string> = { 'ijak-pier': 'daeijakdo', 'soijak-pier': 'soijakdo', 'seungbong-pier': 'seungbongdo' };
     for (const p of ijak.piers) {
       const isl = ijakOutline.islands.find((i) => i.id === owner[p.id])!;
       const d = signedDistance(isl.outline, p.x, p.z); // 안쪽이 +
@@ -189,16 +189,14 @@ describe('대이작도 권역의 장소(윤곽의 높이 지형으로 확인)', 
     const want = bearingTo(s.x, s.z, pul.cx, pul.cz);
     const diff = Math.abs(((s.heading - want + 540) % 360) - 180);
     expect(diff).toBeLessThan(15);
-    // 큰풀안 부두 끝에서 100~500 m 떨어진 앞바다
-    const kp = ijak.piers.find((p) => p.id === 'keunpulan-pier')!;
-    const e = pierEnds(kp);
-    const dist = Math.hypot(s.x - e.x1, s.z - e.z1);
-    expect(dist).toBeGreaterThanOrEqual(90);
-    expect(dist).toBeLessThanOrEqual(520);
+    // 큰풀안 부두를 지운 뒤(F-1)에도 출발점은 그대로: 큰풀안 앞바다의 같은 자리(실제 m). 일부러 옮길 때는 이 숫자를 새 자리로 고친다.
+    expect(s).toEqual({ x: -1102, z: -135, heading: 201 });
   });
 
   it('큰풀안 앞 관측 부표: 깊은 곳에서 풀등이 보인다', () => {
     const v = ijak.viewpoints.find((q) => q.id === 'buoy-keunpulan')!;
+    // 부표도 큰풀안 부두를 지운 뒤(F-1)에 그대로 있어야 한다.
+    expect(v).toMatchObject({ x: -1342, z: -65 });
     expect(LW - H(v.x, v.z)).toBeGreaterThanOrEqual(DRAFT + 0.4);
     const pul = ijakOutline.sandbars.find((b) => b.name === '풀등')!;
     expect(Math.hypot(v.lookX - pul.cx, v.lookZ - pul.cz)).toBeLessThan(10);
@@ -489,7 +487,6 @@ describe('대이작도 권역의 섬 카드 구역', () => {
   it('선착장 뿌리는 자기 섬의 카드다', () => {
     const pier = (id: string) => ijak.piers.find((p) => p.id === id)!;
     expect(near(pier('ijak-pier').x, pier('ijak-pier').z)).toBe('daeijak');
-    expect(near(pier('keunpulan-pier').x, pier('keunpulan-pier').z)).toBe('daeijak');
     expect(near(pier('soijak-pier').x, pier('soijak-pier').z)).toBe('soijak');
     expect(near(pier('seungbong-pier').x, pier('seungbong-pier').z)).toBe('seungbong');
   });
