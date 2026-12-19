@@ -15,6 +15,12 @@ const output=document.querySelector('output')!;
 const canvas=document.querySelector('canvas')!;
 const pause=document.querySelector<HTMLButtonElement>('#pause')!;
 const spin=document.querySelector<HTMLButtonElement>('#spin')!;
+const formControls=document.querySelector<HTMLElement>('#transform-controls')!;
+const formProgress=document.querySelector<HTMLInputElement>('#transform-progress')!;
+const formTime=document.querySelector<HTMLElement>('#transform-time')!;
+const reverse=document.querySelector<HTMLButtonElement>('#transform-reverse')!;
+let formAction:T.AnimationAction|undefined;
+let progress=0, direction=1;
 const scene=new T.Scene(), camera=new T.OrthographicCamera(-1,1,1,-1,.01,60);
 const renderer=new T.WebGLRenderer({canvas,antialias:true});
 renderer.setPixelRatio(Math.min(2,devicePixelRatio));
@@ -72,11 +78,31 @@ function release(root:T.Group) {
   });
   resources.forEach(r=>r.dispose());
 }
+function setPaused(paused:boolean){
+  pause.setAttribute('aria-pressed',String(paused));
+  pause.textContent=paused?'동작 재생':'동작 멈춤';
+}
+function seekForm(value:number){
+  if(!formAction || !mixer)return;
+  progress=Math.max(0,Math.min(1,value));
+  formAction.enabled=true;
+  formAction.paused=true;
+  formAction.time=progress*formAction.getClip().duration;
+  mixer.update(0);
+  // Scale keys are provided in the GLB for stand-alone tools; hide the inactive
+  // distant silhouette from draw submissions at the same threshold.
+  const stowed=current?.getObjectByName('Survey2'), deployed=current?.getObjectByName('Hydrofoil2');
+  if(stowed)stowed.visible=progress<.69;
+  if(deployed)deployed.visible=progress>=.69;
+  formProgress.value=String(progress);
+  formTime.textContent=(progress*formAction.getClip().duration).toFixed(2)+' / 2.6초';
+  dirty=true;
+}
 function play(){
   mixer?.stopAllAction();
   const clip=clips.find(c=>c.name===action.value);
   if(mixer && clip) mixer.clipAction(clip).play();
-  pause.setAttribute('aria-pressed','false'); pause.textContent='동작 멈춤';
+  setPaused(false);
 }
 const loader=new GLTFLoader();
 async function openModel(){
@@ -87,7 +113,7 @@ async function openModel(){
     const gltf=await loader.loadAsync(url);
     const root=gltf.scene;
     if(id!==serial){release(root);return;}
-    mixer?.stopAllAction(); mixer=undefined;
+    mixer?.stopAllAction(); mixer=undefined;formAction=undefined;
     if(current){scene.remove(current);release(current);}
     if(level!=='master') for(let i=0;i<3;i++){
       const layer=root.getObjectByName('LOD'+i);
@@ -111,8 +137,18 @@ async function openModel(){
     current=root;scene.add(root);
     clips=gltf.animations;
     if(clips.length) mixer=new T.AnimationMixer(root);
-    document.querySelector<HTMLElement>('#motion')!.hidden=pause.hidden=!clips.length;
-    play();
+    const transform=clips.find(c=>c.name==='Transform');
+    formControls.hidden=!transform;
+    document.querySelector<HTMLElement>('#motion')!.hidden=!!transform || !clips.length;
+    pause.hidden=!clips.length;
+    if(transform && mixer){
+      formAction=mixer.clipAction(transform);
+      formAction.setLoop(T.LoopOnce,1);
+      formAction.clampWhenFinished=true;
+      formAction.play();
+      direction=1;reverse.setAttribute('aria-pressed','false');
+      seekForm(0);setPaused(true);
+    }else play();
     front=key==='coastal_boat'?-1:1;cameraView('default');
     output.textContent=key+'.glb · 삼각형 '+tris.toLocaleString('ko-KR')+'개';
   }catch(e){
@@ -124,7 +160,18 @@ item.onchange=quality.onchange=openModel;action.onchange=play;
 spin.onclick=()=>{controls.autoRotate=!controls.autoRotate;spin.setAttribute('aria-pressed',String(controls.autoRotate));};
 pause.onclick=()=>{
   const stopped=pause.getAttribute('aria-pressed')==='false';
-  pause.setAttribute('aria-pressed',String(stopped));pause.textContent=stopped?'동작 재생':'동작 멈춤';
+  if(formAction && !stopped){
+    if(direction>0 && progress===1)seekForm(0);
+    if(direction<0 && progress===0)seekForm(1);
+  }
+  setPaused(stopped);
+};
+formProgress.oninput=()=>{setPaused(true);seekForm(Number(formProgress.value));};
+document.querySelector<HTMLButtonElement>('#transform-start')!.onclick=()=>{setPaused(true);seekForm(0);};
+document.querySelector<HTMLButtonElement>('#transform-end')!.onclick=()=>{setPaused(true);seekForm(1);};
+reverse.onclick=()=>{
+  direction=-direction;
+  reverse.setAttribute('aria-pressed',String(direction<0));
 };
 document.querySelectorAll<HTMLButtonElement>('[data-angle]').forEach(button=>{
   button.onclick=()=>{if(controls.autoRotate)spin.click();cameraView(button.dataset.angle!);};
@@ -133,7 +180,10 @@ let last=performance.now();
 renderer.setAnimationLoop(now=>{
   const dt=Math.min(.1,(now-last)/1000);last=now;
   if(mixer && pause.getAttribute('aria-pressed')==='false'){
-    mixer.update(dt);dirty=true;
+    if(formAction){
+      seekForm(progress+direction*dt/(direction>0?2.6:1.8));
+      if(progress===0 || progress===1)setPaused(true);
+    }else{mixer.update(dt);dirty=true;}
   }
   controls.update(dt);
   if(dirty){renderer.render(scene,camera);dirty=false;}

@@ -94,7 +94,7 @@ function setupFakeDom() {
 const VALID_JPEG_URL = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
 const SPOT: ObsSpot = { id: 'buoy-1', name: '관측 부표', x: 0, z: 0, lookX: 0, lookZ: 50, type: 'buoy' };
 
-function makeFlow(opts: { lv?: number; canShoot?: () => boolean; capture?: () => string; onOpen?: (open: boolean) => void; onFull?: (open: boolean) => void; openJournal?: () => void } = {}) {
+function makeFlow(opts: { lv?: number; canShoot?: () => boolean; capture?: () => string; beforeOpen?: (cam: THREE.PerspectiveCamera) => void; who?: () => { x: number; z: number }; onOpen?: (open: boolean) => void; onFull?: (open: boolean) => void; openJournal?: () => void } = {}) {
   const dom = setupFakeDom();
   const stamps = new StampBook();
   const journal = new Journal(new MemoryStore(), stamps, () => undefined);
@@ -110,12 +110,13 @@ function makeFlow(opts: { lv?: number; canShoot?: () => boolean; capture?: () =>
     crest: -2,
     spots: () => [SPOT],
     heightAt: () => -5,
-    who: () => ({ x: 0, z: 0 }),
+    who: opts.who ?? (() => ({ x: 0, z: 0 })),
     now: () => ({ lv, t: 6, clock: '12:00' }),
     canShoot: opts.canShoot ?? (() => true),
     toast: (m) => toasts.push(m),
     tone: () => undefined,
     shutter: () => events.push('shutter'),
+    beforeOpen: opts.beforeOpen ? () => opts.beforeOpen?.(cam) : undefined,
     onOpen: (open) => {
       events.push(`onOpen:${open}`);
       opts.onOpen?.(open);
@@ -129,6 +130,7 @@ function makeFlow(opts: { lv?: number; canShoot?: () => boolean; capture?: () =>
   return {
     dom,
     flow,
+    cam,
     journal,
     toasts,
     events,
@@ -274,4 +276,45 @@ describe('PhotoFlow 상태 기계와 오류 처리', () => {
     await flush();
     expect(ctx2.toasts).toEqual([PHOTO_T.captureFail]);
   });
+});
+
+it('관측을 실제로 열 때만 일반 시야각을 복구하고, 배치보다 먼저 복귀 처리를 요청한다', async () => {
+  const hooks = vi.fn();
+  const { flow, dom, cam } = makeFlow({
+    who: () => ({ x: 13.9, z: 0 }),
+    beforeOpen: (camera) => hooks(camera.fov),
+  });
+  try {
+    cam.fov = 60;
+    flow.doShot();
+    expect(flow.isOpen).toBe(true);
+    expect(hooks).toHaveBeenCalledTimes(1);
+    expect(hooks).toHaveBeenLastCalledWith(60); // 첫 관측 배치가 시야각을 바꾸기 전
+    flow.close();
+    expect(cam.fov).toBe(55);
+  } finally {
+    flow.close();
+    dom.restore();
+  }
+  const far = makeFlow({ who: () => ({ x: 14, z: 0 }), beforeOpen: () => hooks() });
+  try {
+    far.cam.fov = 60;
+    far.flow.doShot();
+    await flush();
+    expect(far.flow.isOpen).toBe(false);
+    expect(hooks).toHaveBeenCalledTimes(1);
+    expect(far.cam.fov).toBe(60);
+  } finally {
+    far.flow.close();
+    far.dom.restore();
+  }
+  const blocked = makeFlow({ canShoot: () => false, beforeOpen: () => hooks() });
+  try {
+    blocked.flow.doShot();
+    expect(blocked.flow.isOpen).toBe(false);
+    expect(hooks).toHaveBeenCalledTimes(1);
+  } finally {
+    blocked.flow.close();
+    blocked.dom.restore();
+  }
 });

@@ -147,3 +147,18 @@ describe('권역별 안내 글(guideTextOf)', () => {
     expect(GUIDE_TEXT.next.msg).toContain('목섬 바닷길');
   });
 });
+
+describe('쾌속정 안내', () => {
+  it('앞선 다음 목표를 실제로 보여 준 뒤 안전한 바다에서만 한번 안내한다', () => {
+    const g = new Guide();
+    expect(g.next(obs({ canTrySpeedboat: true }))).toBeNull();
+    g.mark('next');
+    expect(g.next(obs({ canTrySpeedboat: true, busy: true }))).toBeNull();
+    expect(g.next(obs({ canTrySpeedboat: true, mode: 'walk' }))).toBeNull();
+    expect(g.next(obs({ canTrySpeedboat: false }))).toBeNull();
+    expect(g.next(obs({ canTrySpeedboat: true }))).toBe('speedboat');
+    expect(g.next(obs({ canTrySpeedboat: true }))).toBe('speedboat');
+    g.mark('speedboat');
+    expect(g.next(obs({ canTrySpeedboat: true }))).toBeNull();
+  });
+});

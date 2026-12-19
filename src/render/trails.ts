@@ -2,11 +2,12 @@ import * as THREE from 'three';
 import { surfaceHeight } from './coastal-grid';
 import { WALK } from '../play/walk';
 import { NOISE } from './shaders';
+import type { BoatVisualState } from './actors';
 
 type Point = { x: number; z: number };
 type Height = (x: number, z: number) => number;
 type Step = Point & { y: number; h: number; side: number; born: number; splash: number };
-type Crest = Point & { dx: number; dz: number; strength: number; born: number };
+type Crest = Point & { dx: number; dz: number; strength: number; born: number; widthScale: number };
 
 // 수면의 흔적은 물을 그린 뒤, 땅에 남는 흔적은 물을 그리기 전에 그린다.
 // 모든 발자국·물보라는 작은 사각형에 그린다. 물방울만 카메라를 향한다.
@@ -125,6 +126,7 @@ class Strip {
 const STEP_LIMIT = 34;
 const CREST_LIMIT = 84;
 const DROPS = 6;
+const FOIL_DROPS = 24; // 발자국이 아직 남아 있어도 같은 묶음에 담는다.
 const wakeLife = 2.8;
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
 
@@ -155,7 +157,7 @@ export class Trails {
       uniforms: { lightLevel: light, flow: { value: 0 } },
     });
     this.sand = new Strip(this.material, STEP_LIMIT + 1, 1);
-    this.spray = new Strip(this.material, STEP_LIMIT * (1 + DROPS) + 1, 4);
+    this.spray = new Strip(this.material, STEP_LIMIT * (1 + DROPS) + 1 + FOIL_DROPS, 4);
     this.wake = new Strip(this.material, CREST_LIMIT, 3, true);
     this.group.name = 'tidal-trails';
     this.group.add(this.sand.mesh, this.spray.mesh, this.wake.mesh);
@@ -179,13 +181,14 @@ export class Trails {
     this.wake.finish(true);
   }
 
-  update(dt: number, time: number, tide: number, calm: boolean, boat: Point & { h: number }, person: Point, walking: boolean, heightAt: Height) {
+  update(dt: number, time: number, tide: number, calm: boolean, boat: Point & { h: number }, person: Point, walking: boolean, heightAt: Height, visual?: BoatVisualState) {
     this.sample = heightAt;
     this.material.uniforms.flow.value = time * (calm ? .25 : 1);
     const p = walking ? person : boat;
     const mx = p.x - this.prevX, mz = p.z - this.prevZ, distance = Math.hypot(mx, mz);
+    const maxSpeed = !walking && visual ? 27 : 13;
     if (this.prevMode !== null && (Math.abs(tide - this.prevTide) > .3 ||
-        (this.prevMode === walking && distance > Math.max(1, dt * 13)))) this.clear();
+        (this.prevMode === walking && (distance > Math.max(1, dt * maxSpeed) || distance >= 50)))) this.clear();
     if (this.prevMode !== walking) {
       this.stepPhase = .5;
       this.crests.length = 0;
@@ -213,10 +216,30 @@ export class Trails {
         this.bearing = sign;
         const dx = sign * fx, dz = sign * fz;
         const x = p.x + dx * 1.55, z = p.z + dz * 1.55;
+        const strength = clamp(distance / dt / 6.5);
+        const widthScale = 1 + .5 * clamp(visual?.mix ?? 0);
+        const speed = Math.abs(visual?.v ?? distance / dt);
+        const spacing = visual ? Math.max(.32, speed * .035) : .32;
         const last = this.crests.at(-1);
-        if (!last || Math.hypot(x - last.x, z - last.z) > .32) {
-          if (this.crests.length >= CREST_LIMIT) this.crests.shift();
-          this.crests.push({ x, z, dx, dz, born: time, strength: clamp(distance / dt / 6.5) });
+        if (!last) {
+          this.pushCrest({ x, z, dx, dz, born: time, strength, widthScale });
+        } else {
+          const gap = Math.hypot(x - last.x, z - last.z);
+          if (!visual && gap > spacing) {
+            this.pushCrest({ x, z, dx, dz, born: time, strength, widthScale });
+          } else if (visual && gap >= spacing) {
+            // 낮은 프레임률이라도 한 장의 실제 이동을 여러 물마루로 잇는다.
+            const n = Math.min(CREST_LIMIT, Math.floor(gap / spacing));
+            for (let i = 1; i <= n; i++) {
+              const along = gap * i / n;
+              const k = along / gap;
+              this.pushCrest({
+                x: last.x + (x - last.x) * k, z: last.z + (z - last.z) * k, dx, dz,
+                born: Math.max(last.born, time - (gap - along) / Math.max(.36, speed)),
+                strength, widthScale,
+              });
+            }
+          }
         }
       }
     }
@@ -229,13 +252,42 @@ export class Trails {
       this.sand.quad(SHADOW, p.x, 0, p.z, 0, .55, .55, .42, 1, this.displayedHeight);
     }
     if (tide > heightAt(boat.x, boat.z)) {
-      this.spray.quad(HULL, boat.x, tide + .005, boat.z, boat.h, 1.68, 3.86, .46);
+      const mix = clamp(visual?.mix ?? 0);
+      this.spray.quad(HULL, boat.x, tide + .005, boat.z, boat.h, 1.68 * (1 - .3 * mix), 3.86, .46 * (1 - .55 * mix));
+      if (!walking && !calm && visual && !visual.lowEffects) this.drawFoilSpray(time, tide, boat, visual);
     }
     this.drawSteps(time, tide, calm);
     this.drawWake(time, tide, calm);
     this.sand.finish();
     this.spray.finish();
     this.wake.finish(true);
+  }
+
+  private pushCrest(crest: Crest) {
+    if (this.crests.length >= CREST_LIMIT) this.crests.shift();
+    this.crests.push(crest);
+  }
+
+  /** 양옆 수중 날개에서 퍼지는 작은 물방울. 기존 물보라 한 묶음으로 그린다. */
+  private drawFoilSpray(time: number, tide: number, boat: Point & { h: number }, visual: BoatVisualState) {
+    const poseTime = visual.p * 2.6;
+    const unfolding = clamp(Math.min((poseTime - 1) / .15, (1.8 - poseTime) / .15));
+    const speed = clamp(visual.v / 16.8);
+    const strength = Math.max(.3 * unfolding, clamp(visual.mix) * speed);
+    if (strength <= .01) return;
+    const dx = Math.sin(boat.h), dz = Math.cos(boat.h);
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < FOIL_DROPS / 2; i++) {
+        const age = (time * 2.9 + i / (FOIL_DROPS / 2) + .19 * side + 1) % 1;
+        const out = side * (1.18 + age * (1 + .8 * strength));
+        const back = .45 + age * (.7 + 2.2 * speed);
+        const x = boat.x + dz * out - dx * back;
+        const z = boat.z - dx * out - dz * back;
+        const y = tide + .04 + (.22 + .78 * strength) * 4 * age * (1 - age);
+        const alpha = strength * .88 * (1 - age);
+        this.spray.quad(DROP, x, y, z, 0, 0, 0, alpha);
+      }
+    }
   }
 
   private drawSteps(time: number, tide: number, calm: boolean) {
@@ -264,10 +316,10 @@ export class Trails {
     while (this.crests.length && time - this.crests[0].born >= wakeLife) this.crests.shift();
     for (let i = 0; i < this.crests.length; i++) {
       const s = this.crests[i], age = time - s.born;
-      const width = .84 + age * (.59 + 1.01 * s.strength);
+      const width = (.84 + age * (.59 + 1.01 * s.strength)) * s.widthScale;
       const opacity = s.strength * (calm ? .32 : .84) * clamp(age * 7) * (1 - age / wakeLife) * Math.min(1, i / 3);
       for (let side = -1; side <= 1; side += 2) {
-        const d = (width + .85) * side;
+        const d = (width + .85 * s.widthScale) * side;
         this.wake.vertex(s.x + s.dz * d, tide + .012, s.z - s.dx * d, d, width, opacity, WAKE);
       }
     }

@@ -77,7 +77,7 @@ async function tideAt(page: Page, off: number): Promise<number> {
 }
 
 /** 안내 말풍선에 text가 뜰 때까지 기다린다. 다른 알림이 떠 있으면 거둬서 안내가 나올 자리를 만든다. */
-async function expectGuide(page: Page, text: string, timeout = 15_000): Promise<void> {
+async function expectGuide(page: Page, text: string, timeout = process.env.PW_SWIFTSHADER === '1' ? 60_000 : 15_000): Promise<void> {
   await expect
     .poll(
       () =>

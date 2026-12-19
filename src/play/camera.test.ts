@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CAM, CameraRig, camFloor, clampPitch, followPose, widen } from './camera';
+import { CAM, CameraRig, boatFov, camFloor, clampPitch, followPose, widen } from './camera';
 
 const flat = () => 0;
 
@@ -26,6 +26,29 @@ describe('따라가는 카메라', () => {
     expect(p.pz).toBeCloseTo(-40);
     expect(p.py).toBeCloseTo(45.2);
     expect(p.lz).toBeCloseTo(10);
+  });
+
+  it('쾌속정 가까이 보기의 거리·높이·앞쪽 주시는 성능 섞임으로 이어진다', () => {
+    const t = { x: 0, z: 0, y: 0, yaw: 0 };
+    const pose = (mix: number) => followPose(t, false, false, 0, flat, 0, 16 / 9, mix);
+    expect(pose(0)).toEqual(followPose(t, false, false, 0, flat, 0));
+    expect(pose(.5).pz).toBeCloseTo(-14.9);
+    expect(pose(.5).py).toBeCloseTo(6.7);
+    expect(pose(.5).lz).toBeCloseTo(5);
+    expect(pose(1).pz).toBeCloseTo(-16.8);
+    expect(pose(1).py).toBeCloseTo(7);
+    expect(pose(1).lz).toBeCloseTo(6);
+    expect(followPose(t, false, true, 0, flat, 0, 1, 1)).toEqual(followPose(t, false, true, 0, flat, 0, 1));
+    expect(followPose(t, true, false, 0, flat, 0, 1, 1)).toEqual(followPose(t, true, false, 0, flat, 0, 1));
+  });
+
+  it('가까이 보기의 쾌속정 시야각은 속력과 성능에 따라 최대 60°까지 바뀐다', () => {
+    expect(boatFov(1, 16.8, false, false)).toBe(60);
+    expect(boatFov(.5, 8.4, false, false)).toBeCloseTo(56.25);
+    expect(boatFov(1, 0, false, false)).toBe(55);
+    expect(boatFov(1, -4, false, false)).toBe(55);
+    expect(boatFov(1, 16.8, true, false)).toBe(55);
+    expect(boatFov(1, 16.8, false, true)).toBe(55);
   });
 
   it('걸을 때는 더 가깝고 낮다(6.4 m 뒤, 2.6 m 위, 눈높이 1.3 m)', () => {

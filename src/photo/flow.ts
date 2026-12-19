@@ -41,6 +41,8 @@ export interface FlowDeps {
   /** 찰칵 소리(없으면 짧은 알림음으로 대신) */
   shutter?: () => void;
   /** 사진기가 열리고 닫힐 때(배와 사람을 감추고 HUD를 정리하는 일은 바깥에서) */
+  /** 관측 사진기를 처음 배치하기 전에 모양·일반 시야각을 되돌린다. */
+  beforeOpen?: () => void;
   onOpen: (open: boolean) => void;
   /** 60장 가득 참 확인 창이 열리고 닫힐 때 */
   onFull?: (open: boolean) => void;
@@ -130,6 +132,9 @@ export class PhotoFlow {
 
   private open(sp: ObsSpot): void {
     this.cancelPendingJournal();
+    this.d.beforeOpen?.();
+    this.d.camera.fov = this.baseFov;
+    this.d.camera.updateProjectionMatrix();
     this.spot = sp;
     this.ghostOn = true;
     this.kind = this.kindNow();

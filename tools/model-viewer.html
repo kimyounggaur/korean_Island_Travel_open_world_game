@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>인천 섬항해록 · 모형 도감</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f6f3eb;color:#154347;font:15px/1.5 system-ui,sans-serif;word-break:keep-all}main{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto}header,footer,nav{display:flex;gap:9px;align-items:center;flex-wrap:wrap}header,footer{padding:17px 4vw}header{border-bottom:1px solid #d4d4c7}footer{border-top:1px solid #d4d4c7;justify-content:center}h1{font:700 21px serif;margin:0 auto 0 0}h1 span{color:#b1562e}select,button{font:inherit;color:inherit;background:transparent;border:1px solid #b5c6ba;padding:9px 15px;border-radius:8px;cursor:pointer}button:hover,select:hover{background:#e0e9e1}button[aria-pressed=true]{background:#185553;color:white}section{position:relative;overflow:hidden;min-height:0}canvas{display:block;height:100%;width:100%;cursor:grab;touch-action:none}canvas:active{cursor:grabbing}output,small{position:absolute;left:4vw;pointer-events:none}output{top:16px;font-variant-numeric:tabular-nums}small{bottom:12px;color:#526965}label{display:flex;align-items:center;gap:8px}label[hidden]{display:none}
+*{box-sizing:border-box}body{margin:0;background:#f6f3eb;color:#154347;font:15px/1.5 system-ui,sans-serif;word-break:keep-all}main{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto}header,footer,nav{display:flex;gap:9px;align-items:center;flex-wrap:wrap}header,footer{padding:17px 4vw}header{border-bottom:1px solid #d4d4c7}footer{border-top:1px solid #d4d4c7;justify-content:center}h1{font:700 21px serif;margin:0 auto 0 0}h1 span{color:#b1562e}select,button{font:inherit;color:inherit;background:transparent;border:1px solid #b5c6ba;padding:9px 15px;border-radius:8px;cursor:pointer}button:hover,select:hover{background:#e0e9e1}button[aria-pressed=true]{background:#185553;color:white}section{position:relative;overflow:hidden;min-height:0}canvas{display:block;height:100%;width:100%;cursor:grab;touch-action:none}canvas:active{cursor:grabbing}output,small{position:absolute;left:4vw;pointer-events:none}output{top:16px;font-variant-numeric:tabular-nums}small{bottom:12px;color:#526965}label{display:flex;align-items:center;gap:8px}label[hidden],.formtools[hidden],button[hidden]{display:none}.formtools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:center}.formtools input{width:min(180px,45vw);accent-color:#185553}.formtools span{font-variant-numeric:tabular-nums;min-width:5.4em}
 @media(max-width:760px){header,footer{padding:8px 3vw;gap:5px}h1{font-size:17px;width:100%}button,select{font-size:14px;padding:6px 9px}label{font-size:13px}nav{gap:4px;justify-content:center}small,output{font-size:12px}}
 @media(max-height:500px){h1{display:none}small{display:none}header{justify-content:center}}
 </style>
@@ -27,6 +27,14 @@
 </nav>
 <button id="spin" aria-pressed="false">자동 회전</button>
 <button id="pause" hidden aria-pressed="false">동작 멈춤</button>
+<div class="formtools" id="transform-controls" hidden>
+<label for="transform-progress">변신 자세</label>
+<input id="transform-progress" type="range" min="0" max="1" step="0.001" value="0">
+<span id="transform-time">0.00 / 2.6초</span>
+<button id="transform-start">탐사선</button>
+<button id="transform-end">쾌속정</button>
+<button id="transform-reverse" aria-pressed="false">역방향</button>
+</div>
 </footer></main>
 <script type="module" src="./model-viewer.ts"></script>
 </body></html>

@@ -63,6 +63,8 @@ export interface InputHandlers {
   view?: () => void;
   /** F: 사진(단계 7) */
   shot?: () => void;
+  /** T: 탐사선과 쾌속정 사이 변화 */
+  form?: () => void;
   /** J: 항해록(단계 8) */
   journal?: () => void;
   /** C: 섬 카드(단계 9) */
@@ -161,7 +163,7 @@ export class PlayInput {
     addEventListener(
       'keydown',
       (e) => {
-        if (e.target instanceof Element && e.target.closest('input,textarea,select')) return;
+        if (e.isComposing || (e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))) return;
         if (e.code === 'Escape') {
           this.handlers.escape?.();
           return;
@@ -194,7 +196,12 @@ export class PlayInput {
           if ([...UP, ...DOWN, ...LEFT, ...RIGHT].includes(e.code)) this.keys.add(e.code);
           return;
         }
-        if (e.code === 'KeyE') this.handlers.act?.();
+        if (e.code === 'KeyT') {
+          if (!e.shiftKey && this.handlers.form) {
+            e.preventDefault();
+            this.handlers.form();
+          }
+        } else if (e.code === 'KeyE') this.handlers.act?.();
         else if (e.code === 'KeyF') this.handlers.shot?.();
         else if (e.code === 'KeyV') this.handlers.view?.();
         else if (e.code === 'KeyJ') this.handlers.journal?.();

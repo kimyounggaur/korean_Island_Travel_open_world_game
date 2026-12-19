@@ -26,9 +26,10 @@ export default defineConfig({
     timeout: 120_000,
   },
   projects: [
+    // CPU 소프트웨어 렌더러는 폰의 CSS 화면 크기는 유지하고 DPR만 1로 낮춰 시간 초과를 줄인다. 실제 기기 성능 측정은 아니다.
     { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
-    { name: 'phone', use: { ...devices['Pixel 7'] } },
+    { name: 'phone', use: { ...devices['Pixel 7'], ...(soft ? { deviceScaleFactor: 1 } : {}) } },
     // 폰 가로: 브라우저 주소창을 뺀 863×360(세로 방향보다 훨씬 낮아서 겹침이 가장 먼저 드러나는 화면)
-    { name: 'phone-landscape', use: { ...devices['Pixel 7 landscape'] } },
+    { name: 'phone-landscape', use: { ...devices['Pixel 7 landscape'], ...(soft ? { deviceScaleFactor: 1 } : {}) } },
   ],
 });

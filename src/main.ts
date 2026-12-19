@@ -10,7 +10,7 @@ import { layoutMsgs, watchMsgsLayout } from './ui/layout';
 import { IslandLabels, shelterLabelSpecs, type LabelSpec } from './ui/labels';
 import { headingFromBearing, isNoLanding, loadPlaces, nearestCard, toGamePlaces, type CardZone, type Places } from './world/places';
 import { planPier, planTrees } from './world/props-plan';
-import { Actors, type MarkerSpec } from './render/actors';
+import { Actors, type BoatVisualState, type MarkerSpec } from './render/actors';
 import { loadModels, type ModelId } from './render/model-library';
 import { coastalPlan } from './world/coastal-plan';
 import { HARBOR, makeHarbor } from './world/harbor';
@@ -23,7 +23,7 @@ import { BOAT_LIMIT_FRAC, PlaySession, type Start } from './play/session';
 import { PlayInput } from './play/input';
 import { Lever, formatKnots } from './play/lever';
 import { LeverNotice } from './play/lever-notice';
-import { CameraRig, camFloor, followPose } from './play/camera';
+import { CameraRig, boatFov, camFloor, followPose } from './play/camera';
 import { findDeep } from './play/boat';
 import { Track } from './play/track';
 import { StampBook } from './journal/stamps';
@@ -52,10 +52,15 @@ import { MINI } from './ui/mini-map-view';
 import { GameAudio, onFirstGesture } from './audio/audio';
 import { shoreDistance, waveGain } from './audio/synth';
 import { SettingsStore, deviceStore, effectiveCalm, watchReducedMotion } from './settings/settings';
-import { HELM_T, HUD_T, INC_T, SET_T, SYS_T } from './ui/texts';
+import { FORM_T, HELM_T, HUD_T, INC_T, SET_T, SYS_T } from './ui/texts';
 import { FpsMeter } from './ui/perf-meter';
 import { Rollbook } from './ui/rollbook';
 import { UnifiedSearch } from './ui/search';
+import { puldeungSlowZone } from './play/slow-zone';
+import type { FormReason } from './play/form';
+
+/** 운영에서 쾌속정 변신을 켠다. 필요할 때 빌드 설정으로 끌 수 있고 시험 통로는 DEV에서만 남는다. */
+const FORM_ENABLED = import.meta.env.DEV || import.meta.env.VITE_SPEEDBOAT !== '0';
 
 /** 단계 2에서 만드는 물때 파일(src/data/tide.json). 없으면 0단계 시안의 2성분 모형을 쓴다. */
 const tideFiles = import.meta.glob<TideFile>('./data/tide.json', { eager: true, import: 'default' });
@@ -398,6 +403,7 @@ function syncGuide(): void {
   const spot = obsSpots[0]?.id;
   const pr = spot ? journal.pair(spot) : { low: null, high: null };
   const busy = photo.isOpen || p.missedOpen || p.warnOn || clock.skipping || !!document.querySelector('.sheet.open') || $('start').classList.contains('on');
+  const canTrySpeedboat = p.formEnabled && !p.formUsed && guide.has('next') && !guide.has('speedboat') && p.canTransform().ok;
   const id = guide.next({
     elapsed: guideT,
     mode: p.mode,
@@ -409,6 +415,7 @@ function syncGuide(): void {
     lowShot: !!pr.low,
     highShot: !!pr.high,
     pairDone: stamps.all().some((x) => x.id.startsWith('pair-')),
+    canTrySpeedboat,
     busy,
   });
   const line = id ? guideTextOf(region?.guide, id) : null;
@@ -484,6 +491,7 @@ function applyStart(): void {
   hud.setPlaying(true);
   sea.camera.clearViewOffset();
   syncLocks();
+  syncButtons();
   rig.snap();
   if (pendingNotice) {
     toaster.show(pendingNotice, 6);
@@ -512,7 +520,8 @@ function syncHelm(refreshSpeed = false): void {
   const showing = visible && !helm.classList.contains('on');
   const focused = helm.contains(document.activeElement);
   helm.classList.toggle('on', visible);
-  const help = leverMode() ? HUD_T.keysLever : HUD_T.keys;
+  const baseHelp = leverMode() ? HUD_T.keysLever : HUD_T.keys;
+  const help = FORM_ENABLED ? `${baseHelp} · ${FORM_T.key}` : baseHelp;
   if ($('keys').textContent !== help) $('keys').textContent = help;
   helm.inert = !canOperateLever();
   // 바깥 시험 통로에서 직접 모드를 바꾼 경우도 중립을 지킨다.
@@ -552,6 +561,14 @@ function syncButtons(): void {
   const k = play.evalAct();
   hud.setAct(play.actLabel(k), !!k);
   hud.setShot(!!photo?.near());
+  if (play.formEnabled) {
+    const f = play.form;
+    const toSpeedboat = !(f.dir === 1 || f.p >= 1 && f.dir === 0);
+    const decision = toSpeedboat ? play.canTransform() : { ok: true as const };
+    const reason = play.uiLock || play.missedOpen || clock.skipping ? FORM_T.reasons.locked
+      : decision.ok ? null : FORM_T.reasons[decision.reason];
+    hud.setForm(true, toSpeedboat, reason);
+  }
   ($('skLow') as HTMLButtonElement).disabled = ($('skHigh') as HTMLButtonElement).disabled = clock.skipping;
   syncHelm(true);
 }
@@ -570,6 +587,25 @@ function doAct(): void {
   syncButtons();
 }
 
+function doForm(): void {
+  if (!FORM_ENABLED || !started || !play || input.locked || input.sheetOpen || photo?.isOpen || photo?.fullAsking) return;
+  play.requestForm();
+  syncButtons();
+}
+
+function formNotice(reason: FormReason, automatic: boolean): void {
+  if (!play || play.warnOn || play.missedOpen) return;
+  const returned = FORM_T.returned as Partial<Record<FormReason, string>>;
+  toaster.show(automatic ? returned[reason] ?? FORM_T.returned.shallow : FORM_T.reasons[reason]);
+}
+
+/** 사진기가 열리기 전과 일반 시점에서만 게임 시야각을 정한다. */
+function setGameFov(fov: number): void {
+  if (sea.camera.fov === fov) return;
+  sea.camera.fov = fov;
+  sea.camera.updateProjectionMatrix();
+}
+
 function toggleView(): void {
   if (!started || photo?.isOpen) return;
   high = !high;
@@ -580,14 +616,17 @@ function skipTo(kind: 'low' | 'high'): void {
   const to = nextExtreme(model, clock.t, kind);
   if (to === null) return;
   if (play && !play.trySkip(to)) return;
+  play?.resetForm();
   clock.skipTo(to);
   if (clock.skipping && leverMode()) {
     input.releaseAll();
     syncHelm();
   }
+  syncButtons();
 }
 
 function wireUi(): void {
+  $('keys').textContent = FORM_ENABLED ? `${HUD_T.keys} · ${FORM_T.key}` : HUD_T.keys;
   search.beforeOpen = () => {
     photo?.cancelPendingJournal(); photo?.close();
     // 지도에서 연 검색은 기존 지도 탭과 시야를 보존한다. dialog가 게임 입력을 차단하고 취소 시 포커스를 되돌린다.
@@ -675,6 +714,7 @@ function wireUi(): void {
     const t = nextSpringNeap(model, clock.t, kind);
     if (t === null) return;
     if (play && !play.trySkip(t, true)) return;
+    play?.resetForm();
     clock.t = t;
     if (leverMode()) input.releaseAll();
     play?.refresh();
@@ -709,6 +749,7 @@ function wireUi(): void {
   });
   hud.onAct(doAct);
   hud.onView(toggleView);
+  hud.onForm(doForm);
   hud.onShot(() => photo?.doShot());
   hud.onRestartFromBoat(() => {
     if (settings.value.lever) input.releaseAll();
@@ -722,6 +763,7 @@ function wireUi(): void {
   input.handlers = {
     act: doAct,
     view: toggleView,
+    form: FORM_ENABLED ? doForm : undefined,
     shot: () => photo?.doShot(),
     journal: toggleJournal,
     card: toggleCard,
@@ -741,19 +783,24 @@ function wireUi(): void {
 function updatePlay(dt: number, lv: number): void {
   const p = play;
   if (!p) return;
+  const raw = photo?.isOpen || photo?.fullAsking || clock.skipping ? { x: 0, y: 0 } : input.read();
+  const useLever = leverMode();
+  const canOperate = canOperateLever();
+  if (!canOperate) neutralLeverIfNeeded();
+  const command = useLever ? (canOperate ? { x: raw.x, y: lever.y() } : { x: 0, y: 0 }) : raw;
   if (started) {
     // 낮은 프레임률에서도 얕은 물을 건너뛰지 않도록 판정은 최대 50 ms씩 나눈다.
     const steps = Math.max(1, Math.ceil(dt / .05));
-    const raw = photo?.isOpen || photo?.fullAsking || clock.skipping ? { x: 0, y: 0 } : input.read();
-    const useLever = leverMode();
-    const canOperate = canOperateLever();
-    if (!canOperate) neutralLeverIfNeeded();
-    const command = useLever ? (canOperate ? { x: raw.x, y: lever.y() } : { x: 0, y: 0 }) : raw;
+    const wasDir = p.form.dir;
     for (let i = 0; i < steps; i++) p.update(dt / steps, command, input.camYaw);
     track.record(p.at.x, p.at.z);
+    if (p.formEnabled && p.form.dir !== wasDir) syncButtons();
   }
   const b = p.boat;
-  const by = actors.placeBoat(b.x, b.z, b.h, lv, heightAtFn(b.x, b.z), simT);
+  const visual: BoatVisualState | undefined = p.formEnabled
+    ? { p: p.form.p, mix: p.formMix, v: b.v, steer: command.x }
+    : undefined;
+  const by = actors.placeBoat(b.x, b.z, b.h, lv, heightAtFn(b.x, b.z), simT, visual);
   actors.setPersonVisible(p.mode === 'walk');
   const py = actors.placePerson(p.pl.x, p.pl.z, p.plAngle, lv, surfaceAt(p.pl.x, p.pl.z));
   actors.floatMarkers(lv, simT);
@@ -769,20 +816,25 @@ function updatePlay(dt: number, lv: number): void {
     sea.setShadowFocus(null);
     return;
   }
-  trails.update(dt, simT, lv, actors.calm, b, p.pl, p.mode === 'walk', heightAtFn);
+  trails.update(dt, simT, lv, actors.calm, b, p.pl, p.mode === 'walk', heightAtFn, visual);
   if (photo?.applyCamera(sea.camera, lv)) {
     sea.setShadowFocus(null);
     return;
   }
   const walking = p.mode === 'walk';
-  const target = walking ? { x: p.pl.x, z: p.pl.z, y: py, yaw: p.pl.yaw + input.camYaw } : { x: b.x, z: b.z, y: by, yaw: b.h + input.camYaw };
+  const mix = visual?.mix ?? 0;
+  const calm = effectiveCalm(settings.value, osReduceMotion);
+  const cameraMix = walking || high || calm ? 0 : mix;
+  const cameraY = high || calm ? by - 0.35 * mix : by;
+  if (p.formEnabled && !photo?.isOpen) setGameFov(walking ? 55 : boatFov(mix, b.v, high, calm));
+  const target = walking ? { x: p.pl.x, z: p.pl.z, y: py, yaw: p.pl.yaw + input.camYaw } : { x: b.x, z: b.z, y: cameraY, yaw: b.h + input.camYaw };
   const pose = rig.update(
     dt,
-    followPose(target, walking, high, input.camPitch, heightAtFn, lv, innerWidth / innerHeight),
+    followPose(target, walking, high, input.camPitch, heightAtFn, lv, innerWidth / innerHeight, cameraMix),
     camFloor(heightAtFn, lv),
   );
   // 그림자는 카메라가 아니라 지금 놀고 있는 몸 둘레에 드리운다(높이 보기에서도 배와 사람 그림자가 보이게)
-  sea.setShadowFocus({ x: target.x, y: target.y, z: target.z });
+  sea.setShadowFocus({ x: target.x, y: walking ? py : by, z: target.z });
   sea.camera.position.set(pose.px, pose.py, pose.pz);
   sea.camera.lookAt(pose.lx, pose.ly, pose.lz);
 }
@@ -796,7 +848,10 @@ function syncWaves(): void {
 
 function frame(dt: number): void {
   // 읽는 사이에 물때가 바뀌거나 배가 표류하지 않도록 게임 전체를 잠시 멈춘다.
-  if (rollbook.isOpen || search.isOpen) return;
+  if (rollbook.isOpen || search.isOpen) {
+    if (FORM_ENABLED) audio.setSpeedboat(0, 0);
+    return;
+  }
   if (started) {
     clock.advance(dt);
     guideT += dt;
@@ -805,6 +860,10 @@ function frame(dt: number): void {
   const t = clock.t;
   const lv = level(model, t);
   updatePlay(dt, lv);
+  if (FORM_ENABLED) {
+    const speedSound = started && play?.mode === 'boat' && !clock.skipping && !photo?.isOpen && !photo?.fullAsking && !play.missedOpen;
+    audio.setSpeedboat(speedSound ? play!.formMix : 0, speedSound ? Math.max(0, Math.min(1, play!.boat.v / 16.8)) : 0);
+  }
   if (started && play && chartVisits) {
     const at = play.at;
     chartVisits.update({ mode: play.mode, x: at.x, z: at.z, lv: play.lv, clock: clock.clockText(), blocked: clock.skipping || play.missedOpen });
@@ -1020,6 +1079,8 @@ async function init(): Promise<void> {
     clock,
     heightAt: playH,
     size: hf.size,
+    formEnabled: FORM_ENABLED,
+    slowZone: FORM_ENABLED ? puldeungSlowZone(region?.id ?? null, bar, hAt) : undefined,
     bar: bar ? { x: bar.x, z: bar.z, crest: bar.crest } : null,
     road: road ? { x: road.x, z: road.z, crest: road.crest } : null,
     noLanding: harbor.empty ? (x, z) => isNoLanding(gp?.noLanding, x, z) : (x, z) => isNoLanding(gp?.noLanding, x, z) || harbor.keepOut(x, z),
@@ -1031,6 +1092,8 @@ async function init(): Promise<void> {
     events: {
       toast: (msg, sec) => toaster.show(msg, sec),
       tone,
+      formNotice,
+      formBeat: (kind) => audio.formBeat(kind),
       warn: (html) => {
         hud.showWarn(html);
         if (html) {
@@ -1068,6 +1131,10 @@ async function init(): Promise<void> {
     shutter: () => {
       actors.poseForPhoto();
       audio.shutter();
+    },
+    beforeOpen: () => {
+      pl.resetForm();
+      setGameFov(55);
     },
     onOpen: (open) => {
       if (open && leverMode()) input.releaseAll();

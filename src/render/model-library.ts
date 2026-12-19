@@ -139,6 +139,47 @@ export class MovingModel {
   }
 }
 
+/** 변신은 화면 시간과 별개로 운항 상태가 정한 자세를 그대로 찾는다. */
+export class BoatFormPose {
+  private readonly mixer: THREE.AnimationMixer;
+  private readonly action: THREE.AnimationAction;
+  private readonly survey: THREE.Object3D | undefined;
+  private readonly hydrofoil: THREE.Object3D | undefined;
+  private previous = NaN;
+
+  constructor(root: THREE.Object3D, clip: THREE.AnimationClip) {
+    this.mixer = new THREE.AnimationMixer(root);
+    this.action = this.mixer.clipAction(clip);
+    this.action.setLoop(THREE.LoopOnce, 1).clampWhenFinished = true;
+    this.action.play();
+    this.action.paused = true;
+    this.survey = root.getObjectByName('Survey2');
+    this.hydrofoil = root.getObjectByName('Hydrofoil2');
+  }
+
+  /** 모든 LOD의 트랙을 같이 평가한다. 같은 시각에는 다시 계산하지 않는다. */
+  setProgress(p: number, calm = false): boolean {
+    const pose = calm ? Number(p > .5) : THREE.MathUtils.clamp(p, 0, 1);
+    if (pose === this.previous) return false;
+    this.previous = pose;
+    this.action.time = pose * this.action.getClip().duration;
+    this.mixer.update(0);
+    if (this.survey && this.hydrofoil) {
+      this.survey.visible = pose < .69;
+      this.hydrofoil.visible = !this.survey.visible;
+      // GLB STEP 키 시각은 Float32라 정확히 .69에서 아주 작게 어긋날 수 있다.
+      // 실루엣 자체의 배율은 1로 두고 화면에서는 가시성으로 하나만 고른다.
+      (this.survey.visible ? this.survey : this.hydrofoil).scale.setScalar(1);
+    }
+    return true;
+  }
+
+  dispose() {
+    this.mixer.stopAllAction();
+    this.mixer.uncacheRoot(this.mixer.getRoot());
+  }
+}
+
 export class WalkerAnimation {
   private readonly mixer: THREE.AnimationMixer;
   private readonly actions: Record<string, THREE.AnimationAction> = {};

@@ -3,6 +3,7 @@
  * 수치와 방식은 0단계 시안(docs/prototype/물때시안.html)과 같다.
  */
 import { BOAT_T } from '../ui/texts';
+import { FORM } from './form';
 
 export const TAU = Math.PI * 2;
 
@@ -74,6 +75,13 @@ export const isGrounded = (depth: number): boolean => depth < DRAFT * BOAT.groun
 export interface BoatStepResult {
   /** 얕은 곳에 닿아 튕겼다 */
   bounced: boolean;
+  /** 튕기기 직전 속도의 크기. 검증용 (튕긴 뒤에는 −0.25배가 되어 접근 속도를 알 수 없다). */
+  approachSpeed?: number;
+}
+
+export interface BoatPerformance {
+  mix: number;
+  forwardCap: number;
 }
 
 /**
@@ -81,7 +89,7 @@ export interface BoatStepResult {
  * 밀어내는 중이면 그 움직임만 한다. 얹혀 있으면 움직이지 못한다.
  * limit은 권역 가운데에서 갈 수 있는 거리(m).
  */
-export function stepBoat(b: BoatState, inp: { x: number; y: number }, dt: number, depthAt: DepthFn, limit: number): BoatStepResult {
+export function stepBoat(b: BoatState, inp: { x: number; y: number }, dt: number, depthAt: DepthFn, limit: number, perf?: BoatPerformance): BoatStepResult {
   const res: BoatStepResult = { bounced: false };
   const wasPushing = b.push !== null;
   if (b.push) {
@@ -94,17 +102,26 @@ export function stepBoat(b: BoatState, inp: { x: number; y: number }, dt: number
   }
   b.grounded = isGrounded(depthAt(b.x, b.z)) && !b.push;
   if (!b.grounded && !wasPushing) {
-    const acc = inp.y > 0 ? BOAT.accelFwd * inp.y : BOAT.accelBack * inp.y;
+    const mix = perf?.mix ?? 0;
+    const forward = BOAT.accelFwd + (FORM.forwardAccel - BOAT.accelFwd) * mix;
+    const drag = BOAT.drag + (FORM.drag - BOAT.drag) * mix;
+    const turn = BOAT.turn + (FORM.turn - BOAT.turn) * mix;
+    const acc = inp.y > 0 ? forward * inp.y : BOAT.accelBack * inp.y;
     b.v += acc * dt;
-    b.v -= b.v * BOAT.drag * dt;
-    b.v = Math.max(BOAT.vMin, Math.min(BOAT.vMax, b.v));
-    b.h -= inp.x * BOAT.turn * dt * Math.min(1, Math.abs(b.v) / 2.5 + 0.3) * (b.v < -0.2 ? -1 : 1);
+    b.v -= b.v * drag * dt;
+    // 실제 전개·복귀 중에만 착수 저항을 쓴다. 이전 5인자 호출은 한계까지 그대로다.
+    if (perf && b.v > BOAT.accelFwd / BOAT.drag) {
+      b.v -= (b.v - BOAT.accelFwd / BOAT.drag) * FORM.landingDrag * (1 - mix) * dt;
+    }
+    b.v = Math.max(BOAT.vMin, Math.min(perf?.forwardCap ?? BOAT.vMax, b.v));
+    b.h -= inp.x * turn * dt * Math.min(1, Math.abs(b.v) / 2.5 + 0.3) * (b.v < -0.2 ? -1 : 1);
     const [fx, fz] = fwd(b.h);
     const nx = b.x + fx * b.v * dt;
     const nz = b.z + fz * b.v * dt;
     const curDepth = depthAt(b.x, b.z);
     const nextDepth = depthAt(nx, nz);
     if (nextDepth < DRAFT && nextDepth <= curDepth) {
+      res.approachSpeed = Math.abs(b.v);
       b.v *= BOAT.bounce;
       res.bounced = true;
     } else {

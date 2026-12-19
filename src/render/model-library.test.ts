@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { SIZE_LIMIT_BYTES } from '../../scripts/lib/audit';
 import { detail, MODEL_NAMES } from './model-library';
@@ -10,9 +11,9 @@ interface Model {
   images: { uri?: string; bufferView: number; mimeType: string }[];
   nodes: { name?: string; mesh?: number; children?: number[]; skin?: number }[];
   meshes: { primitives: { indices?: number; attributes: { POSITION: number } }[] }[];
-  accessors: { count: number }[];
+  accessors: { count: number; type?: string; componentType?: number; bufferView?: number; min?: number[]; max?: number[] }[];
   skins: { joints: number[] }[];
-  animations: { name: string; channels: unknown[]; samplers: { input: number }[] }[];
+  animations: { name: string; channels: { sampler: number; target: { node: number; path: string } }[]; samplers: { input: number; output: number; interpolation?: string }[] }[];
 }
 
 // GLB 2.0은 헤더, JSON 청크, 바이너리 청크 순서다. 외부 파일을 참조하면 오프라인에서 깨진다.
@@ -71,6 +72,82 @@ describe('섬항해록 3D 모델', () => {
         expect(clip.channels.length).toBeGreaterThan(0);
         expect(clip.samplers.some(s => model.accessors[s.input].count > 1)).toBe(true);
       }
+    }
+  });
+
+  it.each(['art/masters/coastal_boat.glb', 'public/models/coastal_boat.glb'])('%s는 유일한 마디 이름과 정상적인 2.6초 Transform 클립을 포함한다', path => {
+    const model=readModel(path), bytes=readFileSync(path);
+    const binaryOffset=20+bytes.readUInt32LE(12)+8;
+    const names=model.nodes.map(n=>n.name);
+    expect(new Set(names).size).toBe(names.length);
+    for (const part of ['BowRail','Fender','FenderCover','Mast','CabinTop','Windshield','Roof',
+      'SidePanelL','SidePanelR','Foil','Transom','Thruster','SternRail','BowTip','Pennant']) expect(names).toContain(part+'0');
+    const children=(part:string)=>model.nodes[names.indexOf(part+'0')].children?.map(i=>names[i]);
+    expect(children('CabinTop')).toEqual(expect.arrayContaining(['Roof0','Windshield0']));
+    expect(children('Roof')).toContain('Mast0');
+    expect(children('Mast')).toContain('Pennant0');
+    expect(model.animations.map(a=>a.name)).toEqual(['Transform']);
+    const clip=model.animations[0];
+    const accessed=new Set<string>();
+    function floats(index:number):number[]{
+      const a=model.accessors[index], view=model.bufferViews[a.bufferView!];
+      expect(a.componentType).toBe(5126);
+      const stride=a.type==='VEC4'?4:a.type==='VEC3'?3:1;
+      expect(view.byteLength).toBe(a.count*stride*4);
+      return Array.from({length:a.count*stride},(_,i)=>bytes.readFloatLE(binaryOffset+(view.byteOffset??0)+4*i));
+    }
+    for (const {target,sampler} of clip.channels){
+      const name=names[target.node];
+      expect(name).toBeDefined();
+      expect(name?.startsWith('Pennant')).toBe(false);
+      const key=name+'.'+target.path;
+      expect(accessed.has(key)).toBe(false);accessed.add(key);
+      const sample=clip.samplers[sampler], times=floats(sample.input), values=floats(sample.output);
+      const input=model.accessors[sample.input], output=model.accessors[sample.output];
+      expect(Array.isArray(input.min) && Array.isArray(input.max)).toBe(true);
+      expect(times[0]).toBe(0);
+      expect(times.at(-1)).toBeCloseTo(2.6,5);
+      expect(times.slice(1).every((t,i)=>t>times[i])).toBe(true);
+      expect(output.count).toBe(times.length);
+      expect(values.every(Number.isFinite)).toBe(true);
+      if (target.path==='rotation') for(let i=0;i<values.length;i+=4)
+        expect(Math.hypot(...values.slice(i,i+4))).toBeCloseTo(1,5);
+      if (target.path==='scale') expect(values.every(v=>v>=0)).toBe(true);
+    }
+    for (const key of ['Foil0.translation','BowTip0.translation','CabinTop0.translation','Mast0.rotation','Roof0.translation'])
+      expect(accessed.has(key)).toBe(true);
+    if (path.startsWith('public')){
+      for(const part of ['CabinTop1','Mast1','Foil1','Thruster1','BowTip1','SternRail1']) expect(names).toContain(part);
+      for(const part of ['Survey2','Hydrofoil2']){
+        const c=clip.channels.find(c=>names[c.target.node]===part && c.target.path==='scale')!;
+        const sampler=clip.samplers[c.sampler];
+        expect(sampler.interpolation).toBe('STEP');
+        expect(floats(sampler.input)[1]).toBeCloseTo(.69*2.6,5);
+      }
+    }
+  });
+
+  it('변신 배 모델은 용량과 추가 삼각형 예산을 지키며 생성 명세와 일치한다', () => {
+    const rows=JSON.parse(readFileSync('art/manifest.json','utf8')) as {
+      id:string; master:{ path:string; bytes:number; sha256:string; triangles:number };
+      web:{ path:string; bytes:number; sha256:string; triangles:number[] }
+    }[];
+    const boat=rows.find(r=>r.id==='coastal_boat')!;
+    expect(boat.web.bytes).toBeLessThan(800000);
+    expect(boat.web.bytes-632720).toBeLessThanOrEqual(170000);
+    expect(boat.web.triangles[0]-15602).toBeLessThanOrEqual(3000);
+    for(const record of [boat.master,boat.web]){
+      const bytes=readFileSync(record.path);
+      expect(record.bytes).toBe(bytes.length);
+      expect(record.sha256).toBe(createHash('sha256').update(bytes).digest('hex'));
+      const model=readModel(record.path);
+      function tris(i:number):number {
+        const n=model.nodes[i];
+        return (n.mesh===undefined?0:model.meshes[n.mesh].primitives.reduce((sum,p)=>sum+model.accessors[p.indices??p.attributes.POSITION].count/3,0))+
+          (n.children??[]).reduce((sum,i)=>sum+tris(i),0);
+      }
+      if(Array.isArray(record.triangles)) expect([0,1,2].map(i=>tris(model.nodes.findIndex(n=>n.name==='LOD'+i)))).toEqual(record.triangles);
+      else expect(tris(model.nodes.findIndex(n=>n.name==='Master'))).toBe(record.triangles);
     }
   });
 

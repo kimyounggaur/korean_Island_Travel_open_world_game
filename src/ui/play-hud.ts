@@ -3,11 +3,14 @@
  * 물이 돌아온다는 경고 띠(#warn), 물때 놓침 화면(#missed).
  * 계산은 하지 않는다. 글자와 켜고 끄기만 맡는다.
  */
-import { HUD_T } from './texts';
+import { FORM_T, HUD_T } from './texts';
 export class PlayHud {
   private readonly act = document.getElementById('act') as HTMLButtonElement;
   private readonly viewl = document.getElementById('viewl') as HTMLElement;
   private readonly shot = document.getElementById('shot') as HTMLButtonElement;
+  private readonly form = document.getElementById('form') as HTMLButtonElement;
+  private readonly forml = document.getElementById('forml') as HTMLElement;
+  private readonly formReason = document.getElementById('formReason') as HTMLElement;
   private readonly shotl = document.getElementById('shotl') as HTMLElement;
   private readonly warn = document.getElementById('warn') as HTMLElement;
   private readonly missed = document.getElementById('missed') as HTMLElement;
@@ -38,6 +41,22 @@ export class PlayHud {
   setShot(obs: boolean): void {
     this.shot.classList.toggle('obs', obs);
     this.shotl.textContent = obs ? HUD_T.shotObs : HUD_T.shot;
+  }
+
+  /** 목적지 이름과 지금 누를 수 없는 까닭. aria-disabled여도 누르면 설명을 한다. */
+  setForm(visible: boolean, toSpeedboat: boolean, reason: string | null): void {
+    this.form.hidden = !visible;
+    const label = toSpeedboat ? FORM_T.speedboat : FORM_T.survey;
+    if (this.forml.textContent !== label) this.forml.textContent = label;
+    const aria = toSpeedboat ? FORM_T.toSpeedboat : FORM_T.toSurvey;
+    if (this.form.getAttribute('aria-label') !== aria) this.form.setAttribute('aria-label', aria);
+    const disabled = String(reason !== null);
+    if (this.form.getAttribute('aria-disabled') !== disabled) this.form.setAttribute('aria-disabled', disabled);
+    if (this.formReason.textContent !== (reason ?? '')) this.formReason.textContent = reason ?? '';
+  }
+
+  onForm(f: () => void): void {
+    this.form.addEventListener('click', f);
   }
 
   showWarn(html: string | null): void {

@@ -38,6 +38,12 @@ export const CAM = {
  */
 export const widen = (aspect: number): number => (aspect < 1 ? 1 + (1 - aspect) * 0.55 : 1);
 
+/** 가까이 보기의 쾌속정 시야각. 관측 화면은 별도로 시야각을 관리한다. */
+export function boatFov(mix: number, v: number, high: boolean, calm: boolean): number {
+  if (high || calm) return 55;
+  return 55 + 5 * Math.max(0, Math.min(1, mix)) * Math.max(0, Math.min(1, v / 16.8));
+}
+
 /** 목표를 따라가는 카메라가 있어야 할 자리와 바라볼 자리 */
 export function followPose(
   t: FollowTarget,
@@ -47,18 +53,21 @@ export function followPose(
   heightAt: (x: number, z: number) => number,
   level: number,
   aspect = 16 / 9,
+  mix = 0,
 ): CamPose {
   const c = (walking ? CAM.walk : CAM.boat)[high ? 'high' : 'near'];
+  const blend = walking || high ? 0 : Math.max(0, Math.min(1, mix));
   const w = widen(aspect);
-  const dist = c.dist * w;
+  const dist = (c.dist + 3.8 * blend) * w;
   const ty = t.y + c.lift;
-  const hgt = c.hgt * w + pitch * dist * 0.9;
+  const hgt = (c.hgt + .6 * blend) * w + pitch * dist * 0.9;
   const sx = Math.sin(t.yaw);
   const cz0 = Math.cos(t.yaw);
   const px = t.x - sx * dist;
   const pz = t.z - cz0 * dist;
   const py = Math.max(ty + hgt, heightAt(px, pz) + CAM.aboveGround, level + CAM.aboveWater);
-  return { px, py, pz, lx: t.x + sx * c.look, ly: ty, lz: t.z + cz0 * c.look };
+  const look = c.look + 2 * blend;
+  return { px, py, pz, lx: t.x + sx * look, ly: ty, lz: t.z + cz0 * look };
 }
 
 /** 위아래 둘러보기 각도를 한도 안에 둔다 */

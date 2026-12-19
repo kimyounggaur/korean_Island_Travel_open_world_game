@@ -6,7 +6,7 @@ type Iiv = { ready: boolean; toaster: { show: (m: string, sec?: number) => void 
 type Box = { sel: string; x: number; y: number; w: number; h: number };
 
 /** 놀이 화면에서 겹치면 안 되는 것들. 지금 보이지 않는 것(섬 카드 단추, 컴퓨터에서의 조이스틱 등)은 건너뛴다 */
-const PARTS = ['#tide', '#toast', '#warn', '#bCard', '#bMap', '#bJournal', '#bRollbook', '#bSearch', '#bSettings', '#miniMap', '#stick', '#helm', '#viewb', '#shot', '#act', '#perf'];
+const PARTS = ['#tide', '#toast', '#warn', '#bCard', '#bMap', '#bJournal', '#bRollbook', '#bSearch', '#bSettings', '#miniMap', '#stick', '#helm', '#viewb', '#shot', '#form', '#act', '#perf'];
 
 async function boxes(page: Page): Promise<Box[]> {
   return page.evaluate((sels) => {
@@ -57,7 +57,7 @@ for (const big of [false, true]) for (const lever of [false, true]) {
     const vp = page.viewportSize()!;
     const bs = await boxes(page);
     // 물때 카드·위쪽 단추·아래쪽 단추는 늘 있어야 한다
-    for (const must of ['#tide', '#bMap', '#bJournal', '#bRollbook', '#bSearch', '#bSettings', '#shot', '#act']) expect(bs.map((b) => b.sel), `${must}가 보임`).toContain(must);
+    for (const must of ['#tide', '#bMap', '#bJournal', '#bRollbook', '#bSearch', '#bSettings', '#shot', '#form', '#act']) expect(bs.map((b) => b.sel), `${must}가 보임`).toContain(must);
     if (lever) expect(bs.map((b) => b.sel), '레버 조종대가 보임').toContain('#helm');
     else expect(bs.map((b) => b.sel), '기본 조종에서 숨김').not.toContain('#helm');
     // 화면 높이 480 px 이하(가로 폰)에서는 작은 해도가 숨는다(styles.css)
@@ -104,5 +104,21 @@ for (const big of [false, true]) for (const lever of [false, true]) {
     }
 
     await page.screenshot({ path: `test-results/screens/layout${big ? '-big' : ''}${lever ? '-lever' : ''}-${info.project.name}.png`, scale: 'css' });
+    if (info.project.name === 'phone-landscape' && !big) {
+      // 480px의 양쪽에서 실제 두 버튼의 위치를 확인한다.
+      for (const height of [479, 480]) {
+        await page.setViewportSize({ width: vp.width, height });
+        const [form, act] = await Promise.all([page.locator('#form').boundingBox(), page.locator('#act').boundingBox()]);
+        expect(form).not.toBeNull();
+        expect(act).not.toBeNull();
+        if (height < 480) {
+          expect(form!.x + form!.width).toBeLessThan(act!.x);
+          expect(Math.abs(form!.y + form!.height - act!.y - act!.height)).toBeLessThanOrEqual(1);
+        } else {
+          expect(form!.y + form!.height).toBeLessThan(act!.y);
+        }
+      }
+      await page.setViewportSize(vp);
+    }
   });
 }

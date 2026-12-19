@@ -34,9 +34,9 @@ button:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
 #acts{position:absolute;right:max(14px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));display:grid;gap:10px;justify-items:end}
 #act{min-width:112px;height:64px;padding:0 16px;border-radius:18px;background:var(--coral);color:#2a0d02;font:22px/1 "Do Hyeon",sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.3)}
 #act[disabled]{background:rgba(5,34,42,.55);color:rgba(255,248,234,.45);box-shadow:none;border:1px solid var(--line)}
-#shot,#viewb{height:50px;padding:0 14px;border-radius:14px;background:var(--card);border:1px solid var(--line);font-size:14px;display:inline-flex;align-items:center;gap:8px}
+#shot,#viewb,#form{height:50px;padding:0 14px;border-radius:14px;background:var(--card);border:1px solid var(--line);font-size:14px;display:inline-flex;align-items:center;gap:8px}
 #shot.obs{background:var(--sand);color:#3b2a0b;border-color:transparent;font-weight:600}
-#shot svg,#viewb svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#shot svg,#viewb svg,#form svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #stick{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:max(16px,env(safe-area-inset-bottom));width:150px;height:150px;border-radius:50%;background:rgba(5,34,42,.35);border:1px solid var(--line);display:none;touch-action:none}
 #knob{position:absolute;left:50%;top:50%;width:62px;height:62px;margin:-31px;border-radius:50%;background:rgba(243,221,176,.85);box-shadow:0 4px 12px rgba(0,0,0,.3)}
 .coarse #stick{display:block}
@@ -53,7 +53,7 @@ button:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
 @media (max-width:620px){#perf{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 248px);max-width:calc(100vw - 24px)}}
 @media (max-height:480px){#perf{max-width:min(46vw,420px);bottom:max(8px,env(safe-area-inset-bottom))}}
 @media (max-width:560px){#tide{width:206px;padding:8px 10px}#tnum{font-size:28px}#tchart{height:46px}#tnext{display:none}}
-@media (max-height:480px){#tide{width:212px;padding:7px 10px}#tnum{font-size:24px}#tchart{height:34px;margin:3px 0}#tnext,#tide .meta span+span{display:none}#tide .skip{margin-top:5px}#tide .btn{min-height:36px;padding:4px 8px}#act{height:54px;min-width:96px;font-size:19px}#shot,#viewb{height:42px}#stick{width:124px;height:124px}#knob{width:52px;height:52px;margin:-26px}}
+@media (max-height:480px){#tide{width:212px;padding:7px 10px}#tnum{font-size:24px}#tchart{height:34px;margin:3px 0}#tnext,#tide .meta span+span{display:none}#tide .skip{margin-top:5px}#tide .btn{min-height:36px;padding:4px 8px}#act{height:54px;min-width:96px;font-size:19px}#shot,#viewb,#form{height:42px}#stick{width:124px;height:124px}#knob{width:52px;height:52px;margin:-26px}}
 .overlay{position:fixed;inset:0;display:none;z-index:20}
 .overlay.on{display:grid}
 /* 출항 전에는 조타실과 섬이 보이는 쪽을 열어 둔다. */
@@ -262,7 +262,7 @@ html[data-big="1"] #start .link{font-size:calc(14px*var(--rt))}
 html[data-big="1"] #pfMsg{font-size:calc(16px*var(--rt))}
 html[data-big="1"] #tide .lab,html[data-big="1"] #tide .meta,html[data-big="1"] #tnext{font-size:calc(12px*var(--rh))}
 html[data-big="1"] #tst{font-size:calc(13px*var(--rh))}
-html[data-big="1"] #shot,html[data-big="1"] #viewb{font-size:calc(14px*var(--rh))}
+html[data-big="1"] #shot,html[data-big="1"] #viewb,html[data-big="1"] #form{font-size:calc(14px*var(--rh))}
 
 /* 흔들림 줄이기: 화면 속 움직임(미끄러지듯 열리는 시트, 말풍선 사라짐 등)도 없앤다 */
 html[data-calm="1"] *,html[data-calm="1"] *::before,html[data-calm="1"] *::after{animation:none!important;transition:none!important}
@@ -440,6 +440,19 @@ html[data-calm="1"] *,html[data-calm="1"] *::before,html[data-calm="1"] *::after
 #seaMap .chart-pane:has(.chart-drawer[open]) .chart-detail{visibility:hidden}
 #jBody [data-record-id]:focus,#jBody [data-spot-id]:focus{outline:2px solid var(--sand);outline-offset:3px}
 
+/* 쾌속정 단추. 불가능한 경우에도 눌러 까닭을 들을 수 있다. */
+#form[hidden]{display:none!important}
+#form[aria-disabled="true"]{border-color:var(--line);color:var(--muted)}
+#acts:has(#form:not([hidden])) + #keys{max-width:calc(100vw - 260px);white-space:normal;text-align:center}
+@media (height < 480px){
+  #acts:has(#form:not([hidden])) + #keys{display:none}
+  #acts:has(#form:not([hidden])){grid-template-columns:auto auto;align-items:end;column-gap:8px}
+  #acts:has(#form:not([hidden])) #viewb{grid-column:2;grid-row:1}
+  #acts:has(#form:not([hidden])) #shot{grid-column:2;grid-row:2}
+  #acts:has(#form:not([hidden])) #form{grid-column:1;grid-row:3}
+  #acts:has(#form:not([hidden])) #act{grid-column:2;grid-row:3}
+}
+
 /* 레버 조종(L-2): 배에 탄 때만 열리는 속도·선택 칸 카드. 기존 HUD 배치를 유지한다. */
 #helm{position:absolute;right:calc(max(14px,env(safe-area-inset-right)) + 137px);bottom:max(16px,env(safe-area-inset-bottom));width:64px;padding:5px;display:none;flex-direction:column;gap:4px;touch-action:none;z-index:4}
 body.playing #helm.on{display:flex}
@@ -458,3 +471,8 @@ body.playing #helm.on{display:flex}
 @media (max-width:1100px){html[data-lever="1"] body.playing #keys{display:none}}
 @media (min-width:621px) and (max-width:900px) and (min-height:481px){html[data-lever="1"] #perf{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 248px)}}
 .sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
+
+/* 낮은 화면에서 레버와 쾌속정 단추가 나란히 보이도록 레버를 왼쪽으로 옮긴다. */
+@media (height < 480px){
+  html[data-lever="1"] #helm{right:calc(max(14px,env(safe-area-inset-right)) + 235px)}
+}

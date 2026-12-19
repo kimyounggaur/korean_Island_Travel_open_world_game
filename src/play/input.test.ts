@@ -163,6 +163,27 @@ describe('PlayInput 잠금·시트·단축키·드래그', () => {
     expect(escape).toHaveBeenCalledTimes(1);
   });
 
+  it('T는 한 번만 변신을 요청하며 조합키나 시트, 조합 입력 중에는 전달하지 않는다', () => {
+    const { win, input } = setup();
+    const form = vi.fn();
+    input.handlers = { form };
+    input.locked = false;
+    const preventDefault = vi.fn();
+    win.emit('keydown', { code: 'KeyT', key: 'ㅅ', preventDefault });
+    expect(form).toHaveBeenCalledTimes(1);
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    for (const flag of ['repeat', 'isComposing', 'ctrlKey', 'metaKey', 'altKey', 'shiftKey']) {
+      win.emit('keydown', { code: 'KeyT', [flag]: true, preventDefault });
+    }
+    win.emit('keydown', { code: 'Space', preventDefault });
+    input.sheetOpen = true;
+    win.emit('keydown', { code: 'KeyT', preventDefault });
+    input.sheetOpen = false;
+    input.locked = true;
+    win.emit('keydown', { code: 'KeyT', preventDefault });
+    expect(form).toHaveBeenCalledTimes(1);
+  });
+
   it('잠금(locked=true)이나 blur 시 조이스틱·키·드래그 상태를 비운다', () => {
     const { win, stick, knob, input } = setup();
     input.locked = false;

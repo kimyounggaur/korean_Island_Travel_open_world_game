@@ -4,22 +4,26 @@
     "label": "연안 탐사선",
     "master": {
       "path": "art/masters/coastal_boat.glb",
-      "bytes": 1715200,
-      "sha256": "0a59572f1e417597dd5812e0c4f62258e4738bd2f60e350ac5ec2127f215f319",
+      "bytes": 1804364,
+      "sha256": "30e566373b79f3f80de5d3aac5c4ba27a6c92b7e5ca4fc1a3ae85acff1f8bc0f",
       "images": 4,
-      "animations": [],
-      "triangles": 38142
+      "animations": [
+        "Transform"
+      ],
+      "triangles": 39310
     },
     "web": {
       "path": "public/models/coastal_boat.glb",
-      "bytes": 632720,
-      "sha256": "14969a59e97efbafccb8b27776d6313120aeea1a9d4dec5b60b9ce1359707b91",
+      "bytes": 745492,
+      "sha256": "b55fb461a9e04df54dc3017932355a0dc0ee0649af7afc64cc1cbca9528e20d8",
       "images": 4,
-      "animations": [],
+      "animations": [
+        "Transform"
+      ],
       "triangles": [
-        15602,
-        1690,
-        150
+        16602,
+        1962,
+        230
       ]
     }
   },

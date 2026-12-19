@@ -6,9 +6,10 @@
 import { level, nextExtreme, rate, type TideModel } from '../tide';
 import type { StampBook } from '../journal/stamps';
 import type { GameClock } from './clock';
-import { BOAT, DRAFT, DRY_DEPTH, MSG as BOAT_MSG, findDeep, findDry, nearWater, newBoat, stepBoat, type BoatState, type DepthFn } from './boat';
+import { BOAT, DRAFT, DRY_DEPTH, MSG as BOAT_MSG, findDeep, findDry, isGrounded, nearWater, newBoat, stepBoat, type BoatState, type DepthFn } from './boat';
 import { MSG as WALK_MSG, WALK, isMissed, moveVector, skipBlocked, stepWalk, warnHtml, warnInfo, type Walker } from './walk';
 import { ACT_T, HUD_T, STAMP_T } from '../ui/texts';
+import { FORM, advanceForm, canStart, formMix, newForm, probeAhead, type FormBeat, type FormDecision, type FormGuards, type FormReason, type FormSample, type FormState } from './form';
 
 /** 배는 권역 가운데에서 한 변의 이 비율까지만 간다(작은 해도의 점선 끝도 이 값을 쓴다) */
 export const BOAT_LIMIT_FRAC = 0.47;
@@ -30,6 +31,10 @@ export interface PlayEvents {
   warn(html: string | null): void;
   /** 물때 놓침 화면을 열고 닫는다 */
   missed(open: boolean): void;
+  /** 모양을 바꾸지 않은 까닭, 또는 자동 복귀를 끝낸 까닭. 화면 쪽에서 번역하고 표시한다. */
+  formNotice?(reason: FormReason, automatic: boolean): void;
+  /** 자세가 직접 일으킨 박자만 전달. 음소거는 음향 계층에서 처리한다. */
+  formBeat?(beat: FormBeat): void;
 }
 
 export interface PlayConfig {
@@ -51,6 +56,10 @@ export interface PlayConfig {
   pathBlocked?: (x0: number, z0: number, x1: number, z1: number, lv: number) => boolean;
   /** (선택) 이 자리 둘레 r m 안에 방파제가 있는지. 튕김 안내를 고르는 데 쓴다. 없으면 늘 '너무 얕아요'(5-3) */
   structureNear?: (x: number, z: number, r: number) => boolean;
+  /** 기능 스위치. 개발 중에는 개발 서버만 참, 기존 호출에서는 거짓이다. */
+  formEnabled?: boolean;
+  /** 항상 탐사선으로 지나는 실제 풀등 주변. 없으면 별도의 느린 구역이 없다. */
+  slowZone?: (x: number, z: number) => boolean;
   stamps: StampBook;
   events: PlayEvents;
 }
@@ -75,6 +84,17 @@ export const ROAD_NEAR = 0.2;
 export class PlaySession {
   mode: Mode = 'boat';
   readonly boat: BoatState = newBoat();
+  readonly form: FormState = newForm();
+  private formSample: FormSample | null = null;
+  private pendingFormNotice: FormReason | null = null;
+  private landingResidual = false;
+  private usedForm = false;
+  /** 최근 계산 걸음의 충돌 직전 속도(m/s). 닿지 않았으면 null. 모의시험에서도 제품 계산을 쓴다. */
+  lastApproachSpeed: number | null = null;
+  get formEnabled(): boolean { return this.cfg.formEnabled === true; }
+  get formMix(): number { return this.formEnabled ? formMix(this.form.p) : 0; }
+  get formUsed(): boolean { return this.usedForm; }
+
   readonly pl: Walker = { x: 0, z: 0, yaw: 0 };
   /** 사람이 바라보는 방향(라디안, 마지막으로 걸은 방향) */
   plAngle = 0;
@@ -140,8 +160,126 @@ export class PlaySession {
     this.rt = rate(model, clock.t);
   }
 
+  /** 시간·사진·다시 시작 같은 불연속적인 사건에서 모습과 성능을 바로 탐사선으로 맞춘다. */
+  resetForm(): void {
+    if (this.form.p > 0 || this.form.dir !== 0 || this.landingResidual)
+      this.boat.v = Math.min(BOAT.vMax, this.boat.v);
+    Object.assign(this.form, newForm());
+    this.formSample = null;
+    this.pendingFormNotice = null;
+    this.landingResidual = false;
+  }
+
+  private get formGuards(): FormGuards {
+    return {
+      enabled: this.formEnabled,
+      boat: this.mode === 'boat',
+      locked: this.cfg.clock.skipping || this.uiLock || this.missedOpen,
+      grounded: this.boat.grounded || isGrounded(this.depthAt(this.boat.x, this.boat.z)),
+      anchored: this.boat.anchored,
+      pushing: this.boat.push !== null,
+    };
+  }
+
+  private sampleForm(): FormSample {
+    const blocked = this.cfg.pathBlocked;
+    this.formSample = probeAhead(this.boat, {
+      depthAt: this.depthAt,
+      limit: this.limit(),
+      blocked: blocked && ((x0, z0, x1, z1) => blocked(x0, z0, x1, z1, this.lv)),
+      slowZone: this.cfg.slowZone,
+    });
+    return this.formSample;
+  }
+
+  private formDecision(fresh: boolean): FormDecision {
+    const g = this.formGuards;
+    if (!g.enabled || g.locked) return { ok: false, reason: 'locked' };
+    if (!g.boat) return { ok: false, reason: 'walk' };
+    // 수동으로 탐사선으로 되돌리는 데 수심 조건은 붙이지 않는다.
+    if (this.form.dir === 1 || this.form.p === 1 && this.form.dir === 0) return { ok: true };
+    const guard = canStart(g, this.form, { depth: Infinity, reason: 'shallow' });
+    if (!guard.ok) return guard;
+    const sample = fresh || !this.formSample ? this.sampleForm() : this.formSample;
+    if (fresh) this.form.scanDue = FORM.scanEvery;
+    return canStart(g, this.form, sample);
+  }
+
+  /** HUD·길잡이는 0.1초마다 샘플한 결과를 공유한다. */
+  canTransform(): FormDecision {
+    return this.formDecision(false);
+  }
+
+  /** 키보드와 단추의 진입점. 전개 요청은 마지막 화면 갱신과 상관없이 다시 조사한다. */
+  requestForm(): FormDecision {
+    this.refresh();
+    const decision = this.formDecision(true);
+    const f = this.form;
+    if (!decision.ok) {
+      if (this.formEnabled) this.cfg.events.formNotice?.(decision.reason, false);
+      return decision;
+    }
+    if (f.dir === 1 || f.p === 1 && f.dir === 0) {
+      // 물리 갱신 전 취소됐거나 끝점에 도달했다면 다음 프레임까지 움직이는 상태를 남기지 않는다.
+      f.dir = f.p > 0 ? -1 : 0;
+      this.cfg.events.formBeat?.('return');
+    } else {
+      f.dir = f.p < 1 ? 1 : 0;
+      this.usedForm = true;
+      this.cfg.events.formBeat?.('start');
+    }
+    return decision;
+  }
+
+  private startAutoReturn(reason: FormReason): void {
+    const f = this.form;
+    if (f.autoReturning) return;
+    f.autoReturning = true;
+    this.pendingFormNotice = reason;
+    if (f.dir !== -1) this.cfg.events.formBeat?.('return');
+    f.dir = f.p > 0 ? -1 : 0;
+  }
+
+  private updateForm(dt: number): void {
+    if (!this.formEnabled) return;
+    const f = this.form;
+    f.cooldown = Math.max(0, f.cooldown - dt);
+    f.noticeWait = Math.max(0, f.noticeWait - dt);
+    if (this.cfg.clock.skipping || this.missedOpen || this.boat.push || this.boat.anchored ||
+        isGrounded(this.depthAt(this.boat.x, this.boat.z))) {
+      if (f.p > 0 || f.dir !== 0) this.resetForm();
+      return;
+    }
+    // 살핌은 운항 시간 기준. 탐사선에서도 같은 샘플을 안내 가능 판정에 재사용한다.
+    f.scanDue -= dt;
+    if (f.scanDue <= 1e-9 || !this.formSample) {
+      const sample = this.sampleForm();
+      do f.scanDue += FORM.scanEvery; while (f.scanDue <= 1e-9);
+      if ((f.p > 0 || f.dir === 1) && sample.depth < FORM.returnDepth) this.startAutoReturn(sample.reason);
+    }
+    const prevP = f.p;
+    advanceForm(f, dt);
+    if (prevP * FORM.unfoldSeconds < FORM.riseSecond && f.p * FORM.unfoldSeconds >= FORM.riseSecond &&
+        f.p > prevP) this.cfg.events.formBeat?.('rise');
+    if (f.p === 0 && f.dir === 0) {
+      if (prevP > 0) this.landingResidual = this.boat.v > BOAT.accelFwd / BOAT.drag;
+      if (f.autoReturning) {
+        f.autoReturning = false;
+        f.cooldown = FORM.cooldown;
+        if (f.noticeWait <= 1e-9 && this.pendingFormNotice) {
+          this.cfg.events.formNotice?.(this.pendingFormNotice, true);
+          f.noticeWait = FORM.noticeEvery;
+        }
+        this.pendingFormNotice = null;
+      }
+    }
+  }
+
   /** 처음 자리로: 배를 시작 자리에 놓고 타는 중으로 되돌린다 */
   reset(start: Start): void {
+    this.resetForm();
+    this.usedForm = false;
+    this.lastApproachSpeed = null;
     Object.assign(this.boat, newBoat(start.x, start.z, start.h));
     this.pl.x = start.x;
     this.pl.z = start.z;
@@ -158,6 +296,7 @@ export class PlaySession {
   private setMissed(open: boolean): void {
     if (this.missedOpen === open) return;
     this.missedOpen = open;
+    if (open) this.resetForm();
     this.cfg.events.missed(open);
   }
 
@@ -194,8 +333,18 @@ export class PlaySession {
     this.shallowT -= dt;
     this.slowT -= dt;
 
+    this.lastApproachSpeed = null;
     if (this.mode === 'boat') {
-      const r = stepBoat(this.boat, inp, dt, this.depthAt, this.limit());
+      this.updateForm(dt);
+      const f = this.form;
+      const r = this.formEnabled && (f.p > 0 || f.dir !== 0 || this.landingResidual)
+        ? stepBoat(this.boat, inp, dt, this.depthAt, this.limit(), {
+          mix: this.formMix, forwardCap: f.p > 0 ? FORM.forwardCap : BOAT.vMax,
+        })
+        : stepBoat(this.boat, inp, dt, this.depthAt, this.limit());
+      this.lastApproachSpeed = r.approachSpeed ?? null;
+      if (this.landingResidual && this.boat.v <= BOAT.accelFwd / BOAT.drag) this.landingResidual = false;
+      if (this.boat.grounded && (f.p > 0 || f.dir !== 0)) this.resetForm();
       if (r.bounced && this.shallowT <= 0) {
         ev.toast(this.cfg.structureNear?.(this.boat.x, this.boat.z, STRUCT_NEAR_R) ? BOAT_MSG.breakwater : BOAT_MSG.shallow);
         this.shallowT = BOAT.shallowMsgEvery;
@@ -272,6 +421,7 @@ export class PlaySession {
     if (this.mode === 'boat') {
       if (this.boat.push) return null;
       if (this.boat.grounded) return 'push';
+      if (this.formEnabled && (this.form.p !== 0 || this.form.dir !== 0)) return null;
       if (Math.abs(this.boat.v) < WALK.landSpeed && findDry(this.landDepthFrom(this.boat.x, this.boat.z), this.boat.x, this.boat.z, WALK.landRange)) return 'land';
     } else {
       const d = Math.hypot(this.pl.x - this.boat.x, this.pl.z - this.boat.z);
@@ -284,7 +434,7 @@ export class PlaySession {
   tooFastToLand(): boolean {
     if (this.mode !== 'boat' || this.cfg.clock.skipping || this.uiLock || this.missedOpen) return false;
     const b = this.boat;
-    if (b.push || b.grounded || !(Math.abs(b.v) >= WALK.landSpeed)) return false;
+    if (b.push || b.grounded || (this.formEnabled && (this.form.p !== 0 || this.form.dir !== 0)) || !(Math.abs(b.v) >= WALK.landSpeed)) return false;
     return findDry(this.landDepthFrom(b.x, b.z), b.x, b.z, WALK.landRange) !== null;
   }
 
@@ -309,6 +459,7 @@ export class PlaySession {
       this.pl.yaw = b.h;
       this.plAngle = b.h;
       this.mode = 'walk';
+      this.resetForm();
       // 물이 더 빠져도 뜰 수 있는 깊은 쪽에 닻을 내린다
       const low = this.rt < 0 ? nextExtreme(model, clock.t, 'low') : null;
       const fall = low === null ? 0 : Math.max(0, this.lv - level(model, low));
@@ -337,10 +488,12 @@ export class PlaySession {
       b.v = 0;
       b.anchored = false;
       this.mode = 'boat';
+      this.resetForm();
       this.clearWarn();
       events.tone([523, 392], 0.14);
       events.toast(WALK_MSG.boarded);
     } else {
+      this.resetForm();
       const p = findDeep(this.pathDepth(b.x, b.z, DRAFT + WALK.pushMargin), b.x, b.z, DRAFT + WALK.pushMargin, WALK.pushSearch);
       b.v = 0;
       if (p) {
@@ -355,6 +508,7 @@ export class PlaySession {
 
   /** '배에서 다시 시작': 물때 놓침 화면을 닫고 배로 돌아온다 */
   restartFromBoat(): void {
+    this.resetForm();
     this.setMissed(false);
     this.clearWarn();
     this.mode = 'boat';

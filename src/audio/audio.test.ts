@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GameAudio, onFirstGesture, type CtxLike, type GainLike, type OscLike } from './audio';
+import { GameAudio, onFirstGesture, type CtxLike, type GainLike, type OscLike, type SrcLike } from './audio';
 import { MASTER_GAIN, seaNoise, shoreDistance, shutterNoise, toneNotes, waveGain } from './synth';
 
 function param(v = 0) {
@@ -27,7 +27,12 @@ function param(v = 0) {
 }
 
 function fakeCtx(state = 'running') {
-  const log = { oscs: [] as { freq: number; type: string; start?: number }[], gains: [] as (GainLike & { gain: ReturnType<typeof param> })[], sources: 0, resumed: 0, suspended: 0, closed: 0 };
+  const log = {
+    oscs: [] as { freq: number; type: string; start?: number; stops: (number | undefined)[] }[],
+    gains: [] as (GainLike & { gain: ReturnType<typeof param> })[], sources: 0,
+    sourceNodes: [] as SrcLike[], filters: [] as { type: string; frequency: { value: number } }[],
+    resumed: 0, suspended: 0, closed: 0,
+  };
   const ctx: CtxLike & { _state: string } = {
     _state: state,
     currentTime: 1,
@@ -42,7 +47,7 @@ function fakeCtx(state = 'running') {
       return g;
     },
     createOscillator: () => {
-      const rec = { freq: 0, type: '', start: undefined as number | undefined };
+      const rec = { freq: 0, type: '', start: undefined as number | undefined, stops: [] as (number | undefined)[] };
       log.oscs.push(rec);
       const o: OscLike = {
         set type(t: string) {
@@ -63,16 +68,22 @@ function fakeCtx(state = 'running') {
         start: (t?: number) => {
           rec.start = t;
         },
-        stop: () => undefined,
+        stop: (t?: number) => { rec.stops.push(t); },
       };
       return o;
     },
     createBuffer: (_c: number, len: number) => ({ getChannelData: () => new Float32Array(len) }),
     createBufferSource: () => {
       log.sources++;
-      return { buffer: null, loop: false, connect: () => undefined, start: () => undefined };
+      const source = { buffer: null, loop: false, connect: () => undefined, start: () => undefined };
+      log.sourceNodes.push(source);
+      return source;
     },
-    createBiquadFilter: () => ({ type: '', frequency: { value: 0 }, connect: () => undefined }),
+    createBiquadFilter: () => {
+      const filter = { type: '', frequency: { value: 0 }, connect: () => undefined };
+      log.filters.push(filter);
+      return filter;
+    },
     resume: () => {
       log.resumed++;
       ctx._state = 'running';
@@ -270,6 +281,67 @@ describe('게임 소리', () => {
     b.unlock();
     expect(closed).toBe(true);
     expect(b.ready).toBe(false);
+  });
+
+  it('쾌속정은 물 가르는 소리가 필요할 때만 같은 바다 버퍼를 한 번 더 돌린다', () => {
+    const { ctx, log } = fakeCtx();
+    const a = new GameAudio(true, () => ctx);
+    a.setSpeedboat(1, 1); // 첫 손길 전
+    a.unlock();
+    a.setSpeedboat(0, 1);
+    a.setSpeedboat(1, 0);
+    a.setSpeedboat(1, Number.NaN);
+    expect(log.sources).toBe(1);
+    a.setSpeedboat(0.5, 0.5);
+    expect(log.sources).toBe(2);
+    expect(log.filters[1]).toMatchObject({ type: 'highpass', frequency: { value: 1100 } });
+    expect(log.sourceNodes[1].loop).toBe(true);
+    expect(log.sourceNodes[1].buffer).toBe(log.sourceNodes[0].buffer);
+    const g = log.gains[2].gain;
+    expect(g.calls.at(-1)).toBe('target 0.1875');
+    a.setSpeedboat(1, 1);
+    expect(g.calls.at(-1)).toBe('target 0.75');
+    a.setSpeedboat(0, 0);
+    expect(g.calls.at(-1)).toBe('target 0');
+    a.setSpeedboat(1, 1);
+    a.unlock();
+    expect(log.sources).toBe(2);
+  });
+
+  it('변신음은 수락 사건에서 2·1·2음, 음소거나 가려진 화면에서는 과거 음도 남기지 않는다', () => {
+    const { ctx, log } = fakeCtx();
+    const a = new GameAudio(true, () => ctx);
+    a.formBeat('start'); // 첫 손길 전
+    a.unlock();
+    a.formBeat('start');
+    expect(log.oscs.map(o => o.freq)).toEqual([392, 523]);
+    a.formBeat('rise');
+    a.formBeat('return');
+    expect(log.oscs.map(o => o.freq)).toEqual([392, 523, 659, 523, 392]);
+    a.setSpeedboat(1, 1);
+    const g = log.gains.at(-1)!.gain;
+    a.setEnabled(false);
+    expect(log.oscs.slice(-2).every(o => o.stops.at(-1) === ctx.currentTime)).toBe(true);
+    expect(g.calls.at(-1)).toBe('set 0');
+    a.formBeat('start');
+    a.setSpeedboat(1, 1);
+    expect(log.oscs).toHaveLength(5);
+    expect(log.sources).toBe(2);
+    expect(g.calls.at(-1)).toBe('set 0');
+    a.setEnabled(true);
+    expect(log.oscs).toHaveLength(5);
+    a.setSpeedboat(1, 1);
+    expect(g.calls.at(-1)).toBe('target 0.75');
+    a.setHidden(true);
+    expect(g.calls.at(-1)).toBe('set 0');
+    a.formBeat('start');
+    a.setSpeedboat(1, 1);
+    expect(log.oscs).toHaveLength(5);
+    a.setHidden(false);
+    expect(log.oscs).toHaveLength(5);
+    a.setSpeedboat(1, 1);
+    expect(g.calls.at(-1)).toBe('target 0.75');
+    expect(log.sources).toBe(2);
   });
 });
 

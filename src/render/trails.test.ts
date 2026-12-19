@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Mesh } from 'three';
 import { Trails } from './trails';
+import type { BoatVisualState } from './actors';
 
 function sample(height: number) {
   const trails = new Trails();
@@ -9,11 +10,11 @@ function sample(height: number) {
   const person = { x: 0, z: 0 };
   const batch = (name: string) => trails.group.getObjectByName(name) as Mesh;
   let t = 0;
-  function run(frames: number, dz: number, walking: boolean, tide = 0, calm = false) {
+  function run(frames: number, dz: number, walking: boolean, tide = 0, calm = false, dt = .05, visual?: BoatVisualState) {
     for (let i = 0; i < frames; i++) {
       (walking ? person : boat).z += dz;
-      t += .05;
-      trails.update(.05, t, tide, calm, boat, person, walking, () => height);
+      t += dt;
+      trails.update(dt, t, tide, calm, boat, person, walking, () => height, visual);
     }
   }
   return { trails, run, boat, sand: batch('sand-prints'), spray: batch('sea-spray'), wake: batch('boat-wake') };
@@ -65,5 +66,38 @@ describe('풀등 발자국과 항적', () => {
     expect(trails.group.children.some(child => child.visible)).toBe(false);
     trails.dispose();
     expect(trails.group.children).toHaveLength(0);
+  });
+
+  it.each([5, 10, 30, 60, 120])('쾌속정 16.8m/s의 물살은 %dHz에서 끊기지 않고 상한 안에 머문다', hz => {
+    const { run, wake, boat, trails } = sample(-5);
+    const visual = { p: 1, mix: 1, v: 16.8, steer: 0 };
+    const dt = 1 / hz;
+    run(hz * 5, visual.v * dt, false, 0, false, dt, visual);
+    expect(wake.visible).toBe(true);
+    expect(wake.geometry.drawRange.count).toBeLessThanOrEqual(84 * 6);
+    const pos = wake.geometry.getAttribute('position');
+    const last = wake.geometry.drawRange.count / 3;
+    expect(last).toBeGreaterThan(2);
+    // 이전 2.8초간 간 물살의 대부분이 남아 있다.
+    expect(pos.getZ(last - 1) - pos.getZ(0)).toBeGreaterThan(25);
+    boat.z += 50;
+    run(1, 0, false, 0, false, dt, visual);
+    expect(wake.visible).toBe(false);
+    trails.dispose();
+  });
+
+  it('물보라는 기존 묶음에 최대 24개를 넣고 줄이기 설정에서는 모두 뺀다', () => {
+    const { run, spray, trails } = sample(-5);
+    const visual = { p: 1, mix: 1, v: 16.8, steer: 0 };
+    run(20, .84, false, 0, false, .05, visual);
+    expect(spray.geometry.drawRange.count / 6).toBe(25); // 배 밑 그늘 + 물방울
+    expect(trails.group.children).toHaveLength(3);
+    run(1, .84, false, 0, true, .05, visual);
+    expect(spray.geometry.drawRange.count).toBe(6);
+    run(1, .84, false, 0, false, .05, { ...visual, lowEffects: true });
+    expect(spray.geometry.drawRange.count).toBe(6);
+    run(1, 0, false, 0, false, .05, { ...visual, v: 0 });
+    expect(spray.geometry.drawRange.count).toBe(6);
+    trails.dispose();
   });
 });

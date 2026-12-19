@@ -19,7 +19,7 @@ import { CHART_LIMIT } from './incheon-chart';
 import type { CardKind, Grade, NoteKey } from './island-facts';
 
 /** 안내 말풍선의 이름들(play/guide.ts가 흐름 순서대로 한 번씩 낸다). 권역 설명이 글을 바꿀 수 있는 것들이다. */
-export const GUIDE_IDS = ['drive', 'tideline', 'glow', 'emerged', 'canLand', 'observe', 'rising', 'next'] as const;
+export const GUIDE_IDS = ['drive', 'tideline', 'glow', 'emerged', 'canLand', 'observe', 'rising', 'next', 'speedboat'] as const;
 export type GuideId = (typeof GUIDE_IDS)[number];
 
 export interface GuideLine {

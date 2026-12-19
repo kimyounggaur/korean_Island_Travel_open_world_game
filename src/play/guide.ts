@@ -22,7 +22,7 @@ export function guideTextOf(guide: RegionSpec['guide'] | undefined, id: GuideId)
 }
 
 /** 낼 차례의 순서(앞선 것이 먼저) */
-const ORDER: readonly GuideId[] = ['drive', 'tideline', 'glow', 'emerged', 'canLand', 'observe', 'rising', 'next'];
+const ORDER: readonly GuideId[] = ['drive', 'tideline', 'glow', 'emerged', 'canLand', 'observe', 'rising', 'next', 'speedboat'];
 
 export interface GuideObs {
   /** 놀이를 시작한 뒤 흐른 실제 시간(초) */
@@ -44,6 +44,8 @@ export interface GuideObs {
   pairDone: boolean;
   /** 사진기, 항해록, 놓침 화면, 경고, 시간 건너뛰기 중이면 true: 안내를 미룬다 */
   busy: boolean;
+  /** 변신이 가능하고 아직 스스로 변신하지 않았나 */
+  canTrySpeedboat?: boolean;
 }
 
 /** 풀등이 보일 만한 거리(게임 m): 이 안에서만 풀등 안내를 한다 */
@@ -98,6 +100,8 @@ export class Guide {
         return boat && o.rt > 0 && o.lowShot && !o.highShot;
       case 'next':
         return boat && o.pairDone;
+      case 'speedboat':
+        return boat && this.has('next') && o.canTrySpeedboat === true;
     }
   }
 }
