@@ -6,6 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
 type Pt = { x: number; z: number };
 type Iiv = {
   ready: boolean;
+  assetsReady: Promise<unknown>;
   nextExtreme: (t: number, k: 'low' | 'high') => number | null;
   setT: (t: number) => void;
   clock: { t: number; comp: number };
@@ -208,6 +209,8 @@ test('2. 사람이 뿌리 뒤에서 머리까지 걸어가고, 윗길에서는 �
   test.skip(info.project.name !== 'desktop', '시간이 걸리는 흐름은 컴퓨터 화면에서만');
   const errors = watchErrors(page);
   await openHarbor(page);
+  // 모델 로딩 중에는 소프트웨어 3D가 첫 프레임을 오래 기다릴 수 있다.
+  await page.evaluate(() => (window.__iiv as unknown as Iiv).assetsReady);
   for (const kind of ['high', 'low'] as const) {
     await freeze(page, kind);
     const start = await page.evaluate(() => {
@@ -236,8 +239,11 @@ test('2. 사람이 뿌리 뒤에서 머리까지 걸어가고, 윗길에서는 �
     expect(r.warned, kind).toBe(false);
     expect(r.missed, kind).toBe(false);
     expect(r.surface).toBeCloseTo(5.6, 2);
-    // 한 프레임 그려진 뒤 사람이 윗길 높이에 서 있다
-    await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as Iiv).actors.person.position.y), { message: kind }).toBeCloseTo(5.6, 1);
+    // 실제 화면 객체에 도착 높이가 반영될 때까지 기다린다. 높이의 검증 정밀도는 그대로다.
+    await expect.poll(
+      () => page.evaluate(() => (window.__iiv as unknown as Iiv).actors.person.position.y),
+      { message: kind, timeout: 30_000 },
+    ).toBeCloseTo(5.6, 1);
     // 되돌아서 뭍으로 나온다(안에서 밖으로는 늘 열려 있다)
     const back = await page.evaluate(() => {
       const g = window.__hg!;

@@ -17,6 +17,8 @@ type Probe = {
   sea: { scene: { getObjectByName: (name: string) => { visible: boolean; parent: unknown } | undefined } };
   actors: { person: { position: { y: number } } };
   lever: { step: number };
+  input: { camYaw: number; lookMoves: number };
+  camFollow: { base: number };
 };
 test.use({ actionTimeout: 30_000 });
 
@@ -148,16 +150,33 @@ test('레버 조종을 켠 채 선착장 하선과 재승선 시 중립으로 �
 
   const { site } = await placeBoat(page, 'ijak-pier', 1);
   await expect(page.locator('#pierHud')).toBeVisible();
+  await page.evaluate(() => {
+    const q = window.__iiv as unknown as Probe;
+    q.input.camYaw = .8;
+    q.input.lookMoves++;
+  });
   await act(page, isMobile);
   await expect.poll(async () => (await snapshot(page)).mode).toBe('walk');
   expect((await snapshot(page)).moored).toBe(site.id);
+  const landedCamera = await page.evaluate(() => {
+    const q = window.__iiv as unknown as Probe;
+    return { look: q.input.camYaw, base: q.camFollow.base, yaw: q.play.pl.yaw };
+  });
+  expect(landedCamera.look).toBe(0);
+  expect(Math.abs(Math.atan2(Math.sin(landedCamera.base - landedCamera.yaw), Math.cos(landedCamera.base - landedCamera.yaw)))).toBeLessThan(.01);
   await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as Probe).lever.step)).toBe(0);
   await expect(page.locator('#helm')).toBeHidden();
 
   await expect(page.locator('#act')).toHaveText('배에 오르기');
   await expect(page.locator('#act')).toBeEnabled();
+  await page.evaluate(() => {
+    const q = window.__iiv as unknown as Probe;
+    q.input.camYaw = .8;
+    q.input.lookMoves++;
+  });
   await act(page, isMobile);
   await expect.poll(async () => (await snapshot(page)).mode).toBe('boat');
+  expect(await page.evaluate(() => (window.__iiv as unknown as Probe).input.camYaw)).toBe(0);
   await expect(page.locator('#helm')).toBeVisible();
   expect(await page.evaluate(() => (window.__iiv as unknown as Probe).lever.step)).toBe(0);
   expect(errors).toEqual([]);

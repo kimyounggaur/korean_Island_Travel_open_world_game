@@ -398,4 +398,45 @@ describe('PlayInput 잠금·시트·단축키·드래그', () => {
     canvas.emit('pointermove', { pointerId: 10, pointerType: 'touch', clientX: 200, clientY: 100 });
     expect(input.camYaw).toBe(yawBefore);
   });
+
+  it('I01: 실제 끌기 이벤트만 lookMoves에서 센다(세로 끌기와 손가락 소유권·해제 포함)', () => {
+    const { canvas, stick, win, input } = setup();
+    input.locked = false;
+    canvas.emit('pointerdown', { pointerId: 10, clientX: 100, clientY: 100 });
+    expect(input.lookMoves).toBe(0);
+    canvas.emit('pointermove', { pointerId: 10, pointerType: 'touch', clientX: 120, clientY: 100 });
+    expect(input.lookMoves).toBe(1);
+    const yaw = input.camYaw;
+    stick.emit('pointerdown', { pointerId: 11, clientX: 75, clientY: 10, preventDefault: vi.fn() });
+    stick.emit('pointermove', { pointerId: 11, clientX: 100, clientY: 10 });
+    canvas.emit('pointermove', { pointerId: 11, pointerType: 'touch', clientX: 250, clientY: 250 });
+    canvas.emit('pointerup', { pointerId: 11 });
+    win.emit('keydown', { code: 'KeyD' });
+    expect(input.lookMoves).toBe(1);
+    canvas.emit('pointermove', { pointerId: 10, pointerType: 'touch', clientX: 120, clientY: 140 });
+    expect(input.camPitch).not.toBe(0);
+    expect(input.camYaw).toBe(yaw);
+    expect(input.lookMoves).toBe(2);
+    canvas.emit('pointerup', { pointerId: 10 });
+    canvas.emit('pointermove', { pointerId: 10, pointerType: 'touch', clientX: 200, clientY: 200 });
+    input.camYaw = 0;
+    input.releaseAll();
+    expect(input.lookMoves).toBe(2);
+
+    // pointercancel·lostpointercapture·마우스 버튼 해제·잠금 때 유효한 새 끌기 없이 세지 않는다.
+    for (const kind of ['pointercancel', 'lostpointercapture']) {
+      canvas.emit('pointerdown', { pointerId: 12, clientX: 100, clientY: 100 });
+      canvas.emit(kind, { pointerId: 12 });
+      canvas.emit('pointermove', { pointerId: 12, pointerType: 'touch', clientX: 150, clientY: 150 });
+      expect(input.lookMoves).toBe(2);
+    }
+    canvas.emit('pointerdown', { pointerId: 13, clientX: 100, clientY: 100 });
+    canvas.emit('pointermove', { pointerId: 13, pointerType: 'mouse', buttons: 0, clientX: 150, clientY: 150 });
+    expect(input.lookMoves).toBe(2);
+    canvas.emit('pointerdown', { pointerId: 14, clientX: 100, clientY: 100 });
+    input.locked = true;
+    canvas.emit('pointermove', { pointerId: 14, pointerType: 'touch', clientX: 150, clientY: 150 });
+    expect(input.lookMoves).toBe(2);
+  });
+
 });

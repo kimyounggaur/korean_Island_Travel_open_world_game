@@ -45,6 +45,20 @@ function walkTo(play: PlaySession, targetZ: number): void {
 }
 
 describe('전용 선착장 왕복 세션', () => {
+  it('선착장 상판 보행에도 카메라 조작 기준을 적용하고 상판 지지를 유지한다', () => {
+    const { play } = make();
+    land(play);
+    const start = { x: play.pl.x, z: play.pl.z };
+    const dir = Math.sign(site.root.z - start.z);
+    expect(dir).not.toBe(0);
+    // 오른쪽 입력이 상판의 뭍 방향을 향하도록 카메라 기준을 돌린다.
+    const moveYaw = dir * Math.PI / 2 - play.pl.yaw;
+    for (let i = 0; i < 5; i++) play.update(.05, { x: 1, y: 0 }, moveYaw);
+    expect((play.pl.z - start.z) * dir).toBeGreaterThan(.5);
+    expect(Math.abs(play.pl.x - start.x)).toBeLessThan(1e-6);
+    expect(play.walkSupport.kind).toBe('deck');
+  });
+
   it('변신 중에는 선착장에 내리지 않고 탐사선으로 돌아온 뒤 내린다', () => {
     const { play } = make(PROTOTYPE_MODEL, true);
     toBerth(play);

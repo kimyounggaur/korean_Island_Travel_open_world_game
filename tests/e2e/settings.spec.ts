@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 type Iiv = {
   ready: boolean;
   audio: { ready: boolean; enabled: boolean; masterGain: number; tone: (f: number[]) => void; shutter: () => void };
-  settings: { value: { comp: number; sound: boolean; calm: boolean; perf: boolean; bigText: boolean; miniMap: boolean; lever: boolean } };
+  settings: { value: { comp: number; sound: boolean; calm: boolean; perf: boolean; bigText: boolean; miniMap: boolean; lever: boolean; camFollow: boolean } };
   clock: { t: number; comp: number };
   calmState: () => { uCalm: number; actors: boolean };
   boatRot: () => number[];
@@ -242,13 +242,24 @@ test('소리 설정: 끄면 알림음이 나지 않고, 저장되어 새로 열�
   await expect(page.locator('#tgSound')).toHaveAttribute('aria-checked', 'false');
 });
 
-test('설정 화면: 소리·흔들림 줄이기·글자 크게·성능 보기가 있고 아이폰 무음 안내가 있다', async ({ page }) => {
+test('설정 화면: 소리·흔들림 줄이기·화면이 몸 따라 돌기·글자 크게·성능 보기가 있고 아이폰 무음 안내가 있다', async ({ page }) => {
   await load(page);
   await start(page);
   await openSheet(page, '#bSettings', '#settings');
-  for (const id of ['tgSound', 'tgCalm', 'tgBig', 'tgPerf']) await expect(page.locator(`#${id}`)).toBeVisible();
+  for (const id of ['tgSound', 'tgCalm', 'tgFollow', 'tgBig', 'tgPerf']) await expect(page.locator(`#${id}`)).toBeVisible();
   await expect(page.locator('#settings')).toContainText('무음 스위치');
   await expect(page.locator('#settings')).toContainText('동작 줄이기');
+  await expect(page.getByRole('switch', { name: '화면이 몸 따라 돌기' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('#settings')).toContainText('걸을 때 화면이 몸 뒤로 천천히 따라 돌고, 끌어서 돌려 둔 화면은 다시 움직이면 뒤로 돌아와요. 흔들림 줄이기를 켜면 더 천천히 돌아요.');
+  // 같은 시트에서 Tab 순서와 키보드 전환을 확인한다.
+  await page.locator('#tgCalm').focus();
+  await page.keyboard.press('Tab');
+  const follow = page.locator('#tgFollow');
+  await expect(follow).toBeFocused();
+  await follow.press('Space');
+  await expect(follow).toHaveAttribute('aria-checked', 'false');
+  await follow.press('Enter');
+  await expect(follow).toHaveAttribute('aria-checked', 'true');
   await expect(page.locator('#saveNote')).toContainText('이 기기 안에만');
   await shot(page, 'settings-sheet');
 });
@@ -289,9 +300,17 @@ test('흔들림 줄이기: 기기의 동작 줄이기 설정을 따른다(단추
   await expect(page.locator('#calmNote')).toContainText('기기의 ‘동작 줄이기’ 설정이 켜져 있어서');
   // 저장된 설정 값 자체는 바뀌지 않는다(기기 설정이 풀리면 원래대로)
   expect(await page.evaluate(() => (window.__iiv as unknown as Iiv).settings.value.calm)).toBe(false);
+  // 기기의 감속 설정과 카메라 따라 돌기 선택은 서로 독립된다.
+  const follow = page.getByRole('switch', { name: '화면이 몸 따라 돌기' });
+  await expect(follow).toBeEnabled();
+  await follow.click();
+  await expect(follow).toHaveAttribute('aria-checked', 'false');
+  expect(await page.evaluate(() => (window.__iiv as unknown as Iiv).settings.value.camFollow)).toBe(false);
+  expect(await page.evaluate(() => (window.__iiv as unknown as Iiv).calmState())).toEqual({ uCalm: 1, actors: true });
   // 기기 설정이 풀리면 곧바로 원래대로
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as Iiv).calmState().uCalm)).toBe(0);
+  await expect(follow).toHaveAttribute('aria-checked', 'false');
 });
 
 test('글자 크게: 본문이 15→18px로, 안내 글이 1.2배로 커지고 저장된다', async ({ page }) => {
@@ -328,7 +347,7 @@ test('저장: 시간 압축·성능 보기도 새로 열어도 그대로이고, 
   await page.reload();
   await page.waitForFunction(() => (window.__iiv as Iiv | undefined)?.ready === true);
   const v = await page.evaluate(() => (window.__iiv as unknown as Iiv).settings.value);
-  expect(v).toEqual({ comp: 60, sound: true, calm: false, perf: false, bigText: false, miniMap: true, lever: false });
+  expect(v).toEqual({ comp: 60, sound: true, calm: false, perf: false, bigText: false, miniMap: true, lever: false, camFollow: true });
 });
 
 test('저장소를 못 쓰는 기기: 놀이는 되고 설정 화면에 안내가 뜬다', async ({ page }) => {
@@ -346,6 +365,10 @@ test('저장소를 못 쓰는 기기: 놀이는 되고 설정 화면에 안내�
   await expect(page.locator('#saveNote')).toContainText('저장할 수 없어요');
   await page.locator('#tgBig').click(); // 이번 접속에서는 바뀐다
   await expect(page.locator('html')).toHaveAttribute('data-big', '1');
+  await page.locator('#tgFollow').click();
+  await expect(page.locator('#tgFollow')).toHaveAttribute('aria-checked', 'false');
+  expect(await page.evaluate(() => (window.__iiv as unknown as Iiv).settings.value.camFollow)).toBe(false);
+  await expect(page.locator('#saveNote')).toContainText('저장할 수 없어요');
   expect(errors).toEqual([]);
 });
 
@@ -435,6 +458,15 @@ for (const v of SIZES) {
       ] as const) {
         await openSheet(page, btn, sheet);
         expect(await brokenWords(page), `${big ? '글자 크게 ' : ''}${name}`).toEqual([]);
+        if (sheet === '#settings') {
+          for (const id of ['tgFollow', 'tgBig', 'tgMini', 'tgLever', 'tgPerf', 'restart', 'bAbout']) {
+            const control = page.locator(`#${id}`);
+            await control.scrollIntoViewIfNeeded();
+            await expect(control, `${v.name} ${big ? '큰 글씨' : '일반 글씨'} ${id}`).toBeInViewport();
+          }
+          await expect(page.locator('#settings [data-close]')).toBeInViewport(); // 고정 머리글
+          await page.locator('#settings').evaluate((el) => { el.scrollTop = 0; });
+        }
         await shot(page, `${name}${big ? '-big' : ''}-${v.name}`);
         await page.locator(`${sheet} [data-close]`).click();
         await expect(page.locator(sheet)).not.toHaveClass(/open/);

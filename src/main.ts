@@ -23,6 +23,7 @@ import { surfaceHeight } from './render/coastal-grid';
 import { Trails } from './render/trails';
 import { BOAT_LIMIT_FRAC, PlaySession, type Start } from './play/session';
 import { PlayInput } from './play/input';
+import { CamFollow } from './play/cam-follow';
 import { Lever, formatKnots } from './play/lever';
 import { LeverNotice } from './play/lever-notice';
 import { CameraRig, boatFov, camFloor, followPose } from './play/camera';
@@ -122,6 +123,8 @@ const input = new PlayInput(canvas, $('stick'), $('knob'));
 const hud = new PlayHud();
 const pierHud = new PierHud();
 const rig = new CameraRig();
+const camFollow = new CamFollow();
+let lookSeen = 0;
 /** 배·사람·걷기·경고를 맡는 놀이 상태. 지형을 불러온 뒤(init)에 만든다. */
 let play: PlaySession | null = null;
 const lever = new Lever();
@@ -259,6 +262,7 @@ function syncSettings(): void {
   $('tgBig').setAttribute('aria-checked', String(v.bigText));
   $('tgMini').setAttribute('aria-checked', String(v.miniMap));
   $('tgLever').setAttribute('aria-checked', String(v.lever));
+  $('tgFollow').setAttribute('aria-checked', String(v.camFollow));
   $('tgPerf').setAttribute('aria-checked', String(showPerf));
   $('perf').classList.toggle('on', showPerf);
   $('calmNote').textContent = osReduceMotion ? SET_T.calmNoteOs : SET_T.calmNote;
@@ -485,6 +489,8 @@ function resetPlay(): void {
   trails.clear();
   track.clear();
   input.camYaw = 0;
+  lookSeen = input.lookMoves;
+  camFollow.reset(play.pl.yaw);
   input.camPitch = 0;
   high = false;
   hud.setView(false);
@@ -632,6 +638,8 @@ function doAct(): void {
   }
   if (k === 'land' || k === 'board') {
     input.camYaw = 0;
+    lookSeen = input.lookMoves;
+    camFollow.reset(play.pl.yaw);
     if (actors.calm) rig.snap();
     track.cut(); // 자리가 단번에 바뀌었다: 지나온 길은 여기서 끊고 새 선으로 시작한다
   }
@@ -721,7 +729,10 @@ function wireUi(): void {
   };
   pierHud.onRecover = () => {
     if (play?.recoverPier()) {
-      trails.clear(); track.cut(); input.camYaw = 0; rig.snap(); syncButtons();
+      trails.clear(); track.cut(); input.camYaw = 0;
+      lookSeen = input.lookMoves;
+      camFollow.reset(play.pl.yaw);
+      rig.snap(); syncButtons();
     }
   };
   pierHud.onInfo = () => {
@@ -771,6 +782,7 @@ function wireUi(): void {
   $('tgBig').addEventListener('click', () => settings.set({ bigText: !settings.value.bigText }));
   $('tgMini').addEventListener('click', () => settings.set({ miniMap: !settings.value.miniMap }));
   $('tgLever').addEventListener('click', () => settings.set({ lever: !settings.value.lever }));
+  $('tgFollow').addEventListener('click', () => settings.set({ camFollow: !settings.value.camFollow }));
   $('lever').addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     chooseLever(e);
@@ -827,6 +839,8 @@ function wireUi(): void {
     play?.restartFromBoat();
     track.cut();
     input.camYaw = 0;
+    lookSeen = input.lookMoves;
+    if (play) camFollow.reset(play.pl.yaw);
     rig.snap();
     syncButtons();
   });
@@ -853,7 +867,8 @@ function wireUi(): void {
 function updatePlay(dt: number, lv: number): void {
   const p = play;
   if (!p) return;
-  const raw = photo?.isOpen || photo?.fullAsking || clock.skipping ? { x: 0, y: 0 } : input.read();
+  const held = Boolean(photo?.isOpen || photo?.fullAsking || clock.skipping);
+  const raw = held ? { x: 0, y: 0 } : input.read();
   const useLever = leverMode();
   const canOperate = canOperateLever();
   if (!canOperate) neutralLeverIfNeeded();
@@ -862,7 +877,23 @@ function updatePlay(dt: number, lv: number): void {
     // 낮은 프레임률에서도 얕은 물을 건너뛰지 않도록 판정은 최대 50 ms씩 나눈다.
     const steps = Math.max(1, Math.ceil(dt / .05));
     const wasDir = p.form.dir;
-    for (let i = 0; i < steps; i++) p.update(dt / steps, command, input.camYaw);
+    // 입력의 둘러보기와 저절로 도는 각도를 구분한다. 분할 물리 계산에는 같은 조작 기준을 쓴다.
+    const enabled = settings.value.camFollow && !held;
+    const dragged = input.lookMoves !== lookSeen;
+    lookSeen = input.lookMoves;
+    const f = camFollow.before({
+      dt, enabled, walking: p.mode === 'walk', walkStart: p.pl.yaw,
+      look: input.camYaw, dragged, inp: command,
+    });
+    input.camYaw = f.look;
+    const x0 = p.pl.x;
+    const z0 = p.pl.z;
+    for (let i = 0; i < steps; i++) p.update(dt / steps, command, f.move);
+    input.camYaw = camFollow.after({
+      dt, enabled, calm: actors.calm, walking: p.mode === 'walk',
+      facing: p.plAngle, moved: Math.hypot(p.pl.x - x0, p.pl.z - z0) > 1e-4,
+      boatSpeed: p.boat.v, steer: command.x, look: input.camYaw,
+    });
     track.record(p.at.x, p.at.z);
     if (p.formEnabled && p.form.dir !== wasDir) syncButtons();
   }
@@ -899,7 +930,7 @@ function updatePlay(dt: number, lv: number): void {
   const cameraMix = walking || high || calm ? 0 : mix;
   const cameraY = high || calm ? by - 0.35 * mix : by;
   if (p.formEnabled && !photo?.isOpen) setGameFov(walking ? 55 : boatFov(mix, b.v, high, calm));
-  const target = walking ? { x: p.pl.x, z: p.pl.z, y: py, yaw: p.pl.yaw + input.camYaw } : { x: b.x, z: b.z, y: cameraY, yaw: b.h + input.camYaw };
+  const target = walking ? { x: p.pl.x, z: p.pl.z, y: py, yaw: camFollow.base + input.camYaw } : { x: b.x, z: b.z, y: cameraY, yaw: b.h + input.camYaw };
   const pose = rig.update(
     dt,
     followPose(target, walking, high, input.camPitch, cameraGround, lv, innerWidth / innerHeight, cameraMix),
@@ -918,11 +949,11 @@ function syncWaves(): void {
   audio.setWave(waveGain(shoreDistance(play.depthAt, at.x, at.z), started));
 }
 
-function frame(dt: number): void {
+function advancePlayFrame(dt: number): { t: number; lv: number } | null {
   // 읽는 사이에 물때가 바뀌거나 배가 표류하지 않도록 게임 전체를 잠시 멈춘다.
   if (rollbook.isOpen || search.isOpen) {
     if (FORM_ENABLED) audio.setSpeedboat(0, 0);
-    return;
+    return null;
   }
   if (started) {
     clock.advance(dt);
@@ -932,6 +963,13 @@ function frame(dt: number): void {
   const t = clock.t;
   const lv = level(model, t);
   updatePlay(dt, lv);
+  return { t, lv };
+}
+
+function frame(dt: number): void {
+  const state = advancePlayFrame(dt);
+  if (!state) return;
+  const { t, lv } = state;
   if (FORM_ENABLED) {
     const speedSound = started && play?.mode === 'boat' && !clock.skipping && !photo?.isOpen && !photo?.fullAsking && !play.missedOpen;
     audio.setSpeedboat(speedSound ? play!.formMix : 0, speedSound ? Math.max(0, Math.min(1, play!.boat.v / 16.8)) : 0);
@@ -1329,6 +1367,23 @@ async function init(): Promise<void> {
       startPose,
       sync: syncButtons,
       markerCount: actors.meshCount,
+      camFollow,
+      pause: () => sea.renderer.setAnimationLoop(null),
+      // 같은 프레임 시작·시계·물리·카메라를 쓰고 그리기만 건너뛴다.
+      stepSim: (n: number, dt: number, keys: string[] = []) => {
+        input.keys.clear();
+        try {
+          for (const key of keys) input.keys.add(key);
+          for (let i = 0; i < n; i++) {
+            const state = advancePlayFrame(dt);
+            if (!state) continue;
+            sea.setTide(state.lv, maxOver(model, state.t));
+            actors.animate(sea.camera.position, dt, simT, play?.mode === 'walk' ? play.depthAt(play.pl.x, play.pl.z) : 0);
+          }
+        } finally {
+          input.keys.clear();
+        }
+      },
     };
   }
 }

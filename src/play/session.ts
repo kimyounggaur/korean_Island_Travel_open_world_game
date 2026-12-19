@@ -429,11 +429,11 @@ export class PlaySession {
     return Math.hypot(p.x - r.x, p.z - r.z);
   }
 
-  /** 매 프레임. inp는 조작 입력(−1~1), camYaw는 화면 끌기로 돌린 각도 */
-  update(dt: number, inp: { x: number; y: number }, camYaw: number): void {
+  /** 매 프레임. inp는 조작 입력(−1~1), moveYaw는 걷기 조작 기준이 pl.yaw에서 돈 각도 */
+  update(dt: number, inp: { x: number; y: number }, moveYaw: number): void {
     if (this.cfg.pier && dt > 0.05) {
       const n = Math.ceil(dt / 0.05);
-      for (let i = 0; i < n; i++) this.update(dt / n, inp, camYaw);
+      for (let i = 0; i < n; i++) this.update(dt / n, inp, moveYaw);
       return;
     }
     const ev = this.cfg.events;
@@ -505,7 +505,7 @@ export class PlaySession {
           nextSupport = resolveWalkSupport(this.cfg.pier!.sites, this.cfg.pier!.terrainSurface, previous, { x: x0, z: z0 }, to);
           return nextSupport ? this.lv - nextSupport.y : Infinity;
         } : this.depthAt;
-        const r = stepWalk(this.pl, moveVector(this.pl.yaw + camYaw, inp), dt, walkDepth);
+        const r = stepWalk(this.pl, moveVector(this.pl.yaw + moveYaw, inp), dt, walkDepth);
         if (!Number.isNaN(r.angle)) this.plAngle = r.angle;
         // 걷기 문: 막히면 걷기 전 자리로 되돌린다(walk.ts는 그대로 둔다). 'wall'은 까닭을 알리지 않는다
         const gate = r.moved ? (this.cfg.gate?.(x0, z0, this.pl.x, this.pl.z) ?? 'ok') : 'ok';

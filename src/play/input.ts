@@ -87,6 +87,8 @@ export class PlayInput {
   /** 화면 끌기로 돌린 둘러보기 각도(라디안)와 위아래 각도 */
   camYaw = 0;
   camPitch = 0;
+  /** 유효한 화면 끌기 이벤트의 누적 횟수(자동 회전은 세지 않는다). */
+  lookMoves = 0;
   handlers: InputHandlers = {};
   /** 레버가 있는 화면에서만 연결한다. 입력이 해제될 때 즉시 중립으로 돌린다. */
   leverHooks?: LeverHooks;
@@ -280,6 +282,7 @@ export class PlayInput {
         }
         this.camYaw += (e.clientX - d.x) * 0.006;
         this.camPitch = clampPitch(this.camPitch + (e.clientY - d.y) * 0.004);
+        this.lookMoves++;
         d.x = e.clientX;
         d.y = e.clientY;
       },
