@@ -73,6 +73,12 @@ export interface InputHandlers {
   escape?: () => void;
 }
 
+export interface LeverHooks {
+  active(): boolean;
+  step(direction: -1 | 1): void;
+  neutral(): void;
+}
+
 export class PlayInput {
   readonly keys = new Set<string>();
   private stick: Axes = { x: 0, y: 0 };
@@ -80,6 +86,8 @@ export class PlayInput {
   camYaw = 0;
   camPitch = 0;
   handlers: InputHandlers = {};
+  /** 레버가 있는 화면에서만 연결한다. 입력이 해제될 때 즉시 중립으로 돌린다. */
+  leverHooks?: LeverHooks;
   private lockedNow = true;
   private sheetNow = false;
   private sid: number | null = null;
@@ -132,6 +140,7 @@ export class PlayInput {
     this.sid = null;
     this.drag = null;
     if (this.knobEl) this.knobEl.style.transform = '';
+    this.leverHooks?.neutral();
   }
 
   /** 걸어 둔 이벤트를 모두 거둔다 */
@@ -143,7 +152,8 @@ export class PlayInput {
   /** 지금 조작 입력(잠겨 있으면 0) */
   read(): Axes {
     if (this.blocked) return { x: 0, y: 0 };
-    return combineInput(this.stick, this.keys);
+    const axes = combineInput(this.stick, this.keys);
+    return this.leverHooks?.active() ? { x: axes.x, y: 0 } : axes;
   }
 
   private wireKeys(): void {
@@ -168,6 +178,18 @@ export class PlayInput {
           return;
         }
         if (e.code.startsWith('Arrow')) e.preventDefault();
+        const lever = this.leverHooks;
+        if (lever?.active()) {
+          const direction = UP.includes(e.code) ? 1 : DOWN.includes(e.code) ? -1 : 0;
+          if (direction !== 0) {
+            if (!e.repeat) lever.step(direction);
+            return;
+          }
+          if (e.code === 'KeyX') {
+            if (!e.repeat) lever.neutral();
+            return;
+          }
+        }
         if (e.repeat) {
           if ([...UP, ...DOWN, ...LEFT, ...RIGHT].includes(e.code)) this.keys.add(e.code);
           return;
@@ -187,8 +209,9 @@ export class PlayInput {
   }
 
   private moveStick(e: PointerEvent): void {
-    const r = stickAxes(e.clientX - this.sc0.x, e.clientY - this.sc0.y, this.stickR);
-    this.stick = r.axes;
+    const steeringOnly = this.leverHooks?.active();
+    const r = stickAxes(e.clientX - this.sc0.x, steeringOnly ? 0 : e.clientY - this.sc0.y, this.stickR);
+    this.stick = steeringOnly ? { x: r.axes.x, y: 0 } : r.axes;
     if (this.knobEl) this.knobEl.style.transform = `translate(${r.dx}px,${r.dy}px)`;
   }
 

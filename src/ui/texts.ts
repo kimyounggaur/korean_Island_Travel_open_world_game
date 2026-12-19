@@ -71,6 +71,8 @@ export const SET_T = {
   bigNote: '안내, 설정, 항해록의 글자를 크게 보여 줘요.',
   mini: '작은 해도 보기',
   miniNote: '놀이 화면 오른쪽 위에 작은 지도를 띄워요. 지금 있는 자리가 늘 가운데에 오고, 북쪽이 위예요.',
+  lever: '레버 조종',
+  leverNote: '배의 속도를 레버로 한 칸씩 정해 두고 달려요. 컴퓨터는 W·S로 한 칸씩 올리고 내리고, X로 중립, A·D로 방향을 잡아요. 폰은 화면 오른쪽 아래 조종대에서 칸을 골라요. 화면의 속도는 게임 속 숫자이고 실제 항해에는 쓸 수 없어요.',
   perf: '성능 보기',
   saved: '설정은 이 기기 안에만 저장됩니다.',
   notSaved: '이 기기에서는 설정을 저장할 수 없어요. 지금 접속해 있는 동안만 기억합니다.',
@@ -105,7 +107,24 @@ export const HUD_T = {
   actBoat: '배 타는 중',
   actWalk: '걷는 중',
   keys: 'W A S D·방향키 이동 · E 내리기/오르기 · F 사진 · J 항해록 · M 해도 · C 섬 카드 · V 시점 · 화면 끌기 둘러보기',
+  keysLever: 'W S 레버 · A D 조향 · X 중립 · E 내리기/오르기 · F 사진 · J 항해록 · M 해도 · C 섬 카드 · V 시점 · 화면 끌기 둘러보기',
   close: '닫기',
+} as const;
+
+/** 레버 조종대의 이름과 상태 글. 속도 숫자만 바뀔 때는 상태 글을 바꾸지 않는다. */
+export const HELM_T = {
+  group: '레버',
+  speed: '이동 속도',
+  unit: 'kn',
+  step: {
+    3: { short: '전속', long: '전속' },
+    2: { short: '순항', long: '순항' },
+    1: { short: '저속', long: '전진 저속' },
+    0: { short: '중립', long: '중립' },
+    [-1]: { short: '후진', long: '후진 저속' },
+  },
+  now: (name: string, speed: string) => `레버: ${name} | 이동 속도: ${speed} kn`,
+  slower: '조금 더 감속하세요',
 } as const;
 
 /** 관측 사진기(#finder)와 사진 가득 참(#photoFull) */

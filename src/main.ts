@@ -21,6 +21,8 @@ import { surfaceHeight } from './render/coastal-grid';
 import { Trails } from './render/trails';
 import { BOAT_LIMIT_FRAC, PlaySession, type Start } from './play/session';
 import { PlayInput } from './play/input';
+import { Lever, formatKnots } from './play/lever';
+import { LeverNotice } from './play/lever-notice';
 import { CameraRig, camFloor, followPose } from './play/camera';
 import { findDeep } from './play/boat';
 import { Track } from './play/track';
@@ -50,7 +52,7 @@ import { MINI } from './ui/mini-map-view';
 import { GameAudio, onFirstGesture } from './audio/audio';
 import { shoreDistance, waveGain } from './audio/synth';
 import { SettingsStore, deviceStore, effectiveCalm, watchReducedMotion } from './settings/settings';
-import { INC_T, SET_T, SYS_T } from './ui/texts';
+import { HELM_T, HUD_T, INC_T, SET_T, SYS_T } from './ui/texts';
 import { FpsMeter } from './ui/perf-meter';
 import { Rollbook } from './ui/rollbook';
 import { UnifiedSearch } from './ui/search';
@@ -110,6 +112,16 @@ const hud = new PlayHud();
 const rig = new CameraRig();
 /** 배·사람·걷기·경고를 맡는 놀이 상태. 지형을 불러온 뒤(init)에 만든다. */
 let play: PlaySession | null = null;
+const lever = new Lever();
+const leverNotice = new LeverNotice();
+let shownLeverStep = lever.step;
+input.leverHooks = {
+  active: leverMode,
+  step(direction) {
+    if (canOperateLever() && (direction === 1 ? lever.up() : lever.down())) syncHelm();
+  },
+  neutral: neutralLeverIfNeeded,
+};
 let journal: Journal | null = null;
 let journalUi: JournalUi | null = null;
 let photo: PhotoFlow | null = null;
@@ -223,6 +235,7 @@ function syncSettings(): void {
   ($('tgCalm') as HTMLButtonElement).disabled = osReduceMotion;
   $('tgBig').setAttribute('aria-checked', String(v.bigText));
   $('tgMini').setAttribute('aria-checked', String(v.miniMap));
+  $('tgLever').setAttribute('aria-checked', String(v.lever));
   $('tgPerf').setAttribute('aria-checked', String(showPerf));
   $('perf').classList.toggle('on', showPerf);
   $('calmNote').textContent = osReduceMotion ? SET_T.calmNoteOs : SET_T.calmNote;
@@ -242,7 +255,13 @@ function applySettings(syncComp = false): void {
   if (v.perf && !showPerf) meter.reset();
   showPerf = v.perf;
   $('miniMap').hidden = !v.miniMap;
+  const leverWasEnabled = document.documentElement.dataset.lever === '1';
+  if (v.lever) document.documentElement.dataset.lever = '1';
+  else delete document.documentElement.dataset.lever;
+  if (v.lever !== leverWasEnabled) input.releaseAll();
+  if (!v.lever) neutralLeverIfNeeded();
   syncSettings();
+  syncHelm();
   layoutMsgs();
   refreshMini();
 }
@@ -432,6 +451,9 @@ function tone(freqs: number[], dur?: number, type?: 'sine' | 'square' | 'triangl
 /** 처음 자리(또는 다시 시작)에서 놀이를 되돌린다 */
 function resetPlay(): void {
   if (!play) return;
+  leverNotice.reset();
+  if (settings.value.lever) input.releaseAll();
+  neutralLeverIfNeeded();
   photo?.close();
   play.reset(startPose);
   trails.clear();
@@ -451,6 +473,8 @@ function syncLocks(): void {
   const full = !!photo?.fullAsking;
   play.uiLock = full || !!photo?.isOpen || input.sheetOpen || rollbook.isOpen || search.isOpen;
   input.locked = play.missedOpen || full || !started || rollbook.isOpen || search.isOpen;
+  if (!canOperateLever()) neutralLeverIfNeeded();
+  syncHelm();
 }
 
 /** 시작 화면을 닫고 놀이를 연다(지형을 다 불러오기 전에 눌렀다면 불러온 뒤에 이어서 연다) */
@@ -467,17 +491,78 @@ function applyStart(): void {
   }
 }
 
+/** 조종대 표시 여부와 실제 조작 가능 여부는 따로 판단한다. */
+function leverMode(): boolean {
+  return settings.value.lever && play?.mode === 'boat';
+}
+
+function canOperateLever(): boolean {
+  return !!play && started && leverMode() && !input.locked && !input.sheetOpen
+    && !play.uiLock && !play.missedOpen && !photo?.isOpen && !photo?.fullAsking
+    && !clock.skipping && !document.hidden;
+}
+
+function neutralLeverIfNeeded(): void {
+  if (lever.neutral()) syncHelm();
+}
+
+function syncHelm(refreshSpeed = false): void {
+  const helm = $('helm');
+  const visible = started && leverMode();
+  const showing = visible && !helm.classList.contains('on');
+  const focused = helm.contains(document.activeElement);
+  helm.classList.toggle('on', visible);
+  const help = leverMode() ? HUD_T.keysLever : HUD_T.keys;
+  if ($('keys').textContent !== help) $('keys').textContent = help;
+  helm.inert = !canOperateLever();
+  // 바깥 시험 통로에서 직접 모드를 바꾼 경우도 중립을 지킨다.
+  if (!leverMode()) lever.neutral();
+
+  const speed = formatKnots(play?.boat.v ?? 0);
+  if (shownLeverStep !== lever.step) {
+    shownLeverStep = lever.step;
+    document.querySelectorAll<HTMLButtonElement>('#lever button[data-v]').forEach((b) => {
+      b.setAttribute('aria-checked', String(Number(b.dataset.v) === lever.step));
+    });
+    $('helmNow').textContent = HELM_T.now(HELM_T.step[lever.step].long, speed);
+  }
+  if (visible && (showing || refreshSpeed) && $('spdNum').textContent !== speed) $('spdNum').textContent = speed;
+  if (focused && !visible && started && !input.locked && !input.sheetOpen && !photo?.isOpen) {
+    $('viewb').focus({ preventScroll: true });
+  }
+}
+
+/** 포인터가 눌릴 때 한 번, 키보드·보조 기술의 click일 때 한 번만 선택한다. */
+function chooseLever(e: Event): void {
+  if (!canOperateLever() || !(e.target instanceof Element)) return;
+  const button = e.target.closest<HTMLButtonElement>('button[data-v]');
+  if (!button || !$('lever').contains(button)) return;
+  if (lever.set(Number(button.dataset.v))) syncHelm();
+}
+
+/** 기존 UI 주기에만 하선 안내를 평가한다. 다른 알림은 우선한다. */
+function maybeShowSlower(nowSec: number): boolean {
+  return leverNotice.update(nowSec, canOperateLever(), lever.step,
+    () => play?.tooFastToLand() === true,
+    () => toaster.showIfIdle(HELM_T.slower, 3));
+}
+
 function syncButtons(): void {
   if (!play) return;
   const k = play.evalAct();
   hud.setAct(play.actLabel(k), !!k);
   hud.setShot(!!photo?.near());
   ($('skLow') as HTMLButtonElement).disabled = ($('skHigh') as HTMLButtonElement).disabled = clock.skipping;
+  syncHelm(true);
 }
 
 function doAct(): void {
   if (!started || !play || photo?.isOpen) return;
   const k = play.doAct();
+  if (k) {
+    if (settings.value.lever) input.releaseAll();
+    neutralLeverIfNeeded();
+  }
   if (k === 'land' || k === 'board') {
     input.camYaw = 0;
     track.cut(); // 자리가 단번에 바뀌었다: 지나온 길은 여기서 끊고 새 선으로 시작한다
@@ -496,6 +581,10 @@ function skipTo(kind: 'low' | 'high'): void {
   if (to === null) return;
   if (play && !play.trySkip(to)) return;
   clock.skipTo(to);
+  if (clock.skipping && leverMode()) {
+    input.releaseAll();
+    syncHelm();
+  }
 }
 
 function wireUi(): void {
@@ -572,12 +661,22 @@ function wireUi(): void {
   });
   $('tgBig').addEventListener('click', () => settings.set({ bigText: !settings.value.bigText }));
   $('tgMini').addEventListener('click', () => settings.set({ miniMap: !settings.value.miniMap }));
+  $('tgLever').addEventListener('click', () => settings.set({ lever: !settings.value.lever }));
+  $('lever').addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    chooseLever(e);
+  });
+  $('lever').addEventListener('click', (e) => {
+    // 실제 포인터는 pointerdown에서 처리했다. 클릭이 늦게 도착해도 지난 칸을 되살리지 않는다.
+    if (e.detail === 0) chooseLever(e);
+  });
   const jumpSpringNeap = (kind: 'spring' | 'neap') => {
     if (photo?.isOpen || photo?.fullAsking) return;
     const t = nextSpringNeap(model, clock.t, kind);
     if (t === null) return;
     if (play && !play.trySkip(t, true)) return;
     clock.t = t;
+    if (leverMode()) input.releaseAll();
     play?.refresh();
     card.update(clock);
     syncButtons();
@@ -589,7 +688,11 @@ function wireUi(): void {
   // 소리는 첫 누름(터치·클릭·키) 뒤에만 켠다. 화면이 가려지면 멈춘다.
   // 아이폰 사파리는 첫 pointerdown으로는 소리가 풀리지 않을 수 있어, 실제로 소리가 나올 때까지 계속 듣는다
   onFirstGesture(window, () => audio.unlock(), () => audio.settled);
-  document.addEventListener('visibilitychange', () => audio.setHidden(document.hidden));
+  document.addEventListener('visibilitychange', () => {
+    audio.setHidden(document.hidden);
+    if (document.hidden && leverMode()) input.releaseAll();
+    syncHelm();
+  });
   const rm = watchReducedMotion(window, (r) => {
     osReduceMotion = r;
     applySettings();
@@ -608,6 +711,8 @@ function wireUi(): void {
   hud.onView(toggleView);
   hud.onShot(() => photo?.doShot());
   hud.onRestartFromBoat(() => {
+    if (settings.value.lever) input.releaseAll();
+    neutralLeverIfNeeded();
     play?.restartFromBoat();
     track.cut();
     input.camYaw = 0;
@@ -639,7 +744,11 @@ function updatePlay(dt: number, lv: number): void {
   if (started) {
     // 낮은 프레임률에서도 얕은 물을 건너뛰지 않도록 판정은 최대 50 ms씩 나눈다.
     const steps = Math.max(1, Math.ceil(dt / .05));
-    const command = photo?.isOpen || photo?.fullAsking || clock.skipping ? { x: 0, y: 0 } : input.read();
+    const raw = photo?.isOpen || photo?.fullAsking || clock.skipping ? { x: 0, y: 0 } : input.read();
+    const useLever = leverMode();
+    const canOperate = canOperateLever();
+    if (!canOperate) neutralLeverIfNeeded();
+    const command = useLever ? (canOperate ? { x: raw.x, y: lever.y() } : { x: 0, y: 0 }) : raw;
     for (let i = 0; i < steps; i++) p.update(dt / steps, command, input.camYaw);
     track.record(p.at.x, p.at.z);
   }
@@ -722,6 +831,7 @@ function frame(dt: number): void {
     syncButtons();
     syncCard();
     syncGuide();
+    maybeShowSlower(simT);
     refreshMap();
     syncWaves();
     photo?.tick();
@@ -960,6 +1070,7 @@ async function init(): Promise<void> {
       audio.shutter();
     },
     onOpen: (open) => {
+      if (open && leverMode()) input.releaseAll();
       actors.setPhotoMode(open);
       trails.group.visible = !open;
       if (!open) rig.snap();
@@ -1059,6 +1170,8 @@ async function init(): Promise<void> {
       region: region?.id ?? null,
       startShiftH: START_SHIFT_H,
       input,
+      lever,
+      maybeShowSlower,
       startPose,
       sync: syncButtons,
       markerCount: actors.meshCount,

@@ -280,6 +280,14 @@ export class PlaySession {
     return null;
   }
 
+  /** 다른 하선 조건은 모두 맞지만 속도가 너무 빠른가? 판정만 하며 상태를 바꾸지 않는다. */
+  tooFastToLand(): boolean {
+    if (this.mode !== 'boat' || this.cfg.clock.skipping || this.uiLock || this.missedOpen) return false;
+    const b = this.boat;
+    if (b.push || b.grounded || !(Math.abs(b.v) >= WALK.landSpeed)) return false;
+    return findDry(this.landDepthFrom(b.x, b.z), b.x, b.z, WALK.landRange) !== null;
+  }
+
   /** 행동 버튼의 글자 */
   actLabel(k: ActKind | null): string {
     if (k) return ACT_LABEL[k];
