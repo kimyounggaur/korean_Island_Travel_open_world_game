@@ -120,5 +120,23 @@ for (const big of [false, true]) for (const lever of [false, true]) {
       }
       await page.setViewportSize(vp);
     }
+    if (info.project.name === 'phone-landscape' && lever) {
+      // 좁은 가로 화면에서도 조이스틱·레버·알림·성능 표시가 함께 보인다.
+      for (const size of [{ width: 600, height: 360 }, { width: 667, height: 375 }, { width: 740, height: 360 }]) {
+        await page.setViewportSize(size);
+        await page.waitForTimeout(300);
+        const resized = await boxes(page);
+        for (const b of resized) {
+          expect(b.x, `${b.sel} 왼쪽 (${size.width}×${size.height})`).toBeGreaterThanOrEqual(-0.5);
+          expect(b.y, `${b.sel} 위 (${size.width}×${size.height})`).toBeGreaterThanOrEqual(-0.5);
+          expect(b.x + b.w, `${b.sel} 오른쪽 (${size.width}×${size.height})`).toBeLessThanOrEqual(size.width + 0.5);
+          expect(b.y + b.h, `${b.sel} 아래 (${size.width}×${size.height})`).toBeLessThanOrEqual(size.height + 0.5);
+        }
+        const clashes: string[] = [];
+        for (let i = 0; i < resized.length; i++) for (let j = i + 1; j < resized.length; j++) if (overlap(resized[i], resized[j])) clashes.push(`${resized[i].sel} × ${resized[j].sel}`);
+        expect(clashes, `겹친 것(${size.width}×${size.height})`).toEqual([]);
+      }
+      await page.setViewportSize(vp);
+    }
   });
 }

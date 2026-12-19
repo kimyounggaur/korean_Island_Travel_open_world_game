@@ -472,7 +472,28 @@ body.playing #helm.on{display:flex}
 @media (min-width:621px) and (max-width:900px) and (min-height:481px){html[data-lever="1"] #perf{bottom:calc(max(14px,env(safe-area-inset-bottom)) + 248px)}}
 .sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}
 
-/* 낮은 화면에서 레버와 쾌속정 단추가 나란히 보이도록 레버를 왼쪽으로 옮긴다. */
+/* 낮은 화면에서 레버와 쾌속정 단추가 겹치지 않게 한다. */
 @media (height < 480px){
-  html[data-lever="1"] #helm{right:calc(max(14px,env(safe-area-inset-right)) + 235px)}
+  html[data-lever="1"] body:has(#form:not([hidden])) #helm{right:calc(max(14px,env(safe-area-inset-right)) + 235px)}
+}
+
+/* 가로 폰: 레버를 스틱 옆에 두고 가운데 알림과 성능 표시의 공간을 따로 확보한다. */
+@media (height < 480px) and (min-height:360px) and (min-width:600px){
+  html[data-lever="1"] body.playing:has(#helm.on):has(#form:not([hidden])) #helm{
+    left:calc(max(14px,env(safe-area-inset-left)) + 134px);right:auto
+  }
+  html[data-lever="1"] body.playing:has(#helm.on):has(#form:not([hidden])) #msgs{
+    left:calc(max(10px,env(safe-area-inset-left)) + 224px);
+    right:calc(max(10px,env(safe-area-inset-right)) + 162px);
+    top:max(10px,env(safe-area-inset-top)) !important;width:auto !important;transform:none
+  }
+  html[data-lever="1"] body.playing:has(#helm.on):has(#form:not([hidden])) #perf{
+    left:calc(max(14px,env(safe-area-inset-left)) + 206px);transform:none;
+    max-width:calc(100vw - max(14px,env(safe-area-inset-left)) - max(14px,env(safe-area-inset-right)) - 441px)
+  }
+}
+@media (height < 480px) and (min-height:360px) and (min-width:600px) and (max-width:740px){
+  html[data-lever="1"] body.playing:has(#helm.on):has(#form:not([hidden])) #msgs{gap:4px}
+  html[data-lever="1"] body.playing:has(#helm.on):has(#form:not([hidden])) #toast,
+  html[data-lever="1"] body.playing:has(#helm.on):has(#form:not([hidden])) #warn{line-height:1.15;padding:6px 8px}
 }
