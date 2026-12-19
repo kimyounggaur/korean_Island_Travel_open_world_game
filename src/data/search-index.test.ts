@@ -38,6 +38,19 @@ describe('통합 검색 색인', () => {
     expect(searchEntries(index, FACTS['pul-deung'].name, 'card').length).toBeGreaterThan(0);
   });
 
+  it('현재 권역의 선착장은 중복 없이 별칭으로 검색된다', () => {
+    const piers = [
+      {id:'ijak-pier',name:'대이작 선착장',cardId:'daeijak'},
+      {id:'soijak-pier',name:'소이작 선착장',cardId:'soijak'},
+      {id:'seungbong-pier',name:'승봉도 선착장',cardId:'seungbong'},
+    ].map(p => ({ ...p,x0:0,z0:0,x1:0,z1:25,sides:[] }));
+    const entries = buildSearchIndex(registry,chart,islands,null,[],null,[...piers,piers[0]]);
+    for (const [q,id] of [['대이작 선착장','ijak-pier'],['대이작도 부두','ijak-pier'],['승봉 선착장','seungbong-pier'],['소이작 잔교','soijak-pier']]) {
+      expect(searchEntries(entries,q,'pier').map(p=>p.id)).toEqual([id]);
+    }
+    expect(searchEntries(index,'선착장','pier')).toEqual([]);
+  });
+
   it('새로 획득한 로컬 도장·사진만 색인하며 검색 결과에 Blob 또는 사진 원본을 넣지 않는다', () => {
     const journal = {
       stamps: { all: () => [{ id: 'stamp-x', title: '비밀 발견 도장', clock: '12:34', level: 0 }] },

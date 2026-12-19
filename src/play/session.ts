@@ -8,8 +8,11 @@ import type { StampBook } from '../journal/stamps';
 import type { GameClock } from './clock';
 import { BOAT, DRAFT, DRY_DEPTH, MSG as BOAT_MSG, findDeep, findDry, isGrounded, nearWater, newBoat, stepBoat, type BoatState, type DepthFn } from './boat';
 import { MSG as WALK_MSG, WALK, isMissed, moveVector, skipBlocked, stepWalk, warnHtml, warnInfo, type Walker } from './walk';
-import { ACT_T, HUD_T, STAMP_T } from '../ui/texts';
+import { ACT_T, HUD_T, STAMP_T, PIER_T } from '../ui/texts';
 import { FORM, advanceForm, canStart, formMix, newForm, probeAhead, type FormBeat, type FormDecision, type FormGuards, type FormReason, type FormSample, type FormState } from './form';
+import { type Berth, type PierSite, type Pose, PIER, boatPoints, pierContains, segmentPierBlocked } from '../world/pier-plan';
+import { type Support, walkSupport as resolveWalkSupport, supportAt } from '../world/pier-surface';
+import { approachBerth, assessBerth, assessReturn, berthReady, nextBerthWindow, sweptBoat, type Assessment } from './berthing';
 
 /** 배는 권역 가운데에서 한 변의 이 비율까지만 간다(작은 해도의 점선 끝도 이 값을 쓴다) */
 export const BOAT_LIMIT_FRAC = 0.47;
@@ -37,6 +40,24 @@ export interface PlayEvents {
   formBeat?(beat: FormBeat): void;
 }
 
+export interface PierAccess {
+  /** 모델 로딩과 무관하게 계산된 선착장·경사로·사다리 배치 */
+  sites: readonly PierSite[];
+  /** 화면에 그린 땅의 높이, 부두 상판 높이는 별개로 관리한다. */
+  terrainSurface: (x: number, z: number) => number;
+}
+
+export interface Mooring {
+  berth: Berth;
+  landedAt: number;
+  lastSafePose: Pose;
+}
+
+interface ActionTarget {
+  kind: ActKind;
+  berth: Berth | null;
+}
+
 export interface PlayConfig {
   model: TideModel;
   clock: GameClock;
@@ -60,6 +81,7 @@ export interface PlayConfig {
   formEnabled?: boolean;
   /** 항상 탐사선으로 지나는 실제 풀등 주변. 없으면 별도의 느린 구역이 없다. */
   slowZone?: (x: number, z: number) => boolean;
+  pier?: PierAccess;
   stamps: StampBook;
   events: PlayEvents;
 }
@@ -110,11 +132,71 @@ export class PlaySession {
   private warnT = 0;
   private lastBeep = 99;
   private lastRt = Number.NaN;
+  private support: Support | null = null;
+  mooring: Mooring | null = null;
+  private preferredBerth: Berth | null = null;
+  private preferredApproach: Berth | null = null;
+  /** UI에 실제 표시한 행동과 대상. undefined는 아직 표시된 적이 없는 세션(시험 포함). */
+  private shownAct: string | null | undefined;
+  private transferT = 0;
+  private home: { pose: Start; t: number } | null = null;
+  private cachedWindow: { berth: Berth; t: number; result: [number, number] | null } | null = null;
+  private cachedBeachPoint: { x: number; z: number; water: number; noLanding: PlayConfig['noLanding']; result: { x: number; z: number } | null } | null = null;
 
   constructor(private readonly cfg: PlayConfig) {}
 
   /** 지금 물 높이에서 (x, z) 자리의 물 깊이(m). 음수면 물 밖 */
   readonly depthAt: DepthFn = (x, z) => this.lv - this.cfg.heightAt(x, z);
+
+  /** 사람의 보행면은 배의 바닥 높이와 따로 유지한다. */
+  get walkSupport(): Support {
+    if (this.mode === 'walk' && this.support && this.support.kind !== 'ground') return this.support;
+    return { kind: 'ground', y: (this.cfg.pier?.terrainSurface ?? this.cfg.heightAt)(this.pl.x, this.pl.z) };
+  }
+
+  /** 발이 상판 위에 있으면 아래의 바닷물이 보행 판정에 영향을 주지 않는다. */
+  readonly walkDepthAt: DepthFn = (x, z) => {
+    if (x === this.pl.x && z === this.pl.z) return this.lv - this.walkSupport.y;
+    if (!this.cfg.pier || this.mode !== 'walk') return this.depthAt(x, z);
+    const resolved = resolveWalkSupport(this.cfg.pier.sites, this.cfg.pier.terrainSurface,
+      this.walkSupport, this.pl, { x, z });
+    return resolved ? this.lv - resolved.y : Infinity;
+  };
+
+  /** 계류 중 썰물로 바닥이 드러나면 선체가 바닥 밑으로 가라앉지 않게 한다. */
+  get boatWaterY(): number {
+    if (!this.mooring) return this.lv;
+    return Math.max(this.lv, this.mooring.berth.dockBottom + DRAFT);
+  }
+
+  private hullOptions(need = DRAFT, allowShallowerEscape = true) {
+    return { need, allowShallowerEscape, limit: this.limit(), harborPathBlocked: this.cfg.pathBlocked };
+  }
+
+  private pierSegmentBlocked(x0: number, z0: number, x1: number, z1: number): boolean {
+    return !!this.cfg.pier && segmentPierBlocked(this.cfg.pier.sites, { x: x0, z: z0 }, { x: x1, z: z1 });
+  }
+
+  private onPier(x: number, z: number): boolean {
+    return !!this.cfg.pier && pierContains(this.cfg.pier.sites, x, z);
+  }
+
+  /** 보행면과 별도로 검사하는 일반 마른 땅 후보. */
+  private beachLandPoint(): { x: number; z: number } | null {
+    if (Math.abs(this.boat.v) >= WALK.landSpeed) return null;
+    const { x, z } = this.boat;
+    const c = this.cachedBeachPoint;
+    if (c && c.x === x && c.z === z && c.water === this.lv && c.noLanding === this.cfg.noLanding) return c.result;
+    const result = findDry(this.landDepthFrom(x, z), x, z, WALK.landRange);
+    this.cachedBeachPoint = { x, z, water: this.lv, noLanding: this.cfg.noLanding, result };
+    return result;
+  }
+
+  canBeachLand(): boolean {
+    if (this.mode !== 'boat' || this.uiLock || this.missedOpen || this.cfg.clock.skipping || this.boat.push || this.boat.grounded) return false;
+    if (this.formEnabled && (this.form.p !== 0 || this.form.dir !== 0)) return false;
+    return !this.pierAssessment() && !!this.beachLandPoint();
+  }
 
   /**
    * 내릴 곳을 찾을 때 쓰는 깊이. 마른 땅으로 뽑히지 않는 자리는 깊은 물(99)처럼 보이게 한다:
@@ -125,9 +207,10 @@ export class PlaySession {
   private landDepthFrom(fx: number, fz: number): DepthFn {
     const blocked = this.cfg.pathBlocked;
     return (x, z) => {
-      if (this.cfg.noLanding?.(x, z)) return 99;
       const d = this.depthAt(x, z);
-      return blocked && d < DRY_DEPTH && blocked(fx, fz, x, z, this.lv) ? 99 : d;
+      if (d >= DRY_DEPTH) return d;
+      return this.cfg.noLanding?.(x, z) || this.onPier(x, z) || blocked?.(fx, fz, x, z, this.lv) ||
+        this.pierSegmentBlocked(fx, fz, x, z) ? 99 : d;
     };
   }
 
@@ -140,12 +223,22 @@ export class PlaySession {
    * 배 둘 자리를 찾을 때 쓰는 깊이: (fx, fz)에서 후보 자리까지 곧게 옮기는 길이 구조물에 막히면, 후보가 충분히 깊어도
    * 못 쓰는 자리(−99)로 친다. 막는 함수(pathBlocked)가 없으면 inBoundsDepth 그대로(항구 설계서 5-5).
    */
-  private pathDepth(fx: number, fz: number, need: number): DepthFn {
+  private pathDepth(fx: number, fz: number, need: number, fromBoat = true): DepthFn {
     const blocked = this.cfg.pathBlocked;
-    if (!blocked) return this.inBoundsDepth;
+    if (!blocked && !this.cfg.pier) return this.inBoundsDepth;
     return (x, z) => {
       const d = this.inBoundsDepth(x, z);
-      return d >= need && blocked(fx, fz, x, z, this.lv) ? -99 : d;
+      if (d < need) return d;
+      if (blocked?.(fx, fz, x, z, this.lv) || this.pierSegmentBlocked(fx, fz, x, z)) return -99;
+      if (this.cfg.pier?.sites.length) {
+        const from = { x: fx, z: fz, h: this.boat.h };
+        const to = { x, z, h: this.boat.h };
+        // 최종 자세는 선체 전체를 검사한다. 사람의 위치(방파제 윗길 등)에는 출발 선체가 없으므로
+        // 승선 후보까지의 사람 이동은 앞의 구조물 선분 검사로 판정한다.
+        if (sweptBoat(this.cfg.pier.sites, to, to, this.lv, this.cfg.heightAt, this.hullOptions(need, false)).blocked) return -99;
+        if (fromBoat && sweptBoat(this.cfg.pier.sites, from, to, this.lv, this.cfg.heightAt, this.hullOptions(-Infinity)).blocked) return -99;
+      }
+      return d;
     };
   }
 
@@ -186,7 +279,8 @@ export class PlaySession {
     this.formSample = probeAhead(this.boat, {
       depthAt: this.depthAt,
       limit: this.limit(),
-      blocked: blocked && ((x0, z0, x1, z1) => blocked(x0, z0, x1, z1, this.lv)),
+      blocked: (blocked || this.cfg.pier) ? ((x0, z0, x1, z1) =>
+        !!blocked?.(x0, z0, x1, z1, this.lv) || this.pierSegmentBlocked(x0, z0, x1, z1)) : undefined,
       slowZone: this.cfg.slowZone,
     });
     return this.formSample;
@@ -280,6 +374,8 @@ export class PlaySession {
     this.resetForm();
     this.usedForm = false;
     this.lastApproachSpeed = null;
+    this.home = { pose: { ...start }, t: this.cfg.clock.t };
+    this.clearPierState();
     Object.assign(this.boat, newBoat(start.x, start.z, start.h));
     this.pl.x = start.x;
     this.pl.z = start.z;
@@ -291,6 +387,17 @@ export class PlaySession {
     this.shallowT = this.slowT = this.warnT = 0;
     this.refresh();
     this.lastRt = this.rt;
+  }
+
+  private clearPierState(): void {
+    this.mooring = null;
+    this.support = null;
+    this.preferredBerth = null;
+    this.preferredApproach = null;
+    this.cachedWindow = null;
+    this.cachedBeachPoint = null;
+    this.transferT = 0;
+    this.shownAct = undefined;
   }
 
   private setMissed(open: boolean): void {
@@ -324,6 +431,11 @@ export class PlaySession {
 
   /** 매 프레임. inp는 조작 입력(−1~1), camYaw는 화면 끌기로 돌린 각도 */
   update(dt: number, inp: { x: number; y: number }, camYaw: number): void {
+    if (this.cfg.pier && dt > 0.05) {
+      const n = Math.ceil(dt / 0.05);
+      for (let i = 0; i < n; i++) this.update(dt / n, inp, camYaw);
+      return;
+    }
     const ev = this.cfg.events;
     this.refresh();
     const active = !this.cfg.clock.skipping && !this.missedOpen;
@@ -332,35 +444,76 @@ export class PlaySession {
     this.lastRt = this.rt;
     this.shallowT -= dt;
     this.slowT -= dt;
+    this.transferT = Math.max(0, this.transferT - dt);
+    if (this.transferT > 0 || this.cfg.clock.skipping) inp = { x: 0, y: 0 };
 
     this.lastApproachSpeed = null;
     if (this.mode === 'boat') {
+      const b = this.boat;
+      const from = { x: b.x, z: b.z, h: b.h };
+      const wasPushing = !!b.push;
       this.updateForm(dt);
       const f = this.form;
       const r = this.formEnabled && (f.p > 0 || f.dir !== 0 || this.landingResidual)
-        ? stepBoat(this.boat, inp, dt, this.depthAt, this.limit(), {
+        ? stepBoat(b, inp, dt, this.depthAt, this.limit(), {
           mix: this.formMix, forwardCap: f.p > 0 ? FORM.forwardCap : BOAT.vMax,
         })
-        : stepBoat(this.boat, inp, dt, this.depthAt, this.limit());
+        : stepBoat(b, inp, dt, this.depthAt, this.limit());
       this.lastApproachSpeed = r.approachSpeed ?? null;
-      if (this.landingResidual && this.boat.v <= BOAT.accelFwd / BOAT.drag) this.landingResidual = false;
-      if (this.boat.grounded && (f.p > 0 || f.dir !== 0)) this.resetForm();
+      if (this.landingResidual && b.v <= BOAT.accelFwd / BOAT.drag) this.landingResidual = false;
+      let hullBlocked = false;
+      if (this.cfg.pier && (from.x !== b.x || from.z !== b.z || from.h !== b.h)) {
+        const result = sweptBoat(this.cfg.pier.sites, from, b, this.lv, this.cfg.heightAt,
+          this.hullOptions(wasPushing ? -Infinity : DRAFT));
+        if (result.blocked) {
+          // 기존 얕은 물 충돌과 같은 반동을 주되, 선체가 장애물 안으로 이동하지 않게 한다.
+          const impactSpeed = b.v;
+          Object.assign(b, from);
+          b.v = wasPushing ? 0 : impactSpeed * BOAT.bounce;
+          b.push = null;
+          b.grounded = isGrounded(this.depthAt(b.x, b.z));
+          r.bounced = true;
+          hullBlocked = true;
+        }
+      }
+      if (b.grounded && (f.p > 0 || f.dir !== 0)) this.resetForm();
       if (r.bounced && this.shallowT <= 0) {
-        ev.toast(this.cfg.structureNear?.(this.boat.x, this.boat.z, STRUCT_NEAR_R) ? BOAT_MSG.breakwater : BOAT_MSG.shallow);
+        const nearHarbor = (x: number, z: number) => this.cfg.structureNear?.(x, z, STRUCT_NEAR_R) ||
+          (this.cfg.pier && pierContains(this.cfg.pier.sites, x, z, STRUCT_NEAR_R));
+        // 선체 모서리가 먼저 닿으면 중심은 2.5m보다 더 멀리 남을 수 있다.
+        const hitHarbor = nearHarbor(b.x, b.z) || (hullBlocked && boatPoints(b).some(p => nearHarbor(p.x, p.z)));
+        ev.toast(hitHarbor ? BOAT_MSG.breakwater : BOAT_MSG.shallow);
         this.shallowT = BOAT.shallowMsgEvery;
       }
     } else {
+      if (this.mooring) {
+        this.boat.anchored = true;
+        this.boat.v = 0;
+        this.boat.push = null;
+        this.boat.grounded = isGrounded(this.depthAt(this.boat.x, this.boat.z));
+      }
       if (!this.missedOpen) {
         const x0 = this.pl.x;
         const z0 = this.pl.z;
-        const r = stepWalk(this.pl, moveVector(this.pl.yaw + camYaw, inp), dt, this.depthAt);
+        const previous = this.walkSupport;
+        let nextSupport: Support | null = previous;
+        const to = { x: x0, z: z0 };
+        const walkDepth: DepthFn = this.cfg.pier ? (x, z) => {
+          if (x === x0 && z === z0) return this.lv - previous.y;
+          to.x = x;
+          to.z = z;
+          nextSupport = resolveWalkSupport(this.cfg.pier!.sites, this.cfg.pier!.terrainSurface, previous, { x: x0, z: z0 }, to);
+          return nextSupport ? this.lv - nextSupport.y : Infinity;
+        } : this.depthAt;
+        const r = stepWalk(this.pl, moveVector(this.pl.yaw + camYaw, inp), dt, walkDepth);
         if (!Number.isNaN(r.angle)) this.plAngle = r.angle;
         // 걷기 문: 막히면 걷기 전 자리로 되돌린다(walk.ts는 그대로 둔다). 'wall'은 까닭을 알리지 않는다
         const gate = r.moved ? (this.cfg.gate?.(x0, z0, this.pl.x, this.pl.z) ?? 'ok') : 'ok';
         if (gate !== 'ok') {
           this.pl.x = x0;
           this.pl.z = z0;
-        }
+          this.support = previous;
+        } else if (r.moved) this.support = nextSupport;
         const why = gate === 'edge' ? WALK_MSG.bwEdge : gate === 'armor' ? WALK_MSG.bwArmor : r.blocked ? WALK_MSG.tooDeep : null;
         if (why && this.slowT <= 0) {
           ev.toast(why);
@@ -374,7 +527,7 @@ export class PlaySession {
   }
 
   private checkMissed(): void {
-    if (this.missedOpen || !isMissed(this.depthAt(this.pl.x, this.pl.z))) return;
+    if (this.missedOpen || !isMissed(this.walkDepthAt(this.pl.x, this.pl.z))) return;
     this.clearWarn();
     this.setMissed(true);
     this.cfg.events.tone([330, 262], 0.25, 'triangle');
@@ -384,8 +537,8 @@ export class PlaySession {
     this.warnT -= dt;
     if (this.warnT > 0 || this.missedOpen) return;
     this.warnT = 0.25;
-    const { model, clock, heightAt, events } = this.cfg;
-    const w = warnInfo(model, clock.t, clock.comp, heightAt(this.pl.x, this.pl.z), this.rt > 0);
+    const { model, clock, events } = this.cfg;
+    const w = warnInfo(model, clock.t, clock.comp, this.walkSupport.y, this.rt > 0);
     if (!w.show) {
       this.clearWarn();
       return;
@@ -407,6 +560,7 @@ export class PlaySession {
 
   private checkStamps(): void {
     const { bar, road, size } = this.cfg;
+    if (this.mode === 'walk' && this.walkSupport.kind !== 'ground') return;
     if (bar) {
       const d = this.barDist();
       if (this.lv < bar.crest - 0.02 && d < size * 0.32) this.stamp(STAMP.barFound);
@@ -415,17 +569,74 @@ export class PlaySession {
     if (road && this.lv < road.crest - 0.02 && this.roadDist() < size * ROAD_NEAR) this.stamp(STAMP.roadFound);
   }
 
-  /** 지금 눌러서 할 수 있는 행동. 없으면 null */
-  evalAct(): ActKind | null {
-    if (this.cfg.clock.skipping || this.uiLock || this.missedOpen) return null;
+  /** 접안 후보·같은 사다리 귀환 조건. 물때 미래 예측은 별도 요청 시에만 계산한다. */
+  pierAssessment(): Assessment | null {
+    const p = this.cfg.pier;
+    if (!p) return null;
+    let a: Assessment | null;
+    if (this.mode === 'boat') {
+      a = assessBerth(p.sites, this.boat, this.lv, this.cfg.heightAt, {
+        ...this.hullOptions(), preferred: this.preferredBerth ?? undefined,
+      });
+      this.preferredBerth = a?.berth ?? null;
+      if (a?.action === 'land' && !this.fiveMinuteReady(a.berth)) a = { ...a, action: null, reason: 'wait' };
+    } else if (this.mooring) {
+      const site = p.sites.find(s => s.id === this.mooring!.berth.pierId);
+      a = site ? assessReturn(site, this.mooring.berth, this.pl, this.walkSupport, this.lv) : null;
+    } else return null;
+    if (a && (this.uiLock || this.cfg.clock.skipping || this.missedOpen || this.boat.push || this.transferT > 0)) {
+      return { ...a, action: null, reason: 'locked' };
+    }
+    return a;
+  }
+
+  /** 잔교에서 55m 안으로 들어오면 안내만 띄우며 65m에서 해제한다. 행동 범위와 독립적이다. */
+  approachAssessment(): Assessment | null {
+    if (!this.cfg.pier || this.mode !== 'boat') return null;
+    const a = approachBerth(this.cfg.pier.sites, this.boat, this.lv, this.preferredApproach ?? undefined);
+    this.preferredApproach = a?.berth ?? null;
+    return a;
+  }
+
+  private fiveMinuteReady(berth: Berth): boolean {
+    const { model, clock } = this.cfg;
+    // 30초 간격. 수위 변화율의 상계로 두 검사 시각 사이에서도 여유를 확보한다.
+    const step = 1 / 120;
+    const pad = model.terms.reduce((v, c) => v + Math.abs(c.amp * c.speed) * Math.PI / 180, 0) * step / 2;
+    for (let i = 0; i <= 10; i++) {
+      const w = level(model, clock.t + i * step);
+      if (!berthReady(berth, w - pad) || !berthReady(berth, w + pad)) return false;
+    }
+    return true;
+  }
+
+  /** 다음 유효한 분 단위 승선 구간. 매 프레임의 행동 판정에서는 호출하지 않는다. */
+  pierWindow(berth = this.mooring?.berth ?? this.pierAssessment()?.berth): [number, number] | null {
+    if (!berth) return null;
+    const { model, clock } = this.cfg;
+    const c = this.cachedWindow;
+    if (c?.berth === berth && clock.t >= c.t && (c.result ? clock.t < c.result[1] : clock.t - c.t < 0.25)) return c.result;
+    const result = nextBerthWindow(berth, model, clock.t);
+    this.cachedWindow = { berth, t: clock.t, result };
+    return result;
+  }
+
+  private actionTarget(): ActionTarget | null {
+    if (this.cfg.clock.skipping || this.uiLock || this.missedOpen || this.transferT > 0) return null;
     if (this.mode === 'boat') {
       if (this.boat.push) return null;
-      if (this.boat.grounded) return 'push';
+      if (this.boat.grounded) return { kind: 'push', berth: null };
       if (this.formEnabled && (this.form.p !== 0 || this.form.dir !== 0)) return null;
-      if (Math.abs(this.boat.v) < WALK.landSpeed && findDry(this.landDepthFrom(this.boat.x, this.boat.z), this.boat.x, this.boat.z, WALK.landRange)) return 'land';
+      const pier = this.pierAssessment();
+      if (pier) return pier.action === 'land' ? { kind: 'land', berth: pier.berth } : null;
+      if (this.beachLandPoint()) return { kind: 'land', berth: null };
     } else {
+      if (this.mooring) {
+        const pier = this.pierAssessment();
+        return pier?.action === 'board' ? { kind: 'board', berth: pier.berth } : null;
+      }
       const d = Math.hypot(this.pl.x - this.boat.x, this.pl.z - this.boat.z);
-      if (d < WALK.boardRange && nearWater(this.depthAt, this.pl.x, this.pl.z, WALK.boardNearWater)) return 'board';
+      if (this.walkSupport.kind === 'ground' && d < WALK.boardRange && nearWater(this.depthAt, this.pl.x, this.pl.z, WALK.boardNearWater)) return { kind: 'board', berth: null };
     }
     return null;
   }
@@ -438,17 +649,41 @@ export class PlaySession {
     return findDry(this.landDepthFrom(b.x, b.z), b.x, b.z, WALK.landRange) !== null;
   }
 
+  private actionKey(target: ActionTarget | null): string | null {
+    return target ? `${target.kind}:${target.berth ? `${target.berth.pierId}:${target.berth.side}` : 'beach'}` : null;
+  }
+
+  /** 지금 눌러서 할 수 있는 행동. 없으면 null */
+  evalAct(): ActKind | null { return this.actionTarget()?.kind ?? null; }
+
+  /** 버튼에 실제 표시한 행동의 대상까지 기억한다. */
+  displayAct(): ActKind | null {
+    const target = this.actionTarget();
+    this.shownAct = this.actionKey(target);
+    return target?.kind ?? null;
+  }
+
   /** 행동 버튼의 글자 */
   actLabel(k: ActKind | null): string {
+    if (k === 'land' && this.preferredBerth) return PIER_T.land;
+    if (k === 'board' && this.mooring) return PIER_T.board;
     if (k) return ACT_LABEL[k];
     return this.mode === 'boat' ? HUD_T.actBoat : HUD_T.actWalk;
   }
 
-  /** 행동을 한다. 한 일(ActKind)을 돌려주고, 못 하면 null */
+  /** 행동을 한다. 표시 시점과 달라진 대상은 새로 확인할 때까지 실행하지 않는다. */
   doAct(): ActKind | null {
+    const beforeLevel = this.lv;
     this.refresh();
-    const k = this.evalAct();
-    if (!k) return null;
+    if (this.cfg.pier && this.mode === 'boat' && !this.boat.push && this.lv !== beforeLevel) this.boat.grounded = isGrounded(this.depthAt(this.boat.x, this.boat.z));
+    const target = this.actionTarget();
+    if (this.shownAct !== undefined && this.shownAct !== this.actionKey(target)) {
+      this.cfg.events.toast(PIER_T.changed, 3);
+      return null;
+    }
+    if (!target) return null;
+    const k = target.kind;
+    if (target.berth) return this.transferAtPier(target);
     const { events, model, clock } = this.cfg;
     const b = this.boat;
     if (k === 'land') {
@@ -460,13 +695,20 @@ export class PlaySession {
       this.plAngle = b.h;
       this.mode = 'walk';
       this.resetForm();
+      this.support = null;
       // 물이 더 빠져도 뜰 수 있는 깊은 쪽에 닻을 내린다
       const low = this.rt < 0 ? nextExtreme(model, clock.t, 'low') : null;
       const fall = low === null ? 0 : Math.max(0, this.lv - level(model, low));
       const need = DRAFT + fall + WALK.anchorMargin;
       let a = findDeep(this.pathDepth(b.x, b.z, need), b.x, b.z, need, WALK.anchorSearch);
       if (a && Math.hypot(a.x - this.pl.x, a.z - this.pl.z) > WALK.boardRange - 5) {
-        a = findDeep(this.pathDepth(this.pl.x, this.pl.z, need), this.pl.x, this.pl.z, need, Math.min(WALK.anchorSearch, WALK.boardRange - 5)) ?? a;
+        const nearWalker = this.pathDepth(this.pl.x, this.pl.z, need, false);
+        const nearBoat = this.pathDepth(b.x, b.z, need);
+        const candidateDepth: DepthFn = (x, z) => {
+          const d = nearWalker(x, z);
+          return this.cfg.pier && d >= need ? nearBoat(x, z) : d;
+        };
+        a = findDeep(candidateDepth, this.pl.x, this.pl.z, need, Math.min(WALK.anchorSearch, WALK.boardRange - 5)) ?? a;
       }
       const moved = !!a && Math.hypot(a.x - b.x, a.z - b.z) > 1;
       if (a) {
@@ -480,7 +722,14 @@ export class PlaySession {
       events.toast(moved ? WALK_MSG.landedMoved : WALK_MSG.landed, 4);
       events.tone([392, 523], 0.14);
     } else if (k === 'board') {
-      const p = findDeep(this.pathDepth(this.pl.x, this.pl.z, DRAFT + WALK.boardMargin), this.pl.x, this.pl.z, DRAFT + WALK.boardMargin, WALK.boardSearch) ?? { x: b.x, z: b.z };
+      const need = DRAFT + WALK.boardMargin;
+      const path = this.pathDepth(this.pl.x, this.pl.z, need, false);
+      const candidate = findDeep(path, this.pl.x, this.pl.z, need, WALK.boardSearch);
+      if (!candidate && this.cfg.pier && path(b.x, b.z) < need) {
+        events.toast(PIER_T.noSafePath, 4);
+        return null;
+      }
+      const p = candidate ?? { x: b.x, z: b.z };
       b.x = p.x;
       b.z = p.z;
       b.push = null;
@@ -489,6 +738,7 @@ export class PlaySession {
       b.anchored = false;
       this.mode = 'boat';
       this.resetForm();
+      this.support = null;
       this.clearWarn();
       events.tone([523, 392], 0.14);
       events.toast(WALK_MSG.boarded);
@@ -503,12 +753,122 @@ export class PlaySession {
         events.toast(BOAT_MSG.pushNone);
       }
     }
+    this.shownAct = undefined;
     return k;
+  }
+
+  private clearDeparture(berth: Berth, water: number): boolean {
+    const p = this.cfg.pier;
+    const end = berth.exit[berth.exit.length - 1];
+    return !!p && !!end && !sweptBoat(p.sites, berth.boat, end, water, this.cfg.heightAt,
+      this.hullOptions(PIER.MIN_DEPTH, false)).blocked;
+  }
+
+  private transferAtPier(target: ActionTarget): ActKind | null {
+    const berth = target.berth;
+    const p = this.cfg.pier;
+    if (!berth || !p) return null;
+    const site = p.sites.find(s => s.id === berth.pierId);
+    if (!site) return null;
+    const { events, clock } = this.cfg;
+    if (!this.clearDeparture(berth, this.lv)) {
+      events.toast(PIER_T.noSafePath, 4);
+      return null;
+    }
+    this.resetForm();
+    if (target.kind === 'land') {
+      const foot = supportAt(p.sites, p.terrainSurface, berth.foot.x, berth.foot.z, { kind: 'deck', pierId: berth.pierId, y: PIER.DECK_Y });
+      if (foot.kind !== 'deck' || foot.pierId !== berth.pierId) return null;
+      this.mooring = { berth, landedAt: clock.t, lastSafePose: { x: this.boat.x, z: this.boat.z, h: this.boat.h } };
+      Object.assign(this.boat, newBoat(berth.boat.x, berth.boat.z, berth.boat.h), { anchored: true });
+      const yaw = berth.boat.h + Math.PI;
+      Object.assign(this.pl, berth.foot, { yaw });
+      this.plAngle = yaw;
+      this.mode = 'walk';
+      this.support = foot;
+      events.toast(PIER_T.landed, 4);
+      events.tone([392, 523], 0.14);
+    } else if (target.kind === 'board') {
+      Object.assign(this.boat, newBoat(berth.boat.x, berth.boat.z, berth.boat.h));
+      this.mode = 'boat';
+      this.clearPierState();
+      this.clearWarn();
+      events.toast(PIER_T.boarded, 4);
+      events.tone([523, 392], 0.14);
+    } else return null;
+    this.transferT = 0.18;
+    this.shownAct = null;
+    return target.kind;
+  }
+
+  /** 같은 사다리에서 다음 유효 물때까지 건너뛴다. 승선은 별도 입력이다. */
+  waitForPier(): boolean {
+    if (!this.mooring || this.mode !== 'walk') return false;
+    this.refresh();
+    const a = this.pierAssessment();
+    if (!a || !['shallow', 'height', 'wait'].includes(a.reason)) return false;
+    const b = this.mooring.berth;
+    const support = this.walkSupport;
+    if (support.kind !== 'deck' || support.pierId !== b.pierId ||
+      Math.hypot(this.pl.x - b.foot.x, this.pl.z - b.foot.z) > PIER.BOARD_R) return false;
+    const window = this.pierWindow(b);
+    if (!window || !(window[0] > this.cfg.clock.t) || !this.trySkip(window[0])) return false;
+    const w = level(this.cfg.model, window[0]);
+    if (!berthReady(b, w) || !this.clearDeparture(b, w)) {
+      this.cfg.events.toast(PIER_T.noSafePath, 4);
+      return false;
+    }
+    this.cfg.clock.skipTo(window[0]);
+    this.shownAct = null;
+    return true;
+  }
+
+  /** 안전하게 뜨는 마지막 자세 또는 시작 자세와 시간으로 복원한다. 유효 후보가 없으면 기존 상태를 보존한다. */
+  recoverPier(): boolean {
+    if (!this.mooring || !this.cfg.pier) return false;
+    const p = this.cfg.pier;
+    const { clock, model, heightAt, events } = this.cfg;
+    const valid = (pose: Pose, t: number) => !sweptBoat(p.sites, pose, pose, level(model, t), heightAt, this.hullOptions(DRAFT, false)).blocked;
+    const last = this.mooring.lastSafePose;
+    let pose: Start | null = null;
+    let t = clock.t;
+    if (valid(last, t)) pose = last;
+    else if (this.home && valid(this.home.pose, this.home.t)) {
+      pose = this.home.pose;
+      t = this.home.t;
+    }
+    if (!pose) return false;
+    const home = this.home;
+    clock.t = t;
+    this.uiLock = false;
+    this.reset(pose);
+    this.home = home;
+    events.toast(PIER_T.recovered, 4);
+    return true;
   }
 
   /** '배에서 다시 시작': 물때 놓침 화면을 닫고 배로 돌아온다 */
   restartFromBoat(): void {
     this.resetForm();
+    if (this.mooring) {
+      if (!this.recoverPier()) this.cfg.events.toast(PIER_T.cannotRecover, 4);
+      return;
+    }
+    if (this.cfg.pier) {
+      this.refresh();
+      const safe = (pose: Pose, t: number) => !sweptBoat(this.cfg.pier!.sites, pose, pose,
+        level(this.cfg.model, t), this.cfg.heightAt, this.hullOptions(DRAFT, false)).blocked;
+      if (!safe(this.boat, this.cfg.clock.t)) {
+        if (!this.home || !safe(this.home.pose, this.home.t)) {
+          this.cfg.events.toast(PIER_T.cannotRecover, 4);
+          return;
+        }
+        this.cfg.clock.t = this.home.t;
+        this.reset(this.home.pose);
+        return;
+      }
+    }
+    this.clearPierState();
     this.setMissed(false);
     this.clearWarn();
     this.mode = 'boat';
@@ -523,10 +883,10 @@ export class PlaySession {
    * 막았으면 false.
    */
   trySkip(to: number, ignoreUiLock = false): boolean {
-    if (this.missedOpen || (!ignoreUiLock && this.uiLock)) return false;
+    if (this.missedOpen || this.cfg.clock.skipping || !Number.isFinite(to) || to <= this.cfg.clock.t || (!ignoreUiLock && this.uiLock)) return false;
     if (this.mode !== 'walk') return true;
-    const { model, clock, heightAt, events } = this.cfg;
-    if (!skipBlocked(model, clock.t, to, heightAt(this.pl.x, this.pl.z))) return true;
+    const { model, clock, events } = this.cfg;
+    if (!skipBlocked(model, clock.t, to, this.walkSupport.y)) return true;
     events.toast(WALK_MSG.skipBlocked, 4);
     return false;
   }

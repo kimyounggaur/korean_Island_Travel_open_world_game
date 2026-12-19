@@ -101,6 +101,17 @@ describe('해도 자료 만들기', () => {
     gp.piers.forEach((q, k) => expect(Math.hypot(real.piers[k].x1 - real.piers[k].x0, real.piers[k].z1 - real.piers[k].z0)).toBeCloseTo(q.len, 6));
   });
 
+  it('선착장 ID, 섬 카드 연결과 미확인 상태를 같은 지도 자료로 보존한다', () => {
+    const spec = buildMapSpec(gp,BARS,SIZE);
+    expect(spec.piers.map(p=>p.id).sort()).toEqual(['ijak-pier','seungbong-pier','soijak-pier']);
+    expect(spec.piers.find(p=>p.id==='ijak-pier')?.cardId).toBe('daeijak');
+    expect(spec.piers.find(p=>p.id==='seungbong-pier')?.cardId).toBe('seungbong');
+    expect(spec.piers.every(p => p.sides.length === 0)).toBe(true);
+    expect(spec.piers.some(p => p.name.includes('큰풀안'))).toBe(false);
+    const practice = buildMapSpec({...gp, piers:[{id:'practice-pier',name:'연습 선착장',x:0,z:0,len:12,dirDeg:0}]},[],SIZE);
+    expect(practice.piers[0].cardId).toBeNull();
+  });
+
   it('게임 좌표만 쓴다: 이름표가 실제 m(×4)가 아니라 게임 m이다', () => {
     const spec = buildMapSpec(gp, BARS, SIZE);
     const pul = spec.labels.find((l) => l.name === '풀등');

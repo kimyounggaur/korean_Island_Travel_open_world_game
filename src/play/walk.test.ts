@@ -173,6 +173,12 @@ describe('걷는 중 시간 건너뛰기 막기', () => {
     expect(skipBlocked(m, tl, tl + 100, 5)).toBe(false);
   });
 
+  it('40개 시간 표본 사이의 짧은 만조도 놓치지 않는다', () => {
+    const quickPeak = { z0: 0, terms: [{ name: 'test', amp: 1, speed: 7200, phase: 180 }] };
+    // 40등분(매 3분)은 저조만 보게 되는 시험 모형. 중간 만조를 검출해야 한다.
+    expect(skipBlocked(quickPeak, 0, 2, .9)).toBe(true);
+  });
+
   it('24시간보다 긴 건너뛰기(사리·조금 이동)도 낮은 땅(CREST)에서는 막는다', () => {
     expect(skipBlocked(m, tl, tl + 100, CREST)).toBe(true);
   });

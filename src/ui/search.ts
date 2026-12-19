@@ -6,6 +6,7 @@ import type { IslandsFile } from '../data/islands';
 import type { Journal } from '../journal/journal';
 import type { ObsSpot } from '../photo/flow';
 import type { PortalFile } from '../data/island-portal';
+import type { MapPier } from './sea-map';
 import './search.css';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -13,7 +14,7 @@ const node = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''
   const n = document.createElement(tag); if(cls) n.className=cls; if(text) n.textContent=text; return n;
 };
 type Filter = 'all' | SearchKind;
-const filters: readonly Filter[] = ['all','rollbook','island','card','observation','journal'];
+const filters: readonly Filter[] = ['all','rollbook','island','card','pier','observation','journal'];
 
 export class UnifiedSearch {
   readonly dialog = $<HTMLDialogElement>('globalSearch');
@@ -31,7 +32,7 @@ export class UnifiedSearch {
   beforeOpen = () => {};
   onChange = () => {};
   onSelect: (entry: SearchEntry) => void = () => {};
-  getData: () => {registry: RegistryFile;chart: ChartFile;islands: IslandsFile;journal: Journal | null;spots: readonly ObsSpot[];portal?: PortalFile | null} = () => { throw new Error('missing data'); };
+  getData: () => {registry: RegistryFile;chart: ChartFile;islands: IslandsFile;journal: Journal | null;spots: readonly ObsSpot[];portal?: PortalFile | null;piers?: readonly MapPier[]} = () => { throw new Error('missing data'); };
   canSelect: (entry: SearchEntry) => boolean = () => true;
 
   constructor() {
@@ -57,7 +58,7 @@ export class UnifiedSearch {
     this.beforeOpen();
     this.opener=trigger;
     const data=this.getData();
-    this.entries=buildSearchIndex(data.registry,data.chart,data.islands,data.journal,data.spots,data.portal);
+    this.entries=buildSearchIndex(data.registry,data.chart,data.islands,data.journal,data.spots,data.portal,data.piers);
     this.dialog.showModal();
     this.render();
     this.input.focus({preventScroll:true});

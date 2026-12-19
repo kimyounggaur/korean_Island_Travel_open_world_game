@@ -1,5 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 
+// 새 선착장 소품은 실제 설치 수에 따라 조건부로 받는다. 기존 모델 로딩 회귀와 분리해서 검사한다.
+const PIER_MODELS = new Set(['pier_fender', 'pier_ladder', 'pier_lifebuoy', 'pier_rope', 'pier_sign', 'pier_lamp', 'pier_tide_post', 'pier_ramp']);
+const existingModels = (names: string[]) => names.filter((name) => !PIER_MODELS.has(name));
+
 // F-3: 항구 모델 4종(윗길 판, 테트라포드 더미, 방파제 등대, 간이 대합실)이 게임에 들어온 모습을 본다.
 // - 시험 항구(?harbor=test, 개발 서버에서만)에서는 4개를 모두 받고 단순 도형 넷이 감춰지며 모델이 그려진다.
 // - 모델 파일 받기가 끊어지면 단순 도형으로 열린다.
@@ -14,7 +18,7 @@ const SHAPE_OF: Record<(typeof HARBOR_MODELS)[number], string> = {
   waiting_shelter: 'shelters',
 };
 
-type Obj = { visible: boolean; count?: number; parent: unknown } | null;
+type Obj = { visible: boolean; count?: number; parent: unknown; layers: { set: (channel: number) => void } } | null;
 type Iiv = {
   ready: boolean;
   assetsReady: Promise<string[]>;
@@ -117,12 +121,12 @@ const shapeState = (page: Page) =>
     );
   });
 
-test('F-3-1. 시험 항구는 모델 16종을 모두 받고, 단순 도형 넷은 감춰지며 모델이 그려지고 목표 안이다', async ({ page }, info) => {
+test('F-3-1. 시험 항구는 기존 모델 16종을 모두 받고, 단순 도형 넷은 감춰지며 모델이 그려지고 목표 안이다', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', '그리기 수는 컴퓨터 화면 기준으로 잰다');
   const errors = watchErrors(page);
   const seen = trackModels(page);
   const names = await open(page, '?harbor=test');
-  expect(new Set(names).size).toBe(16);
+  expect(new Set(existingModels(names)).size).toBe(16);
   for (const id of HARBOR_MODELS) {
     expect(names, id).toContain(id);
     expect(seen.filter((s) => s === id), id + ' 요청 횟수').toHaveLength(1);
@@ -156,7 +160,8 @@ test('F-3-1. 시험 항구는 모델 16종을 모두 받고, 단순 도형 넷�
         const q = window.__iiv as unknown as Iiv;
         for (const id of ids) for (let i = 0; i < 3; i++) {
           const o = q.sea.scene.getObjectByName(`${id}-${i}`);
-          if (o) o.visible = v && (o.count ?? 0) > 0;
+          // LOD 갱신은 visible을 다시 쓰므로, 카메라 레이어로만 비교 대상을 숨긴다.
+          if (o) o.layers.set(v ? 0 : 1);
         }
       },
       [on, [...HARBOR_MODELS]] as const,
@@ -176,7 +181,7 @@ test('F-3-2. 모델 파일 네 개를 받지 못하면 단순 도형 다섯 가�
   const errors = watchErrors(page);
   await page.route(/\/models\/(breakwater_cap|breakwater_armor|harbor_light|waiting_shelter)\.glb/, (r) => r.abort());
   const names = await open(page, '?harbor=test');
-  expect(names).toHaveLength(12);
+  expect(existingModels(names)).toHaveLength(12);
   for (const id of HARBOR_MODELS) expect(names).not.toContain(id);
   await standNearBreakwater(page);
   expect(await shapeState(page)).toEqual({ 'harbor-solid': true, 'breakwater-caps': true, 'breakwater-armor': true, 'harbor-lights': true, shelters: true });
@@ -192,7 +197,7 @@ test('F-3-3. 한 모델 파일만 깨져도 그 모델의 단순 도형만 남�
   const errors = watchErrors(page);
   await page.route('**/models/harbor_light.glb', (r) => r.fulfill({ body: 'Invalid GLB' }));
   const names = await open(page, '?harbor=test');
-  expect(names).toHaveLength(15);
+  expect(existingModels(names)).toHaveLength(15);
   expect(names).not.toContain('harbor_light');
   await standNearBreakwater(page);
   const shapes = await shapeState(page);
@@ -216,12 +221,12 @@ test.describe('받는 규칙: 시설이 없는 바다는 항구 모델을 받지
       const names = await open(page, query);
       await page.locator('#go').click();
       await page.waitForTimeout(800);
-      expect(new Set(names).size).toBe(12);
+      expect(new Set(existingModels(names)).size).toBe(12);
       for (const id of HARBOR_MODELS) {
         expect(names, id).not.toContain(id);
         expect(seen, id + ' 요청').not.toContain(id);
       }
-      expect(new Set(seen).size).toBe(12);
+      expect(new Set(existingModels(seen)).size).toBe(12);
       // 놓을 자리도 없고 그려지는 것도 없다
       const r = await page.evaluate((ids) => {
         const q = window.__iiv as unknown as Iiv;
@@ -240,14 +245,14 @@ test.describe('받는 규칙: 시설이 없는 바다는 항구 모델을 받지
     const names = await open(page, '');
     await page.locator('#go').click();
     await page.waitForTimeout(800);
-    expect(new Set(names).size).toBe(15);
+    expect(new Set(existingModels(names)).size).toBe(15);
     expect(names).toContain('breakwater_cap');
     expect(names).toContain('harbor_light');
     expect(names).toContain('waiting_shelter');
     expect(names).not.toContain('breakwater_armor');
     expect(seen).not.toContain('breakwater_armor');
     expect(seen).toContain('waiting_shelter');
-    expect(new Set(seen).size).toBe(15);
+    expect(new Set(existingModels(seen)).size).toBe(15);
     const r = await page.evaluate((ids) => {
       const q = window.__iiv as unknown as Iiv;
       return ids.map((id) => q.scenery[id].length);

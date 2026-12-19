@@ -9,8 +9,10 @@ const soft = process.env.PW_SWIFTSHADER === '1';
 
 export default defineConfig({
   testDir: 'tests/e2e',
-  timeout: 90_000,
-  expect: { timeout: 15_000 },
+  // 하드웨어 GPU가 없는 소프트웨어 렌더러는 첫 프레임과 캡처가 오래 걸린다.
+  // 일반 실행의 기준은 유지하고, 명시적으로 켠 시험 환경에서만 제한 시간을 늘린다.
+  timeout: soft ? 300_000 : 90_000,
+  expect: { timeout: soft ? 60_000 : 15_000 },
   reporter: [['list']],
   use: {
     baseURL: `http://127.0.0.1:${port}`,
@@ -26,10 +28,9 @@ export default defineConfig({
     timeout: 120_000,
   },
   projects: [
-    // CPU 소프트웨어 렌더러는 폰의 CSS 화면 크기는 유지하고 DPR만 1로 낮춰 시간 초과를 줄인다. 실제 기기 성능 측정은 아니다.
     { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
-    { name: 'phone', use: { ...devices['Pixel 7'], ...(soft ? { deviceScaleFactor: 1 } : {}) } },
+    { name: 'phone', use: { ...devices['Pixel 7'] } },
     // 폰 가로: 브라우저 주소창을 뺀 863×360(세로 방향보다 훨씬 낮아서 겹침이 가장 먼저 드러나는 화면)
-    { name: 'phone-landscape', use: { ...devices['Pixel 7 landscape'], ...(soft ? { deviceScaleFactor: 1 } : {}) } },
+    { name: 'phone-landscape', use: { ...devices['Pixel 7 landscape'] } },
   ],
 });

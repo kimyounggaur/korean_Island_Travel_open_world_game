@@ -4,6 +4,8 @@ import { DECK_W, DECK_Y } from '../world/props-plan';
 import { isEmptyPlan, type HarborPlan } from '../world/harbor-plan';
 import { makeHarborShapes, type HarborShapes } from './harbor-shapes';
 import type { SeaUniforms } from './sea-scene';
+import type { Scenery } from '../world/coastal-plan';
+import { makePierShapes, PierWaterLights } from './pier-shapes';
 
 const lam = (c: number) => new THREE.MeshLambertMaterial({ color: c });
 
@@ -18,9 +20,10 @@ export class IslandProps {
   pierCount = 0;
   /** 항구 시설의 단순 도형. 방파제도 대합실도 없으면 null */
   harbor: HarborShapes | null = null;
+  private pierEffects: PierWaterLights | null = null;
 
   /** harbor는 항구 배치(없거나 비어 있으면 아무것도 더하지 않는다), tide는 물에 젖는 띠에 쓰는 수위 값 */
-  constructor(trees: TreeSpec[], piers: PierPlan[], harbor?: HarborPlan | null, tide?: SeaUniforms) {
+  constructor(trees: TreeSpec[], piers: PierPlan[], harbor?: HarborPlan | null, tide?: SeaUniforms, scenery?: Scenery) {
     this.group.name = 'island-props';
     if (trees.length) this.group.add(this.makeTrees(trees));
     if (piers.length) this.makePiers(piers);
@@ -28,7 +31,16 @@ export class IslandProps {
       this.harbor = makeHarborShapes(harbor, tide);
       this.group.add(this.harbor.group);
     }
+    if(scenery){
+      this.group.add(makePierShapes(scenery,tide));
+      if(tide){
+        this.pierEffects=new PierWaterLights(scenery,tide);
+        this.group.add(this.pierEffects.group);
+      }
+    }
   }
+
+  updatePierEffects(camera:THREE.Vector3){this.pierEffects?.update(camera);}
 
   private makeTrees(specs: TreeSpec[]): THREE.InstancedMesh {
     const g = new THREE.ConeGeometry(2.1, 6.5, 7);
@@ -83,6 +95,8 @@ export class IslandProps {
 
   /** 모양과 재질을 모두 비운다(권역을 바꿀 때). */
   dispose(): void {
+    this.pierEffects?.dispose();
+    this.pierEffects=null;
     this.group.traverse((o) => {
       if (o instanceof THREE.InstancedMesh) {
         o.geometry.dispose();

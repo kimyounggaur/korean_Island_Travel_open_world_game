@@ -161,6 +161,13 @@ test('조이스틱을 위로 밀면 배가 나아간다 (폰)', async ({ page, i
   await page.mouse.down();
   await page.mouse.move(cx, cy - 40, { steps: 4 });
   await page.waitForTimeout(2500);
+  await expect.poll(async () => {
+    const at = await page.evaluate(() => {
+      const b = (window.__iiv as unknown as Iiv).play.boat;
+      return { x: b.x, z: b.z };
+    });
+    return Math.hypot(at.x - before.x, at.z - before.z);
+  }, { timeout: process.env.PW_SWIFTSHADER === '1' ? 120_000 : 15_000 }).toBeGreaterThan(0.2);
   const knob = await page.locator('#knob').evaluate((el) => (el as HTMLElement).style.transform);
   expect(knob).toContain('translate(');
   await page.mouse.up();
@@ -364,6 +371,7 @@ test('걷다가 물가에서 [배에 오르기]로 다시 배를 탄다', async 
   expect(await page.evaluate(findLanding)).not.toBeNull();
   await page.evaluate(() => {
     const q = window.__iiv as unknown as Iiv;
+    q.sync(); // 시험 통로의 위치 변경 뒤 새 행동 표시를 반영한다.
     q.play.doAct(); // 내리기
   });
   // 물가(물 깊이 0.15 m쯤)까지 걸어 간다

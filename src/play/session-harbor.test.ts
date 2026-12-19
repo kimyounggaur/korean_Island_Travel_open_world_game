@@ -14,11 +14,13 @@ import { Heightfield, decodeU16 } from '../world/heightfield';
 import { toGamePlaces, type Breakwater, type Places } from '../world/places';
 import { DRAFT, findDry, isGrounded, newBoat, stepBoat } from './boat';
 import { GameClock } from './clock';
-import { PlaySession, type PlayEvents } from './session';
+import { PlaySession, type PlayEvents, type PierAccess } from './session';
+import { buildPierSites } from '../world/pier-plan';
+import { surfaceHeight } from '../render/coastal-grid';
 import { WALK } from './walk';
 
 /** 진짜 항구 함수를 꽂은 놀이 계산. 물 높이는 lv(m)로 고정한다(성분 없는 물때 모형: 오르내리지 않는다) */
-function session(H: Harbor, size: number, lv: number) {
+function session(H: Harbor, size: number, lv: number, pier?: PierAccess) {
   const toasts: string[] = [];
   const events: PlayEvents = { toast: (m) => toasts.push(m), tone: () => undefined, warn: () => undefined, missed: () => undefined };
   const s = new PlaySession({
@@ -31,6 +33,8 @@ function session(H: Harbor, size: number, lv: number) {
     noLanding: (x, z) => H.keepOut(x, z),
     gate: (x0, z0, x1, z1) => H.walkGate(x0, z0, x1, z1),
     pathBlocked: (x0, z0, x1, z1, lv) => H.boatPathBlocked(x0, z0, x1, z1, lv),
+    structureNear: H.near,
+    pier,
     stamps: new StampBook(),
     events,
   });
@@ -246,4 +250,40 @@ describe('[내리기]: 진짜 대이작도 지형의 시험 항구', () => {
     // 잰 값을 못 박는다: 360번 가운데 337번 내렸고 윗길 건너편에 내린 것은 0번(예전 방식은 34번). 내릴 곳을 잃은 것은 1번.
     expect({ tries, landed, across, oldAcross, lost }).toEqual({ tries: 360, landed: 337, across: 0, oldAcross: 34, lost: 1 });
   }, 60000);
+});
+
+
+describe('전용 잔교가 함께 있는 시험 항구: 기존 방파제 동작 유지', () => {
+  const surface = (x: number, z: number) => Math.max(surfaceHeight(T, hf.size, hf.size / (hf.n - 1), x, z), HR.raisedAt(x, z));
+  const pier: PierAccess = { sites: buildPierSites(real.piers, surface, HR.heightAt, {
+    limit: meta.size * .47, highWater: 4.03, blockedGround: HR.keepOut, harborPathBlocked: HR.boatPathBlocked,
+  }), terrainSurface: surface };
+
+  it('방파제 윗길에서 사람의 승선 경로를 조사하고 물 위에서 안전한 선체 자세를 고른다', () => {
+    for (const along of [8, 16, 24, 34]) {
+      const { s } = session(HR, meta.size, 4.03, pier);
+      const p = alongReal(along);
+      s.reset({ x: p.x + p.lx * 60, z: p.z + p.lz * 60, h: 0 });
+      s.mode = 'walk';
+      s.pl.x = p.x;
+      s.pl.z = p.z;
+      expect(s.displayAct()).toBe('board');
+      expect(s.doAct()).toBe('board');
+      expect(s.mode).toBe('boat');
+      expect(HR.raisedAt(s.boat.x, s.boat.z)).toBe(-Infinity);
+      expect(s.depthAt(s.boat.x, s.boat.z)).toBeGreaterThanOrEqual(DRAFT + WALK.boardMargin);
+    }
+  });
+
+  it('선수·선미 충돌로 중심이 방파제에서 멀리 멈추더라도 방파제 안내를 보여 준다', () => {
+    for (const side of [-1, 1]) {
+      const { s, toasts } = session(HR, meta.size, 4.03, pier);
+      const p = alongReal(20);
+      const x = p.x + p.lx * side * 14, z = p.z + p.lz * side * 14;
+      s.reset({ x, z, h: Math.atan2(p.x - x, p.z - z) });
+      for (let i = 0; i < 400; i++) s.update(.05, { x: 0, y: 1 }, 0);
+      expect(toasts.at(-1)).toBe(BOAT_T.breakwater);
+      expect(s.depthAt(s.boat.x, s.boat.z)).toBeGreaterThanOrEqual(.6);
+    }
+  });
 });

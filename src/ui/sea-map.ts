@@ -36,12 +36,36 @@ export interface MapBar {
   z: number;
 }
 
+export interface MapPierSide {
+  side: -1 | 1;
+  x: number;
+  z: number;
+  /** 정박 지점과 출항 경로의 최고 바닥, 게임 물높이 한계 */
+  dockBottom: number;
+  maxBottom: number;
+  minWater: number;
+  maxWater: number;
+  enabled: boolean;
+  blockedReason: 'blocked' | 'noPath' | null;
+}
+
+export interface MapPier {
+  id: string;
+  name: string;
+  cardId: string | null;
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+  sides: MapPierSide[];
+}
+
 export interface MapSpec {
   bounds: Bounds;
   /** 높이 자료가 유효한 범위. 밖은 깊은 물로 가정하지 않는다. */
   terrainBounds?: Bounds;
   labels: MapLabel[];
-  piers: { x0: number; z0: number; x1: number; z1: number }[];
+  piers: MapPier[];
   spots: MapSpot[];
   bars: MapBar[];
   /** 방파제·대합실(게임 좌표). 시설이 없는 바다에서는 이 항목 자체가 없다. p는 자리를 확인하기 전인 시설. */
@@ -63,6 +87,8 @@ export interface MapNow {
   walking: boolean;
   /** 걷는 중에 세워 둔 배의 자리·방향(M-2). 배를 타고 있으면 없다 */
   boat?: { x: number; z: number; h: number } | null;
+  /** 현장 안내에서 사용: 계류한 선착장과 같은 사다리의 발 위치 */
+  pierMooring?: {pierId:string; side:-1|1; foot:{x:number;z:number}} | null;
   /** 지나온 길(M-2, 점선). 없으면 그리지 않는다 */
   track?: TrackView | null;
 }
@@ -208,7 +234,7 @@ export function mapCanvasSize(avail: number, viewportHeight: number, tabsBottom:
   return { w, h };
 }
 
-export type SeaSelection = { kind: 'spot' | 'label' | 'bar'; id: string };
+export type SeaSelection = { kind: 'spot' | 'label' | 'bar' | 'pier'; id: string };
 export interface SeaRecordState {
   spots?: ReadonlyMap<string, 'low' | 'high' | 'both'>;
   visited?: ReadonlySet<string>;
@@ -235,6 +261,25 @@ export function displacedAnchor(ax: number, ay: number, w: number, h: number, re
     if (good(x, y)) return [x, y];
   }
   return [clamp(ax, pad, w - pad), clamp(ay, pad, h - pad)];
+}
+
+/** 해도와 미니맵의 동일한 닻 기호. 중심점은 선착장 바다 쪽 끝이다. */
+export function drawPierAnchor(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, selected = false): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fillStyle = '#f6eacd'; ctx.fill();
+  ctx.strokeStyle = selected ? '#a33d24' : '#245e61';
+  ctx.lineWidth = selected ? 2 : 1.2; ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, -r * .48, r * .18, 0, Math.PI * 2);
+  ctx.moveTo(0, -r * .28); ctx.lineTo(0, r * .57);
+  ctx.moveTo(-r * .38, -r * .04); ctx.lineTo(r * .38, -r * .04);
+  ctx.moveTo(-r * .59, r * .14); ctx.quadraticCurveTo(-r * .57, r * .61, 0, r * .6);
+  ctx.quadraticCurveTo(r * .57, r * .61, r * .59, r * .14);
+  ctx.lineWidth = Math.max(1.2, r * .15); ctx.strokeStyle = '#245e61'; ctx.stroke();
+  ctx.restore();
 }
 
 const sameSelection = (a: SeaSelection | null, b: SeaSelection | null): boolean =>
@@ -356,6 +401,10 @@ export class SeaMapUi {
   }
 
   private find(kind: SeaSelection['kind'], id: string): { x: number; z: number } | undefined {
+    if (kind === 'pier') {
+      const p = this.spec.piers.find(p => p.id === id);
+      return p && { x: p.x1, z: p.z1 };
+    }
     return kind === 'spot' ? this.spec.spots.find((s) => s.id === id) :
       kind === 'bar' ? this.spec.bars.find((b) => b.id === id) : this.spec.labels.find((l) => labelId(l) === id);
   }
@@ -525,7 +574,7 @@ export class SeaMapUi {
       return (inBox || Math.min(visual, anchor) <= hit.r) ?
         [{ selection: { kind: hit.kind, id: hit.id }, d: inBox ? 0 : Math.min(visual, anchor), visual }] : [];
     }).sort((a, b) => a.d - b.d || a.visual - b.visual);
-    const unique = choices.filter((c, i) => !choices.slice(0, i).some((a) => sameSelection(a.selection, c.selection) || (a.selection.id === c.selection.id && a.selection.kind !== 'spot' && c.selection.kind !== 'spot')));
+    const unique = choices.filter((c, i) => !choices.slice(0, i).some((a) => sameSelection(a.selection, c.selection) || (a.selection.id === c.selection.id && [a.selection.kind,c.selection.kind].every(k => k === 'label' || k === 'bar'))));
     if (!unique.length) { this.clearSelection(); return; }
     const [first, second] = unique;
     if (second && this.onCandidates && !(first.visual <= 9 && second.visual > 18)) this.onCandidates(unique.map((a) => a.selection));
@@ -795,17 +844,46 @@ export class SeaMapUi {
       this.hits.push({ kind: 'bar', id: b.id, x, y, ax: x, ay: y, r: 18 });
       reserves.push({ x: x - 13, y: y - 13, w: 26, h: 26 });
     }
-    // 선착장은 정의된 양 끝점으로만 그린다.
-    for (const p of this.spec.piers) {
+    // 낮은 배율에서는 닻만, 확대하면 잔교 양 끝과 검증된 접안 면을 표시한다.
+    const pierZoom = this.v.k / fitView(this.spec.bounds, w, h).k;
+    if (pierZoom >= 2) for (const p of this.spec.piers) {
       const [x, y] = P(p.x0, p.z0), [a, b] = P(p.x1, p.z1);
+      if (!visible(x,y) && !visible(a,b)) continue;
       ctx.lineCap = 'round'; ctx.strokeStyle = C.halo; ctx.lineWidth = 4.5;
       ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(a, b); ctx.stroke();
-      ctx.strokeStyle = '#745032'; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.strokeStyle = selected('pier',p.id) ? C.selected : '#745032'; ctx.lineWidth = 2.5; ctx.stroke();
       ctx.lineCap = 'butt';
+      for (const side of p.sides) {
+        if (!side.enabled) continue;
+        const [sx,sy] = P(side.x,side.z);
+        if (visible(sx,sy)) ring(sx,sy,2.8,'#245e61');
+      }
     }
     this.drawHarbor(ctx, w, h);
     // 지나온 길: 점선. 핀·이름·내 모양보다 아래에, 항구 시설 위에 그린다
     strokeTrack(ctx, now?.track, now ? { x: now.x, z: now.z } : null, P, { color: C.track, width: 2.6, gap: 6 });
+    // 선택된 선착장 이름과 닻은 종이에 읽을 수 있게 표시한다. 터치 범위는 항상 22 CSS px.
+    for (const p of this.spec.piers) {
+      const [ax,ay] = P(p.x1,p.z1);
+      if (!visible(ax,ay)) continue;
+      const [x,y] = displacedAnchor(ax,ay,w,h,pinReserved,16);
+      if (x !== ax || y !== ay) { line(ax,ay,x,y); anchor(ax,ay); }
+      const sel = selected('pier',p.id);
+      drawPierAnchor(ctx,x,y,sel ? 12 : 9,sel);
+      const hit: HitRegion = {kind:'pier',id:p.id,x,y,ax,ay,r:22};
+      if (sel) {
+        ctx.font = `600 13px ${FONT}`;
+        const tw = ctx.measureText(p.name).width + 8;
+        const tx = clamp(x,tw/2+3,Math.max(tw/2+3,w-tw/2-3));
+        const ty = clamp(y+23,12,h-12);
+        haloText(p.name,tx,ty,13,C.selected);
+        hit.box = {x:tx-tw/2,y:ty-9,w:tw,h:18};
+        reserves.push(hit.box);
+      }
+      this.hits.push(hit);
+      reserves.push({x:x-12,y:y-12,w:24,h:24});
+      pinReserved.push([x,y]);
+    }
     const labelReqs: LabelReq[] = [];
     const labelInfo: Array<{ req: LabelReq; label: MapLabel; size: number }> = [];
     // 관측 핀 앵커는 그대로, 핀 몸체를 옮겨 플레이어 및 다른 핀과 충돌을 줄인다.

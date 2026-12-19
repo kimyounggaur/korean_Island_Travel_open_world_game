@@ -129,15 +129,21 @@ export function warnHtml(w: WarnInfo): string {
 
 /**
  * 걷는 중에 시간을 건너뛰면 물이 선 자리까지 차오르는지.
- * 24시간 이하에서는 t부터 to까지 40번 나누어 가장 높은 물을 보고, 24시간보다 길면 성분 최대 높이로 판단해
- * 봉우리가 빗나가지 않게 한다. 땅보다(0.1 m 여유) 높아지면 막는다.
+ * 24시간 이하에서는 1분 이하 간격으로 가장 높은 물을 검사하고 곡률 상계로 표본 사이의 봉우리도 보호한다.
+ * 24시간보다 길면 성분 최대 높이로 판단한다. 땅보다(0.1 m 여유) 높아지면 막는다.
  */
 export function skipBlocked(model: TideModel, t: number, to: number, groundH: number): boolean {
+  if (!Number.isFinite(t) || !Number.isFinite(to) || !Number.isFinite(groundH) || to < t) return true;
   if (to - t > 24) {
     const maxPossible = model.z0 + model.terms.reduce((s, c) => s + Math.abs(c.amp), 0);
     return maxPossible > groundH - 0.1;
   }
-  let mx = -99;
-  for (let i = 0; i <= 40; i++) mx = Math.max(mx, level(model, t + ((to - t) * i) / 40));
-  return mx > groundH - 0.1;
+  const steps = Math.max(1, Math.ceil((to - t) * 60));
+  const dt = (to - t) / steps;
+  // 선형 보간 오차는 max |W''| × dt² / 8 이하이다.
+  const curvatureBound = model.terms.reduce((s, c) => s + Math.abs(c.amp) * (c.speed * Math.PI / 180) ** 2, 0);
+  const pad = curvatureBound * dt ** 2 / 8;
+  let mx = -Infinity;
+  for (let i = 0; i <= steps; i++) mx = Math.max(mx, level(model, t + dt * i));
+  return mx + pad > groundH - 0.1;
 }

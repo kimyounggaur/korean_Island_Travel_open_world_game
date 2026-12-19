@@ -7,8 +7,9 @@ import type { Stamp } from '../journal/stamps';
 import type { Journal } from '../journal/journal';
 import type { ObsSpot } from '../photo/flow';
 import type { PortalFile } from './island-portal';
+import type { MapPier } from '../ui/sea-map';
 
-export type SearchKind = 'rollbook' | 'island' | 'card' | 'journal' | 'observation';
+export type SearchKind = 'rollbook' | 'island' | 'card' | 'journal' | 'observation' | 'pier';
 export interface SearchEntry {
   kind: SearchKind;
   id: string;
@@ -24,7 +25,7 @@ export const normalizeSearch = (s: string): string => s.normalize('NFKC').toLoca
 const compact = (s: string) => normalizeSearch(s).replace(/\s/g, '');
 
 /** 최신 게임 내 자료를 읽어 메모리에만 색인한다. 검색어, 사진, 도장은 서버로 전송하지 않는다. */
-export function buildSearchIndex(registry: RegistryFile, chart: ChartFile, islands: IslandsFile, journal: Journal | null, spots: readonly ObsSpot[] = [], portal: PortalFile | null = null): SearchEntry[] {
+export function buildSearchIndex(registry: RegistryFile, chart: ChartFile, islands: IslandsFile, journal: Journal | null, spots: readonly ObsSpot[] = [], portal: PortalFile | null = null, piers: readonly MapPier[] = []): SearchEntry[] {
   const out: SearchEntry[] = [];
   for (const s of ROLLBOOK_SECTIONS) for (const c of s.cards) {
     out.push({kind:'rollbook',id:c.id,section:s.id,title:c.title,description:s.title,text:[s.title,s.summary,c.title,c.caption,c.body,c.alt].join(' ')});
@@ -48,6 +49,14 @@ export function buildSearchIndex(registry: RegistryFile, chart: ChartFile, islan
     const notes = f.notes.flatMap(n => n === 'protect' ? [NOTES.protect] : n === 'tide' ? [tideNote(id)] : [...NOTES.coast,NOTES.coastFast]);
     const description = `섬 카드 · ${g.name}`;
     out.push({kind:'card',id,title:f.name,description,text:[f.name,description,g.text,...f.keywords,...notes,...(d?.intro ?? []), ...(d?.sights.map(x => x.name) ?? [])].join(' ')});
+  }
+  const knownPiers = new Set<string>();
+  for (const p of piers) {
+    if (knownPiers.has(p.id)) continue;
+    knownPiers.add(p.id);
+    const aliases: Record<string,string> = { 'ijak-pier':'대이작 대이작도', 'soijak-pier':'소이작 소이작도', 'seungbong-pier':'승봉 승봉도', 'practice-pier':'연습 바다' };
+    const text = [p.name, aliases[p.id], '선착장 부두 잔교 접안 계류 승하선 사다리 물때 해도'].filter(Boolean).join(' ');
+    out.push({kind:'pier',id:p.id,title:p.name,description:'선착장 · 현재 바다의 해도',text,hasPoint:true});
   }
   for (const s of spots) out.push({kind:'observation',id:s.id,title:s.name,description:'관측 사진 지점 · 현재 바다',text:[s.name,'관측 사진 물때 사진기'].join(' ')});
   if (journal) {

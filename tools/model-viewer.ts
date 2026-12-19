@@ -7,6 +7,8 @@ const models = [
   ['pier_deck','선착장 상판'], ['pier_pile','선착장 기둥'], ['mooring_bollard','계선주'], ['rope_rail','밧줄 난간'],
   ['pine_windswept','바람 맞은 해송'], ['pine_round','둥근 해송'], ['shore_rock','해안 암반'], ['pebble_patch','물가 잔돌'],
   ['breakwater_cap','방파제 윗길 판'], ['breakwater_armor','테트라포드 더미'], ['harbor_light','방파제 등대'], ['waiting_shelter','간이 대합실'],
+  ['pier_fender','고무 완충재'], ['pier_ladder','접안 사다리'], ['pier_lifebuoy','구명환'], ['pier_rope','정박 밧줄'],
+  ['pier_sign','선착장 안내판'], ['pier_lamp','선착장 가로등'], ['pier_tide_post','수위 기둥'], ['pier_ramp','목재 경사로'],
 ];
 const select=(id:string)=>document.querySelector<HTMLSelectElement>('#'+id)!;
 const item=select('item'), quality=select('quality'), action=select('action');
@@ -43,8 +45,8 @@ let mixer:T.AnimationMixer|undefined, clips:T.AnimationClip[]=[], current:T.Grou
 let front=1, dirty=true;
 controls.addEventListener('change',()=>{dirty=true;});
 function cameraView(view:string) {
-  const flat=['pier_deck','pebble_patch','shore_rock','breakwater_cap'].includes(item.value);
-  const tall=['traveler','observation_buoy','observation_post','pier_pile','harbor_light'].includes(item.value);
+  const flat=['pier_deck','pebble_patch','shore_rock','breakwater_cap','pier_rope','pier_ramp'].includes(item.value);
+  const tall=['traveler','observation_buoy','observation_post','pier_pile','harbor_light','pier_lamp','pier_tide_post','pier_ladder','pier_fender'].includes(item.value);
   const d=new T.Vector3(.65, flat ? .8 : tall ? .21 : .4, front);
   if(view==='front') d.set(0,0,front);
   if(view==='back') d.set(0,0,-front);

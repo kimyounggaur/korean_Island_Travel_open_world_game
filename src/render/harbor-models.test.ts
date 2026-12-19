@@ -68,7 +68,7 @@ function jpegSize(g: Glb, image: number): [number, number] {
 describe('항구 모델 4종(F-3)', () => {
   it('항구 모델 이름이 모델 목록에 모두 있고 목록에서 12종 뒤에 이어진다', () => {
     expect([...HARBOR_MODEL_IDS]).toEqual(Object.keys(SPEC));
-    expect(MODEL_NAMES.slice(12)).toEqual([...HARBOR_MODEL_IDS]);
+    expect(MODEL_NAMES.slice(12, 16)).toEqual([...HARBOR_MODEL_IDS]);
   });
 
   it.each(HARBOR_MODEL_IDS)('%s: 삼각형 수가 목표 안이고 단계마다 줄며, 단계마다 메시와 재질이 하나다', (id) => {

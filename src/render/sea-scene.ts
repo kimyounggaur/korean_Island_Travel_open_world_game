@@ -6,6 +6,7 @@ import type { Heightfield } from '../world/heightfield';
 import type { PierPlan, TreeSpec } from '../world/props-plan';
 import { IslandProps } from './island-props';
 import type { HarborPlan } from '../world/harbor-plan';
+import type { Scenery } from '../world/coastal-plan';
 import { HorizonBand } from './horizon-band';
 import type { HorizonData } from '../world/horizon-data';
 
@@ -132,9 +133,9 @@ export class SeaScene {
    * 섬 위의 나무와 선착장을 놓는다. 지난 것은 치운다. 높이 지형을 먼저 넣은 뒤에 부른다.
    * harbor를 주면 방파제·등대·대합실의 단순 도형도 놓는다(없으면 지금과 똑같다).
    */
-  setProps(trees: TreeSpec[], piers: PierPlan[], harbor?: HarborPlan | null): IslandProps {
+  setProps(trees: TreeSpec[], piers: PierPlan[], harbor?: HarborPlan | null, scenery?: Scenery): IslandProps {
     this.disposeProps();
-    this.props = new IslandProps(trees, piers, harbor, this.U);
+    this.props = new IslandProps(trees, piers, harbor, this.U, scenery);
     this.scene.add(this.props.group);
     return this.props;
   }
@@ -231,6 +232,7 @@ export class SeaScene {
     if (!draw) return;
     this.sky.position.copy(this.camera.position);
     this.horizon?.follow(this.camera.position);
+    this.props?.updatePierEffects(this.camera.position);
     this.renderer.render(this.scene, this.camera);
   }
 

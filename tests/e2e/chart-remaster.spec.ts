@@ -109,7 +109,7 @@ test('지도 키보드·드래그·검색 취소는 뷰와 시계를 보존하�
 
 test('지도 카드의 실제 관측 기록이 한 장·두 장 완성·다시 열기·지우기 상태에 맞게 갱신된다', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', '저장 상태 및 항해록 이동은 한 환경에서 검증');
-  test.setTimeout(150_000);
+  test.setTimeout(process.env.PW_SWIFTSHADER === '1' ? 600_000 : 150_000);
   await start(page);
   const name = '큰풀안 앞 관측 부표';
   const infoCard = page.locator('#mapInfo');

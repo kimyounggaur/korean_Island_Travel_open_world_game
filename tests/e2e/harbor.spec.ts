@@ -34,6 +34,7 @@ type Iiv = {
     depthAt: (x: number, z: number) => number;
     refresh: () => void;
     evalAct: () => 'land' | 'board' | 'push' | null;
+    displayAct: () => 'land' | 'board' | 'push' | null;
     doAct: () => 'land' | 'board' | 'push' | null;
     update: (dt: number, inp: { x: number; y: number }, camYaw: number) => void;
   };
@@ -236,9 +237,7 @@ test('2. 사람이 뿌리 뒤에서 머리까지 걸어가고, 윗길에서는 �
     expect(r.missed, kind).toBe(false);
     expect(r.surface).toBeCloseTo(5.6, 2);
     // 한 프레임 그려진 뒤 사람이 윗길 높이에 서 있다
-    await page.waitForTimeout(400);
-    const y = await page.evaluate(() => (window.__iiv as unknown as Iiv).actors.person.position.y);
-    expect(y, kind).toBeCloseTo(5.6, 1);
+    await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as Iiv).actors.person.position.y), { message: kind }).toBeCloseTo(5.6, 1);
     // 되돌아서 뭍으로 나온다(안에서 밖으로는 늘 열려 있다)
     const back = await page.evaluate(() => {
       const g = window.__hg!;
@@ -404,7 +403,7 @@ test('6. 윗길에서 [배에 오르기]가 되고, 배는 방파제 몸 위가 
       p.pl.x = s.x;
       p.pl.z = s.z;
       p.refresh();
-      const act = p.evalAct();
+      const act = p.displayAct(); // 시험 통로로 옮긴 뒤 표시된 행동을 갱신한다.
       const did = act ? p.doAct() : null;
       out.push({ along, act, did, mode: p.mode, depth: p.depthAt(p.boat.x, p.boat.z), onBody: g.raised(p.boat.x, p.boat.z), dist: Math.hypot(p.boat.x - s.x, p.boat.z - s.z) });
     }
@@ -451,7 +450,7 @@ test('7. 얹힌 배를 밀어낼 때 방파제를 건너뛰지 않는다(물 높
             p.boat.push = null;
             p.boat.grounded = true; // 얹힌 배
             p.boat.anchored = false;
-            if (p.evalAct() !== 'push') continue;
+            if (p.displayAct() !== 'push') continue; // 시험에서 바꾼 위치와 물때로 행동을 다시 표시한다.
             p.doAct();
             const b = p.boat.push as { x0: number; z0: number; x1: number; z1: number } | null;
             if (!b) {
@@ -864,10 +863,14 @@ test('F-4-3-2. 대합실 이름표는 멀리서는 보이지 않고, 가까이(9
       q.play.pl.z = sh.z + fz * d;
       q.play.pl.yaw = Math.atan2(sh.x - q.play.pl.x, sh.z - q.play.pl.z);
       q.play.refresh();
-      return { sid };
+      return { sid, index: q.places.shelters!.findIndex(x => x.id === sid) };
     }, id);
     expect(info.sid).toBe(id);
-    await page.waitForTimeout(1800);
+    // 해당 대합실 이름표가 실제로 선명해질 때까지 기다린다.
+    await expect.poll(() => page.evaluate((index) => {
+      const label = document.querySelectorAll<HTMLElement>('#labels .placeLabel')[index];
+      return Number(label?.style.opacity || 0);
+    }, info.index), { timeout: 60_000 }).toBeGreaterThan(0.5);
     const seen = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('#labels .placeLabel')].map((e) => Number(e.style.opacity || 0)));
     expect(Math.max(...seen), `${names[id]}: 20 m 앞에서 이름표 하나는 또렷하다(${seen.join(', ')})`).toBeGreaterThan(0.5);
     expect(seen.filter((o) => o > 0.05).length, `${names[id]}: 가까운 하나만 보인다`).toBe(1);
@@ -880,7 +883,7 @@ test('F-4-3-2. 대합실 이름표는 멀리서는 보이지 않고, 가까이(9
 });
 
 test('F-4-3-3. 걸어서 대합실 12 m 안에 오면 안내가 한 번 뜨고(대합실마다), 배를 탄 채로는 뜨지 않는다', async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(process.env.PW_SWIFTSHADER === '1' ? 300_000 : 120_000);
   const errors = watchErrors(page);
   await openHarbor(page, '');
   // 거두어진 알림은 글자가 남아 있어도 보이지 않는다: 떠 있을 때(on)의 글만 읽는다
@@ -918,14 +921,15 @@ test('F-4-3-3. 걸어서 대합실 12 m 안에 오면 안내가 한 번 뜨고(�
   // 1) 배를 탄 채로 12 m 안에 와도 안내는 없다
   expect((await place('daeijak-sh', 'boat', 8)).near).toBe('daeijak-sh');
   // 다른 알림(길잡이 말풍선 등)이 5초쯤 떠 있다가 거두어진 뒤에도 안내가 없어야 시험이 뜻이 있다: 섬 카드 단추는 떠 있고(카드 가까이), 9초를 기다린다
-  expect(await page.evaluate(() => (window.__iiv as unknown as Iiv3).nearCard()), '배를 탄 자리에서도 섬 카드 단추는 떠 있다').not.toBeNull();
+  await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as Iiv3).nearCard()),
+    { timeout: 60_000, message: '배를 탄 자리에서도 섬 카드 단추는 떠 있다' }).not.toBeNull();
   await page.waitForTimeout(9000);
   expect(await noticed()).toEqual([]);
   expect(await shown()).not.toContain('대합실 안내판');
 
   // 2) 걸어서 오면 한 번 뜬다. 처음 가까워진 섬 카드 알림이 먼저 5초쯤 뜰 수 있어 기다린다
   expect((await place('daeijak-sh', 'walk', 8)).near).toBe('daeijak-sh');
-  await expect.poll(shown, { timeout: 20_000 }).toContain('대합실 안내판이에요');
+  await expect.poll(shown, { timeout: process.env.PW_SWIFTSHADER === '1' ? 120_000 : 20_000 }).toContain('대합실 안내판이에요');
   const card = await page.evaluate(() => (window.__iiv as unknown as Iiv3).nearCard());
   expect(card, '섬 카드 단추가 떠 있을 때만 안내한다').not.toBeNull();
   const msg = await shown();
@@ -944,7 +948,7 @@ test('F-4-3-3. 걸어서 대합실 12 m 안에 오면 안내가 한 번 뜨고(�
 
   // 4) 다른 대합실은 따로 한 번 뜬다
   expect((await place('seungbong-sh', 'walk', 8)).near).toBe('seungbong-sh');
-  await expect.poll(shown, { timeout: 20_000 }).toContain('대합실 안내판이에요');
+  await expect.poll(shown, { timeout: process.env.PW_SWIFTSHADER === '1' ? 120_000 : 20_000 }).toContain('대합실 안내판이에요');
   expect(await noticed()).toEqual(['daeijak-sh', 'seungbong-sh']);
   expect(errors).toEqual([]);
 });

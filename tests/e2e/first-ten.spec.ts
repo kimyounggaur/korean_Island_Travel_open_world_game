@@ -133,7 +133,7 @@ async function toSpot(page: Page, i: number): Promise<Spot> {
 
 test.describe('처음 10분의 흐름', () => {
   test('안내 순서와 도장 4개, 물때 짝 사진, 다음 목표(목섬 바닷길)', async ({ page }, info) => {
-    test.setTimeout(240_000);
+    test.setTimeout(process.env.PW_SWIFTSHADER === '1' ? 600_000 : 240_000);
     const errors = watchErrors(page);
     await openGame(page);
     await page.evaluate(() => {
@@ -337,7 +337,7 @@ test.describe('해도', () => {
   }
 
   test('단추와 M 키로 열고 닫고, 물이 빠지면 풀등이 드러나고, 배 위치가 보인다', async ({ page }, info) => {
-    test.setTimeout(90_000);
+    test.setTimeout(process.env.PW_SWIFTSHADER === '1' ? 600_000 : 90_000);
     const errors = watchErrors(page);
     await openGame(page);
     await page.evaluate(() => {

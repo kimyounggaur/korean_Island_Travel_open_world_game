@@ -2,11 +2,20 @@ import { DECK_Y, type PierPlan, type TreeSpec } from './props-plan';
 import type { Places } from './places';
 import type { ModelId } from '../render/model-library';
 import type { HarborModelId, HarborPlan } from './harbor-plan';
+import { pierPoint, rampY, type PierSite } from './pier-plan';
 
 export type PropId = Exclude<ModelId,'traveler'|'coastal_boat'|'observation_buoy'|'observation_post'>;
 export interface Placement {
   x:number; y:number; z:number; yaw:number; sx:number; sy:number; sz:number; shade:number;
+  pierId?: string;
+  groundY?: number;
+  ramp?: RampCorners;
 }
+/** Four ramp heights at local x=±1, z=0/1. The final twisted module
+ * retains its exact support triangles even when a GLB is available. */
+export interface RampCorners { nearLeft: number; nearCenter:number; nearRight: number; farLeft: number; farCenter:number; farRight: number; bottom: number; fixed: boolean }
+export const PIER_PROP_IDS = ['pier_fender','pier_ladder','pier_lifebuoy','pier_rope','pier_sign','pier_lamp','pier_tide_post','pier_ramp'] as const;
+export type PierPropId = typeof PIER_PROP_IDS[number];
 export type Scenery = Record<PropId, Placement[]>;
 export type Ground = (x:number,z:number) => number;
 
@@ -69,11 +78,12 @@ const stream = (start: number) => {
 };
 
 /** 좌표는 장소 파일에서 이미 게임 m로 바뀌었다. GLB에 지리 좌표를 넣지 않는다. */
-export function coastalPlan(trees: TreeSpec[], piers: PierPlan[], places: Places|null, ground: Ground, harbor?: HarborPlan|null): Scenery {
+export function coastalPlan(trees: TreeSpec[], piers: PierPlan[], places: Places|null, ground: Ground, harbor?: HarborPlan|null, pierSites: readonly PierSite[] = [], blockedGround?: (x:number,z:number)=>boolean): Scenery {
   const plan: Scenery = {
     pine_round:[], pine_windswept:[], shore_rock:[], pebble_patch:[],
     pier_deck:[], pier_pile:[], rope_rail:[], mooring_bollard:[],
     ...harborPlacements(harbor),
+    ...pierPlacements(pierSites, ground, blockedGround),
   };
   const pierRandom = stream(PIER_SEED);
   const shoreRandom = stream(SHORE_SEED);
@@ -170,6 +180,8 @@ export function coastalPlan(trees: TreeSpec[], piers: PierPlan[], places: Places
     add(shoreRandom()<.38?'pine_windswept':'pine_round',t.x,ground(t.x,t.z)-.3,t.z,shoreRandom()*Math.PI*2,s,t.sy,s,.79+.25*t.shade);
   }
   clearAroundHarbor(plan, harbor?.clear);
+  // Keep small planted meshes out of the ramp and the immediate sign area.
+  clearAroundHarbor(plan, [...plan.pier_ramp.map(p => ({x:p.x,z:p.z,r:2.2})), ...plan.pier_sign.map(p => ({x:p.x,z:p.z,r:2}))]);
   return plan;
 }
 
@@ -183,4 +195,84 @@ const CLEARED: readonly PropId[] = ['shore_rock','pebble_patch','pine_round','pi
 function clearAroundHarbor(plan: Scenery, circles: readonly { x: number; z: number; r: number }[] | undefined): void {
   if (!circles?.length) return;
   for (const id of CLEARED) plan[id] = plan[id].filter(p => !circles.some(c => Math.hypot(p.x - c.x, p.z - c.z) < c.r));
+}
+
+/** Only actual placements request new model files. */
+export function pierModelsSkipped(plan: Scenery): PierPropId[] {
+  return PIER_PROP_IDS.filter(id => plan[id].length === 0);
+}
+
+/** Pure art placement over the same game-coordinate site and ramp data used
+ * by movement. Decorations stay outside the centre 1.6m of the walkway. */
+export function pierPlacements(sites: readonly PierSite[], ground: Ground, blockedGround?: (x:number,z:number)=>boolean): Record<PierPropId, Placement[]> {
+  const out: Record<PierPropId, Placement[]> = {
+    pier_fender:[], pier_ladder:[], pier_lifebuoy:[], pier_rope:[], pier_sign:[], pier_lamp:[], pier_tide_post:[], pier_ramp:[]
+  };
+  for (const site of sites) {
+    const deck = DECK_Y + .2;
+    const put = (id: PierPropId, s: number, t: number, y: number, yaw: number) => {
+      const p: Placement = {...pierPoint(site,s,t), y, yaw, sx:1,sy:1,sz:1,shade:1,pierId:site.id};
+      out[id].push(p); return p;
+    };
+    const facing = (side: number) => Math.atan2(site.right.x * side, site.right.z * side);
+    for (const berth of site.berths.filter(b => b.enabled)) {
+      for (const s of [site.len-1.85,site.len-4.10]) put('pier_fender',s,berth.side*1.5,deck,facing(berth.side));
+      put('pier_ladder',site.len-3,berth.side*1.5,deck,facing(berth.side));
+      put('pier_rope',site.len-1.85,berth.side*1.15,deck,site.heading);
+    }
+    if (!site.ramp) continue;
+    // Lifebuoy mounted outboard on the shore-side rail; ladder zone remains open.
+    if (site.len > 9) put('pier_lifebuoy', 5.2, 1.34, deck+.58, facing(1));
+    // The calibration post must lie landward of the berthing area and outside
+    // the raised walkway. Skip when its exposed section would float.
+    if(site.tidePost) {
+      const {s,t}=site.tidePost;
+      const p=pierPoint(site,s,t);
+      put('pier_tide_post',s,t,0,facing(Math.sign(t))).groundY=ground(p.x,p.z);
+    }
+    const r = site.ramp;
+    // Explicit module breakpoint at the last 1m; the same diagonal and corners
+    // are sampled by the avatar support and rendering.
+    for (let d=0;d<r.length-1e-7;) {
+      const end = d < r.length-1-1e-7 ? Math.min(d+1,r.length-1) : r.length;
+      const a=-d,b=-end;
+      const nearLeft=rampY(site,a,-1), nearRight=rampY(site,a,1);
+      const farLeft=rampY(site,b,-1), farRight=rampY(site,b,1);
+      const mid = pierPoint(site, (a+b)/2, 0);
+      const p=put('pier_ramp',a,0,(nearLeft+nearRight)/2,site.heading+Math.PI);
+      p.sz=end-d;
+      p.ramp={nearLeft,nearCenter:rampY(site,a,0),nearRight,farLeft,farCenter:rampY(site,b,0),farRight,bottom:ground(mid.x,mid.z),fixed:end>=r.length-1e-7};
+      d=end;
+    }
+    // A sign and a light on firm, clear ground outside the approach lane.
+    // Search rather than floating a prop above the terrain. Content lives in
+    // the HTML island card; the physical sign carries no fabricated lettering.
+    const dry = (s:number,t:number,long:number,across:number) => {
+      const hs=[-long,0,long].flatMap(ds=>[-across,0,across].map(dt=>{
+        const p=pierPoint(site,s+ds,t+dt);return blockedGround?.(p.x,p.z) ? NaN : ground(p.x,p.z);
+      }));
+      return hs.every(Number.isFinite) && Math.min(...hs)>=4.2 && Math.max(...hs)-Math.min(...hs)<.24
+        ? Math.min(...hs) : null;
+    };
+    const clearPath=(s:number,t:number,radius:number) => !(r.inlandPath??[]).some(p=>Math.hypot(s-p.s,t-p.t)<radius);
+    const candidates:{s:number,t:number,y:number,dist:number}[]=[];
+    for(let d=-1;d<=4;d+=.25)for(let t=-4;t<=4;t+=.25){
+      const dist=Math.hypot(d,t),s=-r.length-d;
+      if(Math.abs(t)<1.75||dist<1.5||dist>4||!clearPath(s,t,1.35))continue;
+      const y=dry(s,t,.15,.75);
+      if(y!==null)candidates.push({s,t,y,dist});
+    }
+    const sign=candidates.sort((a,b)=>a.dist-b.dist)[0];
+    if(sign){
+      put('pier_sign',sign.s,sign.t,sign.y,site.heading);
+      // Keep lamps close to the sign but never in the path or sign footprint.
+      for(const [ds,dt] of [[-1,0],[1,0],[0,Math.sign(sign.t)],[0,-Math.sign(sign.t)]]) {
+        const s=sign.s+ds,t=sign.t+dt;
+        if(!clearPath(s,t,1.1)||Math.abs(t)<1.5)continue;
+        const y=dry(s,t,.28,.28);
+        if(y!==null){put('pier_lamp',s,t,y,site.heading);break;}
+      }
+    }
+  }
+  return out;
 }

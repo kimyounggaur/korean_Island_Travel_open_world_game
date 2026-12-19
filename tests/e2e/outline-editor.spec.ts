@@ -116,7 +116,7 @@ test.describe('섬 윤곽 편집기', () => {
     expect(m, line).not.toBeNull();
     const [x, z, deg, dist] = m!.slice(1).map(Number);
     const dx = x - 400;
-    const dz = z - -1150;
+    const dz = z - -1190;
     expect(Math.abs(dist - Math.hypot(dx, dz))).toBeLessThanOrEqual(1.5);
     const expectDeg = (Math.atan2(dx, -dz) * 180) / Math.PI;
     const diff = Math.abs((((deg - expectDeg) % 360) + 540) % 360 - 180);

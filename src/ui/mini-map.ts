@@ -11,7 +11,7 @@
  * 이 파일은 화면 시험(tests/e2e/minimap.spec.ts)으로 확인한다.
  */
 import type { TrackView } from '../play/track';
-import { MINI_C as C, MINI_FONT as FONT, classify, paintCells, type MapSpec } from './sea-map';
+import { MINI_C as C, MINI_FONT as FONT, classify, drawPierAnchor, paintCells, type MapSpec } from './sea-map';
 import { ARROW, MINI, RangeEase, edgeArrow, miniBase, miniFrame, miniKey, miniToPx, northMark, pickLabels, placeLabels, rangeFor, wedgePoints, type EdgeArrow, type MiniBase, type MiniFrame, type Rect } from './mini-map-view';
 import { MAP_T } from './texts';
 import { strokeTrack } from './track-draw';
@@ -43,6 +43,7 @@ export interface MiniNow {
   boat?: { x: number; z: number; h: number } | null;
   /** 지나온 길(점선). 없으면 그리지 않는다 */
   track?: TrackView | null;
+  selectedPierId?: string | null;
 }
 
 export class MiniMapUi {
@@ -213,6 +214,20 @@ export class MiniMapUi {
     const reserved: Rect[] = [];
     if (now.walking) reserved.push({ l: S / 2 - 8, r: S / 2 + 8, t: S / 2 - 8, b: S / 2 + 8 });
     if (anchor) reserved.push(anchor.box);
+    // 내 위치와 정박한 배를 먼저 보장하고 선택된 닻을 우선 그린다.
+    const piers = [...this.spec.piers].sort((a,b) => Number(b.id === now.selectedPierId) - Number(a.id === now.selectedPierId));
+    for (const pier of piers) {
+      const [x,y] = P(pier.x1,pier.z1);
+      const selected = pier.id === now.selectedPierId;
+      const r = selected ? 9 : 6;
+      if (x < r || y < r || x > S-r || y > S-r) continue;
+      if (Math.hypot(x-S/2,y-S/2)<18 || (anchor && Math.hypot(x-anchor.x,y-anchor.y)<17)) continue;
+      const box = { l:x-r,t:y-r,r:x+r,b:y+r };
+      if (box.r > north.box.l && box.l < north.box.r && box.t < north.box.b && box.b > north.box.t) continue;
+      if (reserved.some(b => box.r>b.l && box.l<b.r && box.t<b.b && box.b>b.t)) continue;
+      drawPierAnchor(ctx,x,y,r,selected);
+      reserved.push(box);
+    }
     for (const l of placeLabels(cand, S, north.box, MINI.maxLabels, 3, reserved)) {
       ctx.strokeStyle = C.halo;
       ctx.strokeText(l.name, l.x, l.y);

@@ -232,7 +232,7 @@ test.describe('L2 조종대', () => {
   });
 
   test('N1·N3·N4·N7·N8 시트·검색·롤북·사진·시간 건너뛰기·재시작·설정 끔', async ({ page }) => {
-    test.setTimeout(150_000);
+    test.setTimeout(process.env.PW_SWIFTSHADER === '1' ? 600_000 : 150_000);
     await openGame(page);
     await enable(page);
     await choose(page, 2);
@@ -256,7 +256,8 @@ test.describe('L2 조종대', () => {
     await choose(page, 2);
     await page.locator('#skLow').click();
     await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as Iiv).lever.step)).toBe(0);
-    await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as Iiv).clock.skipping), { timeout: 45_000 }).toBe(false);
+    await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as Iiv).clock.skipping),
+      { timeout: process.env.PW_SWIFTSHADER === '1' ? 120_000 : 45_000 }).toBe(false);
     await freezeLow(page);
     await page.evaluate(() => {
       const q = window.__iiv as unknown as Iiv;
@@ -769,7 +770,11 @@ test.describe('L4 풀등 접근', () => {
     await page.keyboard.down('KeyW');
     await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as Iiv).play.boat.v), { timeout: 20_000 }).toBeGreaterThan(2.4);
     await page.keyboard.up('KeyW');
+    // 이전 프레임의 '내리기' 글자가 남아 있을 수 있으므로 실제 하선 조건과 표시가 모두 갱신될 때 기다린다.
+    await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as Iiv).play.evalAct()),
+      { timeout: process.env.PW_SWIFTSHADER === '1' ? 120_000 : 30_000 }).toBe('land');
     await expect(page.locator('#act')).toHaveText('내리기', { timeout: 30_000 });
+    await expect(page.locator('#act')).toBeEnabled();
     await page.keyboard.press('KeyE');
     expect(await page.evaluate(() => (window.__iiv as unknown as Iiv).play.mode)).toBe('walk');
     await expect(page.locator('#helm')).toBeHidden();

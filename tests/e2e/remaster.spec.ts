@@ -4,6 +4,10 @@ import type { Actors } from '../../src/render/actors';
 import type { Journal } from '../../src/journal/journal';
 import type { ObsSpot } from '../../src/photo/flow';
 
+// 새 선착장 소품은 실제 설치 수에 따라 조건부로 받는다. 기존 모델 로딩 회귀와 분리해서 검사한다.
+const PIER_MODELS = new Set(['pier_fender', 'pier_ladder', 'pier_lifebuoy', 'pier_rope', 'pier_sign', 'pier_lamp', 'pier_tide_post', 'pier_ramp']);
+const existingModels = (names: string[]) => names.filter((name) => !PIER_MODELS.has(name));
+
 interface Probe {
   ready: boolean;
   assetsReady: Promise<string[]>;
@@ -22,7 +26,7 @@ test.beforeEach(async ({page}) => {
   await page.route(/fonts\.(googleapis|gstatic)\.com/, r=>r.abort());
 });
 
-test('기본 권역은 15종 로딩(기본 12종 + 방파제 윗길 판·등대 + 대합실, 더미는 받지 않음), 거리별 선체, 관측 사진과 항해록',async({page},info)=>{
+test('기본 권역은 기존 15종 로딩(기본 12종 + 방파제 윗길 판·등대 + 대합실, 더미는 받지 않음), 거리별 선체, 관측 사진과 항해록',async({page},info)=>{
   test.setTimeout(180_000);
   const errors:string[]=[];
   page.on('pageerror', e=>errors.push(e.message));
@@ -30,7 +34,7 @@ test('기본 권역은 15종 로딩(기본 12종 + 방파제 윗길 판·등대 
   await page.goto('/');
   await page.waitForFunction(()=>window.__iiv?.ready);
   const assets=await page.evaluate(()=>(window.__iiv as unknown as Probe).assetsReady);
-  expect(new Set(assets).size).toBe(15);
+  expect(new Set(existingModels(assets)).size).toBe(15);
   await page.locator('#go').click();
   const inspect = () => page.evaluate(async()=>{
     const q=window.__iiv as unknown as Probe;
@@ -81,7 +85,7 @@ test('선체 파일 하나가 깨져도 간이 선박으로 출항할 수 있다
   await page.goto('/');
   await page.waitForFunction(()=>window.__iiv?.ready);
   const names=await page.evaluate(()=>(window.__iiv as unknown as Probe).assetsReady);
-  expect(names).toHaveLength(14);
+  expect(existingModels(names)).toHaveLength(14);
   expect(names).not.toContain('coastal_boat');
   await page.locator('#go').click();
   await expect(page.locator('#act')).toBeVisible();

@@ -91,7 +91,7 @@ test.describe('대이작항 등대 불빛', () => {
 
   test('밤에는 5초마다 한 번 깜빡인다(화면 시간 기준, 바다 시간이 빨라도 같다)', async ({ page }, info) => {
     test.skip(info.project.name !== 'desktop', '불빛 계산은 화면 크기와 상관없다');
-    test.setTimeout(120_000);
+    test.setTimeout(process.env.PW_SWIFTSHADER === '1' ? 600_000 : 120_000);
     await open(page);
     await setHour(page, 0);
     // 바다 시간을 60배로 흘려도 깜빡임은 화면 시간을 따라야 한다
@@ -119,7 +119,7 @@ test.describe('대이작항 등대 불빛', () => {
 
   test('흔들림 줄이기를 켜면 깜빡이지 않고 60%로 늘 켜져 있다', async ({ page }, info) => {
     test.skip(info.project.name !== 'desktop', '불빛 계산은 화면 크기와 상관없다');
-    test.setTimeout(120_000);
+    test.setTimeout(process.env.PW_SWIFTSHADER === '1' ? 600_000 : 120_000);
     await open(page);
     await setHour(page, 0);
     await page.evaluate(() => (window.__iiv as unknown as Iiv).settings.set({ calm: true }));
@@ -142,7 +142,8 @@ test.describe('대이작항 등대 불빛', () => {
     const levels: number[] = [];
     for (const h of [12, 0, 12]) {
       await setHour(page, h);
-      await page.waitForTimeout(500);
+      await expect.poll(async () => (await page.evaluate(() => (window.__iiv as unknown as Iiv).lamp()))?.night ?? -1,
+        { timeout: process.env.PW_SWIFTSHADER === '1' ? 60_000 : 15_000 }).toBeCloseTo(h === 0 ? 1 : 0, 2);
       levels.push((await page.evaluate(() => (window.__iiv as unknown as Iiv).lamp()))!.night);
     }
     expect(levels[0]).toBe(0);

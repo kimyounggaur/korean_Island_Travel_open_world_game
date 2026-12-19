@@ -342,10 +342,10 @@ describe('파일 두 개(윤곽 옆 원본 → public 복사본)', () => {
       expect(t).not.toMatch(/\d{4}-\d{2}-\d{2}/);
     }
   });
-  it('연습 바다는 시안과 같은 자리: 출발 (400, −859) 남쪽, 선착장 −1150…−900, 부표 (150, −860)', () => {
+  it('연습 바다는 출발·부표와 선착장 바다 끝을 유지하고 뭍 쪽만 연장: 출발 (400, −859) 남쪽, 선착장 −1190…−900, 부표 (150, −860)', () => {
     expect(practice.start).toEqual({ x: 400, z: -859, heading: 180 });
     const e = pierEnds(practice.piers[0]);
-    expect([e.z0, e.z1]).toEqual([-1150, -900]);
+    expect([e.z0, e.z1]).toEqual([-1190, -900]);
     expect(practice.viewpoints[0]).toMatchObject({ x: 150, z: -860 });
   });
 });

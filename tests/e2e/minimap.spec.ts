@@ -62,7 +62,8 @@ const shot = (page: Page, name: string) => page.screenshot({ path: `test-results
 
 /** 작은 해도가 한 번 이상 그려질 때까지 기다린다 */
 async function waitDrawn(page: Page): Promise<void> {
-  await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as Iiv).mini.draws), { timeout: 15_000 }).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as Iiv).mini.draws),
+    { timeout: process.env.PW_SWIFTSHADER === '1' ? 60_000 : 15_000 }).toBeGreaterThan(0);
 }
 
 /** 시간을 멈추고 t로 옮긴다 */
@@ -354,7 +355,7 @@ test.describe('작은 해도', () => {
 
   test('배가 움직이는 동안 가운데가 배를 따라온다(키를 누르고 가기)', async ({ page }) => {
     test.skip(isShort(page), '가로 폰: 작은 해도가 숨는다');
-    test.setTimeout(120_000);
+    test.setTimeout(process.env.PW_SWIFTSHADER === '1' ? 300_000 : 120_000);
     await openGame(page);
     await waitDrawn(page);
     await page.evaluate(() => {
@@ -363,6 +364,10 @@ test.describe('작은 해도', () => {
     const start = await page.evaluate(() => ({ ...(window.__iiv as unknown as Iiv).mini.center }));
     await page.keyboard.down('KeyW');
     await page.waitForTimeout(2500);
+    await expect.poll(async () => {
+      const centre = await page.evaluate(() => ({ ...(window.__iiv as unknown as Iiv).mini.center }));
+      return Math.hypot(centre.x - start.x, centre.z - start.z);
+    }, { timeout: process.env.PW_SWIFTSHADER === '1' ? 120_000 : 15_000 }).toBeGreaterThan(0.5);
     const mid = await page.evaluate(() => {
       const q = window.__iiv as unknown as Iiv;
       return { c: { ...q.mini.center }, b: { x: q.play.boat.x, z: q.play.boat.z, v: q.play.boat.v } };
@@ -851,6 +856,22 @@ function chartProbe(what: string): { control: number; changed: number } {
   return { control, changed };
 }
 
+/** 해도를 연 뒤 게임 루프가 실제로 새 그림을 냈는지 확인한다. */
+async function watchMapDraw(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const q = window.__iiv as unknown as M2;
+    const w = window as unknown as { __mapRefreshes: number };
+    const refresh = q.mapSheet.refresh.bind(q.mapSheet);
+    w.__mapRefreshes = 0;
+    q.mapSheet.refresh = (now, rt) => { w.__mapRefreshes++; refresh(now, rt); };
+  });
+}
+
+async function waitMapDraw(page: Page): Promise<void> {
+  await page.evaluate(() => { (window as unknown as { __mapRefreshes: number }).__mapRefreshes = 0; });
+  await page.waitForFunction(() => (window as unknown as { __mapRefreshes: number }).__mapRefreshes > 0);
+}
+
 test.describe('작은 해도: 걷기·돌아갈 배·지나온 길(M-2)', () => {
   test('내려서 걸으면 가까이(90 m) 당겨지고 세워 둔 배는 따로 그려지며, 배에 오르면 되돌아온다. 흔들림 줄이기에서는 바로 바뀐다', async ({ page }) => {
     test.skip(isShort(page), '가로 폰: 작은 해도가 숨는다');
@@ -981,7 +1002,8 @@ test.describe('작은 해도: 걷기·돌아갈 배·지나온 길(M-2)', () => 
     expect(boarded.mode).toBe('boat');
     expect(boarded.zooming, '바뀌는 중').toBe(true);
     expect(boarded.range, '바뀌기 시작한 순간은 아직 90').toBeCloseTo(90, 6);
-    await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as M2).mini.range), { timeout: 15_000 }).toBeCloseTo(250, 0);
+    await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as M2).mini.range),
+      { timeout: process.env.PW_SWIFTSHADER === '1' ? 60_000 : 15_000 }).toBeCloseTo(250, 0);
     await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as M2).mini.zooming)).toBe(false);
     // 배에 오르면 세워 둔 배·화살표는 사라진다(내 쐐기는 주황이다)
     expect((await page.evaluate(anchorStats)).n, '배를 타면 청록 배·화살표는 없다').toBe(0);
@@ -1021,6 +1043,7 @@ test.describe('작은 해도: 걷기·돌아갈 배·지나온 길(M-2)', () => 
     const errors = watchErrors(page);
     await openGame(page);
     await waitDrawn(page);
+    await watchMapDraw(page);
     await page.evaluate(() => {
       (window.__iiv as unknown as M2).clock.comp = 0;
     });
@@ -1077,7 +1100,7 @@ test.describe('작은 해도: 걷기·돌아갈 배·지나온 길(M-2)', () => 
     await page.locator('#bMap').click();
     await expect(page.locator('#seaMap')).toHaveClass(/open/);
     await expect.poll(() => page.evaluate(() => (document.getElementById('mapCv') as HTMLCanvasElement).width)).toBeGreaterThan(100);
-    await page.waitForTimeout(700);
+    await waitMapDraw(page);
     const chart = await page.evaluate(chartProbe, 'track');
     expect(chart.control, '같은 입력으로 다시 그린 그림과 달라진 픽셀').toBeLessThan(10);
     expect(chart.changed, '길을 빼면 달라지는 픽셀').toBeGreaterThan(20);
@@ -1103,7 +1126,7 @@ test.describe('작은 해도: 걷기·돌아갈 배·지나온 길(M-2)', () => 
     // 5) 걷는 중에는 '이 바다' 해도에 세워 둔 배도 그려진다(없애고 그린 그림과 배 둘레가 다르다)
     await page.locator('#bMap').click();
     await expect(page.locator('#seaMap')).toHaveClass(/open/);
-    await page.waitForTimeout(700);
+    await waitMapDraw(page);
     const boatChart = await page.evaluate(chartProbe, 'boat');
     expect(boatChart.control, '같은 입력으로 다시 그린 그림과 달라진 픽셀').toBeLessThan(10);
     expect(boatChart.changed, '세워 둔 배를 빼면 배 둘레가 달라진다').toBeGreaterThan(60);
@@ -1152,7 +1175,8 @@ test.describe('작은 해도: 걷기·돌아갈 배·지나온 길(M-2)', () => 
     await prepareLanding(page);
     await clickAct(page);
     await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as M2).play.mode)).toBe('walk');
-    await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as M2).mini.range), { timeout: 15_000 }).toBeCloseTo(90, 0);
+    await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as M2).mini.range),
+      { timeout: process.env.PW_SWIFTSHADER === '1' ? 60_000 : 15_000 }).toBeCloseTo(90, 0);
     // 풀등 꼭대기로 걸어간다(물이 빨리 차오르는 자리). 세워 둔 배에서 멀어져 있으니 가장자리 화살표도 함께 뜬다
     await page.evaluate(() => {
       const q = window.__iiv as unknown as M2;
@@ -1237,7 +1261,8 @@ test.describe('작은 해도: 걷기·돌아갈 배·지나온 길(M-2)', () => 
     expect(after.mode).toBe('boat');
     expect(after.anchored).toBe(false);
     expect(after.segs, '배에서 다시 시작하면 선이 하나 늘어난다(끊김)').toBe(segsBefore + 1);
-    await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as M2).mini.range), { timeout: 15_000 }).toBeCloseTo(250, 0);
+    await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as M2).mini.range),
+      { timeout: process.env.PW_SWIFTSHADER === '1' ? 60_000 : 15_000 }).toBeCloseTo(250, 0);
     expect(errors).toEqual([]);
   });
 
@@ -1250,6 +1275,7 @@ test.describe('작은 해도: 걷기·돌아갈 배·지나온 길(M-2)', () => 
     await page.evaluate(() => {
       (window.__iiv as unknown as M2).clock.comp = 0;
     });
+    await watchMapDraw(page);
 
     // 시작 자리에서 트인 바다 쪽으로 16 m씩 열한 번 옮겨 놓는다. 작은 해도가 없어도 게임 프레임이 돌면서 점이 찍힌다
     const line = await page.evaluate(() => {
@@ -1289,7 +1315,7 @@ test.describe('작은 해도: 걷기·돌아갈 배·지나온 길(M-2)', () => 
     await page.locator('#bMap').click();
     await expect(page.locator('#seaMap')).toHaveClass(/open/);
     await expect.poll(() => page.evaluate(() => (document.getElementById('mapCv') as HTMLCanvasElement).width)).toBeGreaterThan(100);
-    await page.waitForTimeout(700);
+    await waitMapDraw(page);
     const chart = await page.evaluate(chartProbe, 'track');
     expect(chart.control, '같은 입력으로 다시 그린 그림과 달라진 픽셀').toBeLessThan(10);
     expect(chart.changed, '길을 빼면 달라지는 픽셀').toBeGreaterThan(20);
@@ -1311,7 +1337,7 @@ test.describe('작은 해도: 걷기·돌아갈 배·지나온 길(M-2)', () => 
     expect(afterLand.n, '내리면 선이 하나 늘어난다(끊김)').toBe(beforeLand + 1);
     await page.locator('#bMap').click();
     await expect(page.locator('#seaMap')).toHaveClass(/open/);
-    await page.waitForTimeout(700);
+    await waitMapDraw(page);
     const boatChart = await page.evaluate(chartProbe, 'boat');
     expect(boatChart.control, '같은 입력으로 다시 그린 그림과 달라진 픽셀').toBeLessThan(10);
     expect(boatChart.changed, '세워 둔 배를 빼면 배 둘레가 달라진다').toBeGreaterThan(60);

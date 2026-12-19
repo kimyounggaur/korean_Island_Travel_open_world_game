@@ -181,7 +181,7 @@ export class Trails {
     this.wake.finish(true);
   }
 
-  update(dt: number, time: number, tide: number, calm: boolean, boat: Point & { h: number }, person: Point, walking: boolean, heightAt: Height, visual?: BoatVisualState) {
+  update(dt: number, time: number, tide: number, calm: boolean, boat: Point & { h: number }, person: Point, walking: boolean, heightAt: Height, visual?: BoatVisualState, structuralSupport = false) {
     this.sample = heightAt;
     this.material.uniforms.flow.value = time * (calm ? .25 : 1);
     const p = walking ? person : boat;
@@ -193,7 +193,7 @@ export class Trails {
       this.stepPhase = .5;
       this.crests.length = 0;
     } else if (dt > 0 && distance > .001) {
-      if (walking) {
+      if (walking && !structuralSupport) {
         const depth = tide - heightAt(p.x, p.z);
         const stepLength = depth > WALK.wadeDepth ? WALK.wadeSpeed * .6 : WALK.speed * .4;
         this.stepPhase += distance / stepLength;
@@ -209,7 +209,7 @@ export class Trails {
             this.steps.push({ x, z, h, y, side: this.foot, born: time, splash });
           }
         }
-      } else if (distance / dt > .36 && tide - heightAt(p.x, p.z) > .28) {
+      } else if (!walking && distance / dt > .36 && tide - heightAt(p.x, p.z) > .28) {
         const fx = Math.sin(boat.h), fz = Math.cos(boat.h);
         const sign = mx * fx + mz * fz >= 0 ? 1 : -1;
         if (sign !== this.bearing) this.crests.length = 0;
@@ -248,7 +248,7 @@ export class Trails {
     this.prevZ = p.z;
     this.prevTide = tide;
 
-    if (walking) {
+    if (walking && !structuralSupport) {
       this.sand.quad(SHADOW, p.x, 0, p.z, 0, .55, .55, .42, 1, this.displayedHeight);
     }
     if (tide > heightAt(boat.x, boat.z)) {

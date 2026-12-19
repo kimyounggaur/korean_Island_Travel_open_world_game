@@ -12,11 +12,13 @@ import { headingFromBearing, isNoLanding, loadPlaces, nearestCard, toGamePlaces,
 import { planPier, planTrees } from './world/props-plan';
 import { Actors, type BoatVisualState, type MarkerSpec } from './render/actors';
 import { loadModels, type ModelId } from './render/model-library';
-import { coastalPlan } from './world/coastal-plan';
+import { coastalPlan, pierModelsSkipped } from './world/coastal-plan';
+import { buildPierSites, pierLocal, rampY, type PierSite, type Berth } from './world/pier-plan';
 import { HARBOR, makeHarbor } from './world/harbor';
 import { harborModelsSkipped, planHarbor } from './world/harbor-plan';
 import { CoastalBatches } from './render/coastal-batches';
 import { HarborLamp } from './render/harbor-lamp';
+import { PierMooringVisual } from './render/pier-visual';
 import { surfaceHeight } from './render/coastal-grid';
 import { Trails } from './render/trails';
 import { BOAT_LIMIT_FRAC, PlaySession, type Start } from './play/session';
@@ -41,6 +43,7 @@ import { aboutHtml } from './ui/about';
 import { CT, IslandCardUi } from './ui/island-card';
 import { Toaster } from './ui/toast';
 import { PlayHud } from './ui/play-hud';
+import { PierHud } from './ui/pier-hud';
 import { Guide, guideTextOf } from './play/guide';
 import { DEFAULT_REGION, pickTidePlaces, regionForTerrain } from './data/regions';
 import { MapSheet, buildMapSpec, MAPT } from './ui/map-sheet';
@@ -52,7 +55,7 @@ import { MINI } from './ui/mini-map-view';
 import { GameAudio, onFirstGesture } from './audio/audio';
 import { shoreDistance, waveGain } from './audio/synth';
 import { SettingsStore, deviceStore, effectiveCalm, watchReducedMotion } from './settings/settings';
-import { FORM_T, HELM_T, HUD_T, INC_T, SET_T, SYS_T } from './ui/texts';
+import { FORM_T, HELM_T, HUD_T, INC_T, SET_T, SYS_T, PIER_T } from './ui/texts';
 import { FpsMeter } from './ui/perf-meter';
 import { Rollbook } from './ui/rollbook';
 import { UnifiedSearch } from './ui/search';
@@ -111,9 +114,13 @@ const loadedModels: ModelId[] = [];
 let coast: CoastalBatches | undefined;
 /** 등대 불빛(항구 설계서 6-5). 불빛이 있는 항구가 없으면 만들어지지 않는다 */
 let lamp: HarborLamp | undefined;
+let pierVisual: PierMooringVisual | undefined;
+let activePierTarget: Berth | null = null;
+let pierSignPositions: {pierId: string; x: number; z: number}[] = [];
 sea.scene.add(actors.group, trails.group);
 const input = new PlayInput(canvas, $('stick'), $('knob'));
 const hud = new PlayHud();
+const pierHud = new PierHud();
 const rig = new CameraRig();
 /** 배·사람·걷기·경고를 맡는 놀이 상태. 지형을 불러온 뒤(init)에 만든다. */
 let play: PlaySession | null = null;
@@ -158,6 +165,17 @@ let chartVisits: ChartVisits | null = null;
 let pendingNotice: string | null = null;
 let startPose: Start = { x: 0, z: 0, h: 0 };
 let surfaceAt: (x: number, z: number) => number = () => 0;
+let pierSites: PierSite[] = [];
+/** 카메라만 상판을 장애물로 쓴다. 선박의 수심은 원래 높이장으로 계산한다. */
+function cameraGround(x: number, z: number): number {
+  let y = surfaceAt(x, z);
+  for (const site of pierSites) {
+    const { s, t } = pierLocal(site, x, z);
+    if (s >= 0 && s <= site.len && Math.abs(t) <= 1.5) y = Math.max(y, 5.1);
+    else if (site.ramp && s >= -site.ramp.length && s < 0 && Math.abs(t) <= 1) y = Math.max(y, rampY(site, s, t));
+  }
+  return y;
+}
 let heightAtFn: (x: number, z: number) => number = () => 0;
 /** 사람 자리 둘레 r m 안의 가장 가까운 대합실(장소가 열릴 때 항구에서 채운다) */
 let shelterNearFn: (x: number, z: number, r: number) => { id: string } | null = () => null;
@@ -327,7 +345,7 @@ function refreshMap(): void {
   }
   const walking = play.mode === 'walk';
   mapSheet.refresh(
-    { x: at.x, z: at.z, h: play.boat.h, lv: play.lv, walking, boat: walking ? { x: play.boat.x, z: play.boat.z, h: play.boat.h } : null, track },
+    { x: at.x, z: at.z, h: play.boat.h, lv: play.lv, walking, boat: walking ? { x: play.boat.x, z: play.boat.z, h: play.boat.h } : null, track, pierMooring: play.mooring?.berth ?? null },
     play.rt,
   );
 }
@@ -352,6 +370,7 @@ function refreshMini(): void {
     calm: effectiveCalm(settings.value, osReduceMotion),
     boat: walking ? { x: p.boat.x, z: p.boat.z, h: p.boat.h } : null,
     track,
+    selectedPierId: mapSheet?.selected?.kind === 'pier' ? mapSheet.selected.id : play?.mooring?.berth.pierId ?? activePierTarget?.pierId,
   });
 }
 
@@ -411,7 +430,7 @@ function syncGuide(): void {
     rt: p.rt,
     crest: barCrest,
     barDist: p.barDist(),
-    canLand: p.evalAct() === 'land',
+    canLand: p.canBeachLand(),
     lowShot: !!pr.low,
     highShot: !!pr.high,
     pairDone: stamps.all().some((x) => x.id.startsWith('pair-')),
@@ -479,6 +498,7 @@ function syncLocks(): void {
   if (!play) return;
   const full = !!photo?.fullAsking;
   play.uiLock = full || !!photo?.isOpen || input.sheetOpen || rollbook.isOpen || search.isOpen;
+  if (play.uiLock) { activePierTarget = null; pierHud.render(null); }
   input.locked = play.missedOpen || full || !started || rollbook.isOpen || search.isOpen;
   if (!canOperateLever()) neutralLeverIfNeeded();
   syncHelm();
@@ -556,10 +576,40 @@ function maybeShowSlower(nowSec: number): boolean {
     () => toaster.showIfIdle(HELM_T.slower, 3));
 }
 
+function canOpenPierInfo(p: PlaySession, pierId: string): boolean {
+  return p.mode === 'walk' && !p.missedOpen && !p.uiLock && p.mooring?.berth.pierId === pierId &&
+    p.walkSupport.kind === 'ground' && pierSignPositions.some(sign => sign.pierId === pierId && Math.hypot(p.pl.x - sign.x, p.pl.z - sign.z) <= 2.5);
+}
+
+function syncPierHud(): void {
+  const p = play;
+  if (!p || !started || p.uiLock || p.missedOpen || p.warnOn || clock.skipping || photo?.isOpen) {
+    activePierTarget = null;
+    pierHud.render(null);
+    return;
+  }
+  const a = p.pierAssessment() ?? p.approachAssessment();
+  const b = a?.berth;
+  const site = b && pierSites.find(s => s.id === b.pierId);
+  if (!a || !b || !site) { activePierTarget = null; pierHud.render(null); return; }
+  activePierTarget = b.enabled ? b : null;
+  const distance = p.mode === 'walk' ? Math.hypot(p.pl.x - b.foot.x, p.pl.z - b.foot.z) : Math.hypot(p.boat.x - b.boat.x, p.boat.z - b.boat.z);
+  const atLadder = p.mode === 'walk' && p.walkSupport.kind === 'deck' && p.walkSupport.pierId === site.id && distance <= 1.25;
+  const waiting = atLadder && ['shallow', 'height', 'wait'].includes(a.reason);
+  const window = waiting || (p.mode === 'boat' && ['shallow', 'height', 'wait'].includes(a.reason)) ? p.pierWindow(b) : null;
+  const windowText = window ? PIER_T.windowText(clock.clockText(window[0]), clock.clockText(window[1]), Math.max(1, Math.ceil((window[0] - clock.t) * 60))) : undefined;
+  pierHud.render({ name: site.name, side: b.side, mode: p.mode, reason: a.reason, depth: a.minDepth,
+    gap: a.heightGap, ready: !!a.action, ladder: (a.heightGap ?? 0) > 1, distance, windowText,
+    canWait: waiting && !!window, canRecover: !!p.mooring && (waiting || a.reason === 'noPath' || a.reason === 'blocked'),
+    canInfo: canOpenPierInfo(p, site.id),
+  });
+}
+
 function syncButtons(): void {
   if (!play) return;
-  const k = play.evalAct();
+  const k = play.displayAct();
   hud.setAct(play.actLabel(k), !!k);
+  syncPierHud();
   hud.setShot(!!photo?.near());
   if (play.formEnabled) {
     const f = play.form;
@@ -582,6 +632,7 @@ function doAct(): void {
   }
   if (k === 'land' || k === 'board') {
     input.camYaw = 0;
+    if (actors.calm) rig.snap();
     track.cut(); // 자리가 단번에 바뀌었다: 지나온 길은 여기서 끊고 새 선으로 시작한다
   }
   syncButtons();
@@ -634,7 +685,7 @@ function wireUi(): void {
   };
   $('mapSearch').addEventListener('click', () => search.open($('mapSearch')));
   search.onChange = syncLocks;
-  search.getData = () => ({ registry, chart: loadChart(registry), islands, journal, spots: obsSpots, portal });
+  search.getData = () => ({ registry, chart: loadChart(registry), islands, journal, spots: obsSpots, portal, piers: mapSheet?.spec.piers ?? [] });
   search.canSelect = (item) => item.kind === 'rollbook' || (!!started && !!play && !!mapSheet && !!cardUi && !!journalUi);
   search.onSelect = (item) => {
     if (item.kind === 'rollbook' && item.section) {
@@ -653,12 +704,31 @@ function wireUi(): void {
     } else if (item.kind === 'journal') {
       openJournal();
       if (!journalUi?.focusRecord(item.id)) toaster.show(JT.recordMissing);
+    } else if (item.kind === 'pier' && mapTabs) {
+      openSheet('seaMap');
+      mapTabs.show('sea');
+      refreshMap();
+      if (!mapSheet?.select('pier', item.id, true)) toaster.show(PIER_T.missing);
     } else if (item.kind === 'observation' && mapTabs) {
       openSheet('seaMap');
       mapTabs.show('sea');
       refreshMap();
       mapSheet?.selectSpot(item.id);
     }
+  };
+  pierHud.onWait = () => {
+    if (play?.waitForPier()) syncButtons();
+  };
+  pierHud.onRecover = () => {
+    if (play?.recoverPier()) {
+      trails.clear(); track.cut(); input.camYaw = 0; rig.snap(); syncButtons();
+    }
+  };
+  pierHud.onInfo = () => {
+    const id = play?.pierAssessment()?.berth?.pierId;
+    if (!play || !id || !mapSheet || !mapTabs || !canOpenPierInfo(play, id)) return;
+    openSheet('seaMap'); mapTabs.show('sea'); refreshMap();
+    mapSheet.select('pier', id, true);
   };
   rollbook.beforeOpen = () => { photo?.cancelPendingJournal(); closeSheets(); };
   rollbook.onChange = syncLocks;
@@ -800,9 +870,11 @@ function updatePlay(dt: number, lv: number): void {
   const visual: BoatVisualState | undefined = p.formEnabled
     ? { p: p.form.p, mix: p.formMix, v: b.v, steer: command.x }
     : undefined;
-  const by = actors.placeBoat(b.x, b.z, b.h, lv, heightAtFn(b.x, b.z), simT, visual);
+  const by = actors.placeBoat(b.x, b.z, b.h, p.boatWaterY, heightAtFn(b.x, b.z), simT, visual);
+  pierVisual?.update({ target: activePierTarget, mooring: p.mooring?.berth ?? null, boatY: by,
+    hidden: !started || p.uiLock || p.missedOpen || !!photo?.isOpen, water: lv });
   actors.setPersonVisible(p.mode === 'walk');
-  const py = actors.placePerson(p.pl.x, p.pl.z, p.plAngle, lv, surfaceAt(p.pl.x, p.pl.z));
+  const py = actors.placePerson(p.pl.x, p.pl.z, p.plAngle, lv, p.walkSupport.kind === 'ground' ? surfaceAt(p.pl.x, p.pl.z) : p.walkSupport.y);
   actors.floatMarkers(lv, simT);
   if (!started) {
     // 첫 장면은 실제 출항 위치에서 조타실과 큰풀안 해변이 함께 보이는 구도다.
@@ -816,7 +888,7 @@ function updatePlay(dt: number, lv: number): void {
     sea.setShadowFocus(null);
     return;
   }
-  trails.update(dt, simT, lv, actors.calm, b, p.pl, p.mode === 'walk', heightAtFn, visual);
+  trails.update(dt, simT, lv, actors.calm, b, p.pl, p.mode === 'walk', heightAtFn, visual, p.walkSupport.kind !== 'ground');
   if (photo?.applyCamera(sea.camera, lv)) {
     sea.setShadowFocus(null);
     return;
@@ -830,8 +902,8 @@ function updatePlay(dt: number, lv: number): void {
   const target = walking ? { x: p.pl.x, z: p.pl.z, y: py, yaw: p.pl.yaw + input.camYaw } : { x: b.x, z: b.z, y: cameraY, yaw: b.h + input.camYaw };
   const pose = rig.update(
     dt,
-    followPose(target, walking, high, input.camPitch, heightAtFn, lv, innerWidth / innerHeight, cameraMix),
-    camFloor(heightAtFn, lv),
+    followPose(target, walking, high, input.camPitch, cameraGround, lv, innerWidth / innerHeight, cameraMix),
+    camFloor(cameraGround, lv),
   );
   // 그림자는 카메라가 아니라 지금 놀고 있는 몸 둘레에 드리운다(높이 보기에서도 배와 사람 그림자가 보이게)
   sea.setShadowFocus({ x: target.x, y: walking ? py : by, z: target.z });
@@ -864,14 +936,14 @@ function frame(dt: number): void {
     const speedSound = started && play?.mode === 'boat' && !clock.skipping && !photo?.isOpen && !photo?.fullAsking && !play.missedOpen;
     audio.setSpeedboat(speedSound ? play!.formMix : 0, speedSound ? Math.max(0, Math.min(1, play!.boat.v / 16.8)) : 0);
   }
-  if (started && play && chartVisits) {
+  if (started && play && chartVisits && (play.mode === 'boat' || play.walkSupport.kind === 'ground')) {
     const at = play.at;
     chartVisits.update({ mode: play.mode, x: at.x, z: at.z, lv: play.lv, clock: clock.clockText(), blocked: clock.skipping || play.missedOpen });
   }
   toaster.tick(dt);
   sea.setTide(lv, maxOver(model, t));
   sea.setTimeOfDay(clock.hourOfDay(), moonBrightness(t));
-  actors.animate(sea.camera.position, dt, simT, play?.mode === 'walk' ? play.depthAt(play.pl.x, play.pl.z) : 0);
+  actors.animate(sea.camera.position, dt, simT, play?.mode === 'walk' ? play.walkDepthAt(play.pl.x, play.pl.z) : 0);
   coast?.update(sea.camera.position);
   // 불빛은 화면 시간(simT, 실제 초)으로 깜빡인다. 바다 시간은 압축돼 있어 쓰지 않는다.
   lamp?.update(sea.camera, simT, sea.U.uLight.value, actors.calm, sea.renderer.domElement.height);
@@ -978,7 +1050,18 @@ async function init(): Promise<void> {
   const trees = planTrees(hAt, { size: hf.size, scale: hf.meta.scale });
   const piers = (gp?.piers ?? []).map((p) => planPier(p, hAt));
   const harborPlan = planHarbor(harborPlaces, hAt);
-  const fallback = sea.setProps(trees, piers, harborPlan);
+  pierSites = buildPierSites(gp?.piers ?? [], surfaceAt, playH, {
+    limit: hf.size * BOAT_LIMIT_FRAC,
+    highWater: model.z0 + model.terms.reduce((sum, c) => sum + Math.abs(c.amp), 0),
+    blockedGround: (x, z) => isNoLanding(gp?.noLanding, x, z) || harbor.keepOut(x, z),
+    harborPathBlocked: (x0, z0, x1, z1, lv) => harbor.boatPathBlocked(x0, z0, x1, z1, lv),
+  });
+  const scenery = coastalPlan(trees, piers, gp, terrainSurface, harborPlan, pierSites,
+    (x, z) => isNoLanding(gp?.noLanding, x, z) || harbor.keepOut(x, z));
+  pierSignPositions = scenery.pier_sign.flatMap(p => p.pierId ? [{pierId: p.pierId, x: p.x, z: p.z}] : []);
+  pierVisual = new PierMooringVisual(pierSites);
+  sea.scene.add(pierVisual.group);
+  const fallback = sea.setProps(trees, piers, harborPlan, scenery);
   if (lamp?.points) sea.scene.remove(lamp.points);
   lamp?.dispose();
   lamp = harborPlan.lights.length ? new HarborLamp(harborPlan.lights) : undefined;
@@ -986,12 +1069,11 @@ async function init(): Promise<void> {
   labels.set([...labelSpecs(gp, hAt), ...shelterLabelSpecs(harborPlan.shelters)]);
   actors.setMarkers(markerSpecs(gp, hAt), hAt);
   obsSpots = obsSpotList(gp, hAt);
-  const scenery = coastalPlan(trees, piers, gp, terrainSurface, harborPlan);
   // 방파제·등대·대합실이 없는 바다는 항구 모델 파일을 받지 않는다(항구 상세 설계서 7-4의 '받는 규칙')
   const assetsReady = loadModels(sea.U, (id, model) => {
     actors.attach(id, model);
     loadedModels.push(id);
-  }, new Set<ModelId>(harborModelsSkipped(harborPlan))).then(models => {
+  }, new Set<ModelId>([...harborModelsSkipped(harborPlan), ...pierModelsSkipped(scenery)])).then(models => {
     coast = new CoastalBatches(scenery, models, fallback.group);
     coast.update(sea.camera.position);
     sea.scene.add(coast.group);
@@ -1006,7 +1088,7 @@ async function init(): Promise<void> {
   barCrest = bar?.crest ?? null;
   mapSheet = new MapSheet(
     { canvas: $<HTMLCanvasElement>('mapCv'), now: $('mapNow'), legend: $('mapLegend'), spots: $('mapSpots'), note: $('mapNote') },
-    buildMapSpec(harborPlaces, hf.meta.sandbars ?? [], hf.size),
+    buildMapSpec(harborPlaces, hf.meta.sandbars ?? [], hf.size, pierSites),
     hAt,
   );
   mapSheet.onOpenCard = openChartCard;
@@ -1081,6 +1163,7 @@ async function init(): Promise<void> {
     size: hf.size,
     formEnabled: FORM_ENABLED,
     slowZone: FORM_ENABLED ? puldeungSlowZone(region?.id ?? null, bar, hAt) : undefined,
+    pier: { sites: pierSites, terrainSurface: surfaceAt },
     bar: bar ? { x: bar.x, z: bar.z, crest: bar.crest } : null,
     road: road ? { x: road.x, z: road.z, crest: road.crest } : null,
     noLanding: harbor.empty ? (x, z) => isNoLanding(gp?.noLanding, x, z) : (x, z) => isNoLanding(gp?.noLanding, x, z) || harbor.keepOut(x, z),
@@ -1116,6 +1199,7 @@ async function init(): Promise<void> {
     camera: sea.camera,
     capture: (cam) => {
       coast?.update(cam.position, true);
+      pierVisual?.update({ target: null, mooring: pl.mooring?.berth ?? null, boatY: actors.boat.position.y, hidden: true, water: pl.lv });
       return sea.capture(cam);
     },
     journal: jr,
@@ -1197,6 +1281,8 @@ async function init(): Promise<void> {
       info: () => sea.info(),
       heightAt: (x: number, z: number) => hf.heightAt(x, z),
       places: gp,
+      pierSites,
+      pierVisual,
       harbor,
       testHarbor,
       scale: hf.meta.scale,
@@ -1214,6 +1300,7 @@ async function init(): Promise<void> {
       obsSpots,
       cardZones,
       nearCard: () => nearCard,
+      pierHud,
       guide,
       toaster,
       setGuideElapsed: (sec: number) => {

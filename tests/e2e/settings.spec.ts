@@ -201,14 +201,18 @@ test('소리: 파도 소리가 4분의 1초마다 크기를 맞추고, 시작 �
   await fakeAudio(page);
   await load(page);
   await page.locator('#stAbout').click(); // 시작 화면에서 정보를 누르는 것도 첫 누름이다
-  await page.waitForTimeout(700);
+  await expect.poll(async () => (await alog(page)).waveTargets.length,
+    { timeout: process.env.PW_SWIFTSHADER === '1' ? 60_000 : 15_000 }).toBeGreaterThan(0);
   const quiet = (await alog(page)).waveTargets;
   expect(quiet.length).toBeGreaterThan(0);
   // 시작 전에는 0.4배: 가장 큰 값도 0.62 × 0.4 = 0.248을 넘지 않는다
   expect(Math.max(...quiet)).toBeLessThanOrEqual(0.25 + 1e-6);
   await page.locator('#about [data-close]').click();
   await start(page);
-  await page.waitForTimeout(800);
+  await expect.poll(async () => {
+    const values = (await alog(page)).waveTargets;
+    return values[values.length - 1] ?? -1;
+  }, { timeout: process.env.PW_SWIFTSHADER === '1' ? 60_000 : 15_000 }).toBeGreaterThanOrEqual(0.12 - 1e-6);
   const now = (await alog(page)).waveTargets;
   const last = now[now.length - 1];
   expect(last).toBeGreaterThanOrEqual(0.12 - 1e-6);
@@ -262,7 +266,10 @@ test('흔들림 줄이기: 켜면 물결이 느려지고 배가 출렁이지 않
   await expect(page.locator('#tgCalm')).toHaveAttribute('aria-checked', 'true');
   expect(await page.evaluate(() => (window.__iiv as unknown as Iiv).calmState())).toEqual({ uCalm: 1, actors: true });
   await expect(page.locator('html')).toHaveAttribute('data-calm', '1');
-  await page.waitForTimeout(500);
+  await expect.poll(async () => {
+    const rot = await page.evaluate(() => (window.__iiv as unknown as Iiv).boatRot());
+    return [rot[0], rot[2]];
+  }, { timeout: process.env.PW_SWIFTSHADER === '1' ? 60_000 : 15_000 }).toEqual([0, 0]);
   const rot1 = await page.evaluate(() => (window.__iiv as unknown as Iiv).boatRot());
   expect(rot1[0]).toBe(0);
   expect(rot1[2]).toBe(0);

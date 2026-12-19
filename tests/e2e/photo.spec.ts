@@ -98,7 +98,7 @@ async function finderBrightness(page: Page): Promise<number> {
 
 test.describe('관측 사진과 항해록', () => {
   test('썰물·밀물 짝 사진 → 도장·물음 카드 → 새로고침 뒤에도 남음 → 기록 지우기', async ({ page }, info) => {
-    test.setTimeout(240_000);
+    test.setTimeout(process.env.PW_SWIFTSHADER === '1' ? 600_000 : 240_000);
     const errors = watchErrors(page);
     await openGame(page);
     await expect(page.locator('#jBadge')).toBeHidden();
@@ -163,6 +163,7 @@ test.describe('관측 사진과 항해록', () => {
     await page.reload();
     await page.waitForFunction(() => (window.__iiv as Iiv | undefined)?.ready === true);
     await page.locator('#go').click();
+    await expect(page.locator('#start')).toBeHidden();
     const kind = await page.evaluate(() => (window.__iiv as unknown as Iiv).journal.storageKind);
     expect(kind).toBe('idb');
     await page.locator('#bJournal').click();

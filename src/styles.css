@@ -497,3 +497,34 @@ body.playing #helm.on{display:flex}
   html[data-lever="1"] body.playing:has(#helm.on):has(#form:not([hidden])) #toast,
   html[data-lever="1"] body.playing:has(#helm.on):has(#form:not([hidden])) #warn{line-height:1.15;padding:6px 8px}
 }
+
+/* 선착장 접근 안내. 기존 물때판에 붙여 글자 크기와 회전에 따라 같이 움직이게 한다. */
+#pierHud{position:absolute;top:calc(100% + 8px);left:0;width:min(304px, calc(100vw - 186px));padding:12px;background:#103e43;color:#f6eacd;display:grid;gap:6px;line-height:1.35;font-size:calc(15px * var(--rh,1));pointer-events:auto;z-index:4}
+#pierHud[hidden],#pierHud [hidden]{display:none!important}
+#pierHud h2{font-size:calc(19px * var(--rh,1));font-weight:400;line-height:1.2;color:#f6eacd}
+#pierHud p{font-size:calc(14px * var(--rh,1));margin:0;font-variant-numeric:tabular-nums}
+#pierHud .pier-state{display:flex;align-items:flex-start;gap:6px;font-weight:600}
+#pierHud #pierIcon{font-size:18px;line-height:1.2;flex:none}
+#pierHud[data-tone=ready] .pier-state{color:#68e0c4}
+#pierHud[data-tone=caution] .pier-state{color:#f6d377}
+#pierHud[data-tone=blocked] .pier-state{color:#ffaa64}
+#pierHud[data-tone=neutral] .pier-state{color:#f6eacd}
+#pierHud .btn{width:100%;font-size:calc(14px * var(--rh,1));min-height:44px;color:#f6eacd;line-height:1.25}
+#pierHud #pierWait{background:#ffaa64;color:#103e43;font-weight:600}
+body:has(.sheet.open) #pierHud,body:has(#finder.on) #pierHud,body:has(#missed.on) #pierHud{visibility:hidden}
+#seaMap .pier-list-title{font-size:15px;font-weight:600;color:var(--chart-accent);padding:10px 2px 3px;list-style:none}
+#seaMap .pier-side-state{padding:7px 8px;border:1px solid var(--chart-rule);border-radius:6px;margin:6px 0;font-size:calc(14px * var(--rt));line-height:1.4}
+#seaMap .pier-side-state strong{display:block;color:#245e61}
+@media (max-width:599px){
+  #pierHud{width:min(244px,calc(100vw - 126px));padding:8px}
+  #pierHud h2{font-size:calc(17px * var(--rh,1))}
+  #pierHud .pier-state{font-size:calc(14px * var(--rh,1))}
+  #pierHud .btn{font-size:13px}
+  body:has(#warn.on) #pierHud #pierMetrics{display:none}
+}
+@media (max-height:480px){
+  #pierHud{width:min(280px,calc(100vw - 238px));padding:6px 9px;gap:3px;max-height:calc(100dvh - 290px);overflow:auto}
+  #pierHud #pierMetrics{display:none}
+  #pierHud h2{font-size:16px}
+  #pierHud .pier-state{font-size:14px}
+}

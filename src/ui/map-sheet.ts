@@ -4,12 +4,14 @@
  * 게임 시간이나 위치 및 항해록 원본을 직접 변경하지 않는다.
  */
 import { bearingDir, type Places } from '../world/places';
+import type { PierSite } from '../world/pier-plan';
+import { pierDepthText, sideName } from './pier-hud';
 import { FACTS, GRADE, isCardId, type CardId } from '../data/island-facts';
 import type { Journal, PhotoView } from '../journal/journal';
 import { photoKind, thresholds } from '../photo/kind';
 import { esc } from './html';
-import { CELL, SeaMapUi, cellCss, mapBounds, type Cell, type MapNow, type MapSpec, type SeaSelection, type XZ } from './sea-map';
-import { MAP_T } from './texts';
+import { CELL, SeaMapUi, cellCss, mapBounds, type Cell, type MapNow, type MapPierSide, type MapSpec, type SeaSelection, type XZ } from './sea-map';
+import { MAP_T, PIER_T as PT } from './texts';
 
 export const MAPT = {
   now: (lv: number, rt: number): string => MAP_T.now(fmtLevel(lv), rt),
@@ -54,7 +56,7 @@ const labelId = (label: Label): string => label.id ?? label.name;
  * 카드 ID는 이 권역의 카드와 정확한 이름 또는 명시된 검색어로만 연결한다.
  * 이름이 같은 모래톱은 데이터의 ID를 사용하며 다른 섬으로 위치를 추측하지 않는다.
  */
-export function buildMapSpec(gp: Places | null, bars: Bar[], size: number): MapSheetSpec {
+export function buildMapSpec(gp: Places | null, bars: Bar[], size: number, pierSites: readonly PierSite[] = []): MapSheetSpec {
   const pts: XZ[] = [];
   const cards = [...new Set(gp?.cards?.map((v) => v.id) ?? [])].filter(isCardId).map(id => FACTS[id]);
   const labels: Label[] = (gp?.labels ?? []).map(l => {
@@ -68,7 +70,11 @@ export function buildMapSpec(gp: Places | null, bars: Bar[], size: number): MapS
   });
   const piers = (gp?.piers ?? []).map((p) => {
     const [dx, dz] = bearingDir(p.dirDeg);
-    return { x0: p.x, z0: p.z, x1: p.x + dx * p.len, z1: p.z + dz * p.len };
+    const site = pierSites.find(s => s.id === p.id);
+    const cardId = site?.cardId ?? ({ 'ijak-pier': 'daeijak', 'soijak-pier': 'soijak', 'seungbong-pier': 'seungbong' } as Record<string,string>)[p.id] ?? null;
+    return { id:p.id, name:p.name, cardId: isCardId(cardId) ? cardId : null,
+      x0: p.x, z0: p.z, x1: p.x + dx * p.len, z1: p.z + dz * p.len,
+      sides: site?.berths.map(b => ({ side:b.side, x:b.boat.x,z:b.boat.z, dockBottom:b.dockBottom, maxBottom:b.maxBottom,minWater:b.minWater,maxWater:b.maxWater,enabled:b.enabled,blockedReason:b.blockedReason })) ?? [] };
   });
   const spots: Spot[] = (gp?.viewpoints ?? []).map((v) => ({
     id: v.id, name: v.name, x: v.x, z: v.z, lowLevel: v.lowLevel, highLevel: v.highLevel,
@@ -90,6 +96,19 @@ export function buildMapSpec(gp: Places | null, bars: Bar[], size: number): MapS
   const terrainBounds = { x0: -half, x1: half, z0: -half, z1: half };
   const bounds = { x0: Math.max(-half, raw.x0), x1: Math.min(half, raw.x1), z0: Math.max(-half, raw.z0), z1: Math.min(half, raw.z1) };
   return { bounds, terrainBounds, labels, piers, spots, bars, ...(harbor ? { harbor } : {}) };
+}
+
+/** 해도에서의 원거리 수심·정적 경로 정보. 플레이어의 자세·조작을 판정하지 않는다. */
+export function pierSideSummary(side: MapPierSide | undefined, lv: number): string {
+  if (!side) return PT.remoteUnknown;
+  const depth = pierDepthText(lv - side.dockBottom);
+  const status = !side.enabled
+    ? side.blockedReason === 'blocked' ? PT.remoteBlocked : PT.remoteNoPath
+    : !Number.isFinite(side.maxBottom) || !Number.isFinite(lv) ? PT.remoteUnknown
+    : lv - side.maxBottom < 0.95 ? PT.remoteShallow
+    : lv < side.minWater || lv > side.maxWater ? PT.remoteHeight
+    : PT.remoteReady;
+  return PT.remoteSummary(depth,status);
 }
 
 /** 기호 설명에 어떤 시설 줄을 보일지: 이 바다에 있는 시설만(없으면 모두 숨김). 4번째 줄은 점선 시설이 있을 때만. */
@@ -120,6 +139,7 @@ export class MapSheet {
   private crest: number | null = null;
   private records: MapRecords = EMPTY_RECORDS;
   private now: MapNow | null = null;
+  private nowRt = 0;
   private candidates: readonly SeaSelection[] | null = null;
   onOpenCard?: (id: CardId) => void;
   onOpenJournal?: (spotId: string) => void;
@@ -193,6 +213,8 @@ export class MapSheet {
       const li = el(id);
       if (li) li.hidden = !on;
     }
+    const symPier = el('symPier');
+    if (symPier) symPier.hidden = !spec.piers.length;
     this.renderLists();
     this.updateSelection();
   }
@@ -235,8 +257,13 @@ export class MapSheet {
       d.querySelector<HTMLElement>('summary')?.focus({ preventScroll: true });
       return true;
     }
-    if (this.candidates || this.selected) {
+    if (this.candidates) {
       this.candidates = null;
+      this.updateSelection();
+      (this.selected ? el('mapSelectionClose') : this.els.canvas)?.focus({ preventScroll: true });
+      return true;
+    }
+    if (this.selected) {
       this.ui.clearSelection();
       this.updateSelection();
       this.els.canvas.focus({ preventScroll: true });
@@ -251,6 +278,7 @@ export class MapSheet {
   /** 시트가 열려 있을 때 불러 그린다. 실제 물높이 변화는 카드를 다시 만들지 않고 텍스트만 갱신한다. */
   refresh(now: MapNow, rt: number): void {
     this.now = now;
+    this.nowRt = rt;
     this.setText(this.els.now, MAPT.now(now.lv, rt));
     this.ui.render(now);
     this.updateTideHint();
@@ -262,7 +290,7 @@ export class MapSheet {
 
   private item(selection: SeaSelection): PlaceItem | null {
     const items = selection.kind === 'spot' ? this.spec.spots
-      : selection.kind === 'bar' ? this.spec.bars : this.spec.labels;
+      : selection.kind === 'bar' ? this.spec.bars : selection.kind === 'pier' ? this.spec.piers : this.spec.labels;
     const found = items.find(x => ('id' in x ? x.id ?? x.name : x.name) === selection.id);
     return found ? { ...selection, name: found.name } : null;
   }
@@ -273,15 +301,16 @@ export class MapSheet {
     const labels: PlaceItem[] = this.spec.labels
       .filter(l => !this.spec.bars.some(b => b.id === labelId(l)))
       .map(l => ({ kind: 'label', id: labelId(l), name: l.name }));
+    const piers: PlaceItem[] = this.spec.piers.map(p => ({kind:'pier', id:p.id, name:p.name}));
     const places = [...labels, ...bars];
     const markup = (list: readonly PlaceItem[]) => list.map(item => `<li>${this.listButton(item)}</li>`).join('');
     this.els.spots.innerHTML = markup(spots);
     this.els.spots.hidden = !spots.length;
     const placesEl = el('mapPlaces');
-    if (placesEl) { placesEl.innerHTML = markup(places); placesEl.hidden = !places.length; }
+    if (placesEl) { placesEl.innerHTML = markup(places) + (piers.length ? `<li class="pier-list-title">${PT.label}</li>` + markup(piers) : ''); placesEl.hidden = !places.length && !piers.length; }
     const emptySpots = el('mapEmptySpots'), emptyPlaces = el('mapEmptyPlaces');
     if (emptySpots) emptySpots.hidden = !!spots.length;
-    if (emptyPlaces) emptyPlaces.hidden = !!places.length;
+    if (emptyPlaces) emptyPlaces.hidden = !!places.length || !!piers.length;
     this.updateListStates();
   }
   private listButton(item: PlaceItem, focus = true): string {
@@ -296,6 +325,7 @@ export class MapSheet {
         default: return D.unshot;
       }
     }
+    if (item.kind === 'pier') return PT.symbol;
     if (item.kind === 'bar') return this.records.bars.has(item.id) ? D.found : D.unfound;
     if (!isCardId(item.id)) return '';
     return this.records.visited.has(item.id) ? D.visited : D.unvisited;
@@ -331,7 +361,12 @@ export class MapSheet {
       button?.setAttribute('aria-label', MAP_T.chartUi.expandPlace);
       return;
     }
-    info.innerHTML = item.kind === 'spot' ? this.spotCard(item) : this.placeCard(item);
+    // 같은 선착장 카드에 있는 초점과 스크롤은 물때 및 항해록 갱신 중 보존한다.
+    if (item.kind === 'pier') {
+      if (info.firstElementChild?.getAttribute('data-pier-card') !== item.id) info.innerHTML = this.pierCard(item);
+    } else {
+      info.innerHTML = item.kind === 'spot' ? this.spotCard(item) : this.placeCard(item);
+    }
     panel.hidden = false;
     this.updateTideHint();
   }
@@ -358,10 +393,37 @@ export class MapSheet {
     const status = bar ? this.recordText({ id: item.id, kind: 'bar' }) : this.recordText(item);
     return `<h3>${esc(item.name)}</h3>${grade ? `<p><strong>${grade.mark} ${esc(grade.name)}</strong></p><p>${esc(grade.text)}</p>` : `<p>${D.unnamed}</p>`}${status ? `<p class="chart-record">${esc(status)}</p>` : ''}${bar ? '<p id="mapBarTide"></p>' : ''}<div class="chart-card-actions">${fact ? `<button type="button" class="btn" data-map-action="card" data-map-id="${esc(fact.id)}">${D.card}</button> ` : ''}<button type="button" class="btn" data-map-action="game">${D.game}</button></div>`;
   }
+  private pierCard(item: PlaceItem): string {
+    const pier = this.spec.piers.find(p => p.id === item.id);
+    if (!pier) return '';
+    const fact = isCardId(pier.cardId) ? FACTS[pier.cardId] : null;
+    return `<h3 data-pier-card="${esc(pier.id)}">⚓ ${esc(item.name)}</h3><p>${fact ? esc(fact.name) : PT.practice}</p><p id="mapPierTide"></p><p id="mapPierOwnBoat" class="chart-record" hidden></p>
+    <div class="pier-side-state"><strong>${sideName(-1)}</strong><span id="mapPierLeft">${PT.remoteUnknown}</span></div>
+    <div class="pier-side-state"><strong>${sideName(1)}</strong><span id="mapPierRight">${PT.remoteUnknown}</span></div>
+    <p>${PT.remoteHow}</p>
+    <p class="small">${PT.note}</p>
+    <div class="chart-card-actions">${fact ? `<button type="button" class="btn" data-map-action="card" data-map-id="${esc(fact.id)}">${D.card}</button> ` : ''}<button type="button" class="btn" data-map-action="game">${D.game}</button></div>`;
+  }
   private updateTideHint(): void {
     if (!this.now || !this.selected || this.candidates) return;
     const selection = this.selected;
-    if (selection.kind === 'spot') {
+    if (selection.kind === 'pier') {
+      const pier = this.spec.piers.find(p => p.id === selection.id);
+      if (!pier) return;
+      this.setText(el('mapPierTide'), MAPT.now(this.now.lv,this.nowRt));
+      this.setText(el('mapPierLeft'),pierSideSummary(pier.sides.find(s => s.side === -1),this.now.lv));
+      this.setText(el('mapPierRight'),pierSideSummary(pier.sides.find(s => s.side === 1),this.now.lv));
+      const m = this.now.pierMooring;
+      const own = el('mapPierOwnBoat');
+      if (own) {
+        own.hidden = !m || m.pierId !== pier.id;
+        if (m && m.pierId === pier.id) {
+          const side = pier.sides.find(s => s.side === m.side);
+          const ready = side?.enabled && this.now.lv >= side.minWater && this.now.lv <= side.maxWater;
+          this.setText(own, PT.ownBoat(Math.hypot(this.now.x-m.foot.x,this.now.z-m.foot.z),sideName(m.side),ready ? PT.ownBoatReady : PT.ownBoatWait));
+        }
+      }
+    } else if (selection.kind === 'spot') {
       const spot = this.spec.spots.find(s => s.id === selection.id);
       if (!spot) return;
       if (this.crest === null) return this.setText(el('mapSpotTide'), D.unknownTide);

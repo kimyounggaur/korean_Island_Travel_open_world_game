@@ -396,5 +396,197 @@
       "animations": [],
       "triangles": 1120
     }
+  },
+  {
+    "id": "pier_fender",
+    "label": "고무 완충재",
+    "web": {
+      "path": "public/models/pier_fender.glb",
+      "bytes": 10360,
+      "sha256": "5f14c7eace669a0ea21c5d93243967a78e9fe06a3c3629135e46d91338156a47",
+      "images": 1,
+      "animations": [],
+      "triangles": [
+        52,
+        40,
+        12
+      ]
+    },
+    "master": {
+      "path": "art/masters/pier_fender.glb",
+      "bytes": 43172,
+      "sha256": "fb87cbbb35a271f7de8684058be592ab6b4161a639ea8b7bb2fd742613120461",
+      "images": 1,
+      "animations": [],
+      "triangles": 232
+    }
+  },
+  {
+    "id": "pier_ladder",
+    "label": "접안 사다리",
+    "web": {
+      "path": "public/models/pier_ladder.glb",
+      "bytes": 19620,
+      "sha256": "bb4e08f4e19dfff4bf55bd3a2bc1fe3e6ca446bc6c2804f77c74ea305cd601fe",
+      "images": 1,
+      "animations": [],
+      "triangles": [
+        144,
+        72,
+        12
+      ]
+    },
+    "master": {
+      "path": "art/masters/pier_ladder.glb",
+      "bytes": 98220,
+      "sha256": "336cae334ccbfd3770de5bb38df292afe71e8c62f145604c7a23364071861115",
+      "images": 1,
+      "animations": [],
+      "triangles": 1040
+    }
+  },
+  {
+    "id": "pier_lifebuoy",
+    "label": "구명환",
+    "web": {
+      "path": "public/models/pier_lifebuoy.glb",
+      "bytes": 21528,
+      "sha256": "a5dc9600fcfd448d8deaf44af7c2b64b75bb8a609b40ee8a423ab4447f11beed",
+      "images": 1,
+      "animations": [],
+      "triangles": [
+        160,
+        72,
+        24
+      ]
+    },
+    "master": {
+      "path": "art/masters/pier_lifebuoy.glb",
+      "bytes": 98628,
+      "sha256": "6b433c9b70dc9288508a7872335a82da38472fd5de32546bf577caddb18b3221",
+      "images": 1,
+      "animations": [],
+      "triangles": 1280
+    }
+  },
+  {
+    "id": "pier_rope",
+    "label": "정박 밧줄",
+    "web": {
+      "path": "public/models/pier_rope.glb",
+      "bytes": 18212,
+      "sha256": "4bcbccf014a2bac48252a1bf9b1ffae70f70a4a236fe493341aaaaa557d17143",
+      "images": 1,
+      "animations": [],
+      "triangles": [
+        156,
+        48,
+        16
+      ]
+    },
+    "master": {
+      "path": "art/masters/pier_rope.glb",
+      "bytes": 94260,
+      "sha256": "e626d0b113f34d8ae67825080a636eb6f98d935808972109e13c36d1c39d3eee",
+      "images": 1,
+      "animations": [],
+      "triangles": 1348
+    }
+  },
+  {
+    "id": "pier_sign",
+    "label": "선착장 안내판",
+    "web": {
+      "path": "public/models/pier_sign.glb",
+      "bytes": 11072,
+      "sha256": "b47f94316add1b8aae2231e12eaaef134915d3f05728fe2ff904e6b2fe652694",
+      "images": 1,
+      "animations": [],
+      "triangles": [
+        64,
+        38,
+        8
+      ]
+    },
+    "master": {
+      "path": "art/masters/pier_sign.glb",
+      "bytes": 42340,
+      "sha256": "4223f6b4ec121928c435ccab29027cf4beed01bcfa3be8f6782ebd46d899d6b5",
+      "images": 1,
+      "animations": [],
+      "triangles": 220
+    }
+  },
+  {
+    "id": "pier_lamp",
+    "label": "선착장 가로등",
+    "web": {
+      "path": "public/models/pier_lamp.glb",
+      "bytes": 12132,
+      "sha256": "de44b46facc204b3b7ebf084283f14ad78e58989ab921e4c0272f6b78176d076",
+      "images": 1,
+      "animations": [],
+      "triangles": [
+        84,
+        36,
+        14
+      ]
+    },
+    "master": {
+      "path": "art/masters/pier_lamp.glb",
+      "bytes": 42008,
+      "sha256": "9ff6701c4e358e01e2cccbdcaa736666f81b905558e9a2825375e1ed1688e7c4",
+      "images": 1,
+      "animations": [],
+      "triangles": 196
+    }
+  },
+  {
+    "id": "pier_tide_post",
+    "label": "수위 기둥",
+    "web": {
+      "path": "public/models/pier_tide_post.glb",
+      "bytes": 9760,
+      "sha256": "cb1c7a8da84337c6cbc5b3e3cdc27c87bc54727bbf4985e3573a1914a2a8af07",
+      "images": 1,
+      "animations": [],
+      "triangles": [
+        52,
+        24,
+        12
+      ]
+    },
+    "master": {
+      "path": "art/masters/pier_tide_post.glb",
+      "bytes": 43964,
+      "sha256": "b89ff413ddd8460a40f50427c71bf6999d061463910a37448783611e01ab5c91",
+      "images": 1,
+      "animations": [],
+      "triangles": 192
+    }
+  },
+  {
+    "id": "pier_ramp",
+    "label": "목재 경사로",
+    "web": {
+      "path": "public/models/pier_ramp.glb",
+      "bytes": 17344,
+      "sha256": "084ebb01778b3908e946302c66e3380bc2028057151769c155104eb45a8b3039",
+      "images": 1,
+      "animations": [],
+      "triangles": [
+        168,
+        18,
+        12
+      ]
+    },
+    "master": {
+      "path": "art/masters/pier_ramp.glb",
+      "bytes": 89880,
+      "sha256": "b54623a3264017b38ae1185f11a78ffffc81b0995ee625239d32a1b59c0fc95d",
+      "images": 1,
+      "animations": [],
+      "triangles": 1112
+    }
   }
 ]

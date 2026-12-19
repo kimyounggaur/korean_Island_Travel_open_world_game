@@ -101,3 +101,6 @@
  #tools{display:grid;grid-template-columns:repeat(3,46px)}
  #tools #bRollbook{grid-column:span 2;width:100%;min-width:0}
 }
+.rb-pier-diagram{margin:12px 0 0;padding:6px;background:#f6ead8;border:1px solid #cec8b6;border-radius:8px}
+.rb-pier-diagram svg{display:block;width:100%;height:auto}
+.rb-pier-diagram figcaption{padding:3px 6px 6px;color:#334f53;font-size:calc(12px*var(--rt));line-height:1.5}

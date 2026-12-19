@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { detail, levels, type ModelSet } from './model-library';
 import type { Placement, PropId, Scenery } from '../world/coastal-plan';
+import { placementMatrix, twistedRamp } from './pier-shapes';
 
 const limits: Record<PropId,[number,number,number,number,number]> = {
   // 근경·중경·표시 한계(m), 근경·중경 최대 인스턴스 수. 나머지는 원경으로 보낸다.
@@ -17,6 +18,14 @@ const limits: Record<PropId,[number,number,number,number,number]> = {
   breakwater_armor: [30,110,700,14,40],
   harbor_light: [60,220,1400,1,2],
   waiting_shelter: [40,140,600,2,3],
+  pier_fender: [24,65,140,8,16],
+  pier_ladder: [24,65,240,6,12],
+  pier_lifebuoy: [24,65,140,4,8],
+  pier_rope: [24,65,140,6,12],
+  pier_sign: [45,110,240,4,8],
+  pier_lamp: [45,110,240,4,8],
+  pier_tide_post: [24,65,240,3,6],
+  pier_ramp: [24,65,600,14,24],
 };
 
 /** 모델이 오면 감추는 단순 도형 그룹(F-2-3의 `harbor-shapes`). 몸통(`harbor-solid`)은 그대로 둔다. */
@@ -25,6 +34,8 @@ const SIMPLE_SHAPE: Partial<Record<PropId, string>> = {
   breakwater_armor: 'breakwater-armor',
   harbor_light: 'harbor-lights',
   waiting_shelter: 'shelters',
+  pier_fender:'pier_fender', pier_ladder:'pier_ladder', pier_lifebuoy:'pier_lifebuoy', pier_rope:'pier_rope',
+  pier_sign:'pier_sign', pier_lamp:'pier_lamp', pier_tide_post:'pier_tide_post', pier_ramp:'pier_ramp',
 };
 
 class Batch {
@@ -45,14 +56,10 @@ class Batch {
       parent.add(inst);
       return inst;
     });
-    const dummy=new THREE.Object3D();
-    this.entries=items.map(p=>{
-      dummy.position.set(p.x,p.y,p.z);
-      dummy.scale.set(p.sx,p.sy,p.sz);
-      dummy.rotation.y=p.yaw;
-      dummy.updateMatrix();
-      return {matrix:dummy.matrix.clone(), shade:new THREE.Color().setScalar(p.shade), pos:dummy.position.clone(), d:Infinity, lod:-1};
-    });
+    this.entries=items.map(p=>({
+      matrix:placementMatrix(p), shade:new THREE.Color().setScalar(p.shade),
+      pos:new THREE.Vector3(p.x,p.y,p.z), d:Infinity, lod:-1
+    }));
   }
   update(camera:THREE.Vector3) {
     const [near,far,end,nearCap,midCap]=this.limits;
@@ -100,7 +107,9 @@ export class CoastalBatches {
       const model=models[id];
       if (!model || !plan[id].length || (id.startsWith('pine_') && !hasForest)) continue;
       if(!models.pier_deck && (id==='mooring_bollard' || id==='rope_rail')) continue;
-      this.batches.push(new Batch(id,model.scene,plan[id],this.group));
+      const entries = plan[id].filter(p=>!twistedRamp(p));
+      if(!entries.length) continue;
+      this.batches.push(new Batch(id,model.scene,entries,this.group));
       // 항구 모델은 자기 단순 도형만 감춘다. 모델 파일이 오지 않았으면 단순 도형이 그대로 보인다.
       const simple=SIMPLE_SHAPE[id];
       if(simple) replace(simple);

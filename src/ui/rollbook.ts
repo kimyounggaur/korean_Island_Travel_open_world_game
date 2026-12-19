@@ -1,5 +1,6 @@
 import { ROLLBOOK_SECTIONS } from '../data/rollbook-content';
 import { ROLLBOOK_T } from './texts';
+import { pierDiagram } from './pier-diagrams';
 import './rollbook.css';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
@@ -137,6 +138,8 @@ export class Rollbook {
     fig.append(img, fallback, el('figcaption', '', card.caption));
     const text = el('div', 'rb-card-text');
     text.append(el('h3', '', card.title), el('p', '', card.body));
+    const diagram = pierDiagram(card.id);
+    if (diagram) text.append(diagram);
     item.append(fig, text);
     return item;
   }

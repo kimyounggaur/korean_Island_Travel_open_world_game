@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { coastalPlan, harborPlacements, HARBOR_MODEL_SIZE, LIGHT_LIFT, type Placement } from './coastal-plan';
+import { coastalPlan, PIER_PROP_IDS, harborPlacements, HARBOR_MODEL_SIZE, LIGHT_LIFT, type Placement } from './coastal-plan';
 import { HARBOR } from './harbor';
 import { HARBOR_MODEL_IDS, harborModelsNeeded, harborModelsSkipped, planHarbor } from './harbor-plan';
 import { decodeU16, Heightfield, type HeightfieldMeta } from './heightfield';
@@ -25,7 +25,7 @@ describe('대이작도 권역의 해안 모형 배치', () => {
     expect(coastalPlan(trees, piers, places, ground)).toEqual(plan);
     // 항구 모델 네 종류는 항구 배치를 넘길 때만 놓인다(아래 '항구 모델의 배치')
     for (const [id, group] of Object.entries(plan)) {
-      if ((HARBOR_MODEL_IDS as readonly string[]).includes(id)) expect(group).toEqual([]);
+      if ([...HARBOR_MODEL_IDS,...PIER_PROP_IDS].includes(id as never)) expect(group).toEqual([]);
       else expect(group.length).toBeGreaterThan(0);
     }
     expect(plan.pine_round.length + plan.pine_windswept.length).toBeLessThanOrEqual(TREE_MAX);
