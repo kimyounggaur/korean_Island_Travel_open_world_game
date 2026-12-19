@@ -6,7 +6,7 @@ type Iiv = { ready: boolean; toaster: { show: (m: string, sec?: number) => void 
 type Box = { sel: string; x: number; y: number; w: number; h: number };
 
 /** 놀이 화면에서 겹치면 안 되는 것들. 지금 보이지 않는 것(섬 카드 단추, 컴퓨터에서의 조이스틱 등)은 건너뛴다 */
-const PARTS = ['#tide', '#toast', '#warn', '#bCard', '#bMap', '#bJournal', '#bRollbook', '#bSearch', '#bSettings', '#miniMap', '#stick', '#viewb', '#shot', '#act', '#perf'];
+const PARTS = ['#tide', '#toast', '#warn', '#bCard', '#bMap', '#bJournal', '#bRollbook', '#bSearch', '#bSettings', '#miniMap', '#stick', '#helm', '#viewb', '#shot', '#act', '#perf'];
 
 async function boxes(page: Page): Promise<Box[]> {
   return page.evaluate((sels) => {
@@ -25,20 +25,22 @@ async function boxes(page: Page): Promise<Box[]> {
 
 const overlap = (a: Box, b: Box, tol = 1): boolean => a.x < b.x + b.w - tol && b.x < a.x + a.w - tol && a.y < b.y + b.h - tol && b.y < a.y + a.h - tol;
 
-async function setBig(page: Page, big: boolean): Promise<void> {
-  await page.evaluate((v) => localStorage.setItem('iiv-settings-v1', JSON.stringify({ comp: 60, sound: true, calm: false, perf: false, bigText: v })), big);
+async function setOptions(page: Page, big: boolean, lever: boolean): Promise<void> {
+  await page.evaluate(({ bigText, lever }) => localStorage.setItem('iiv-settings-v1', JSON.stringify({ comp: 60, sound: true, calm: false, perf: false, bigText, lever })), { bigText: big, lever });
   await page.reload();
   await page.waitForFunction(() => (window.__iiv as Iiv | undefined)?.ready === true);
 }
 
-for (const big of [false, true]) {
-  test(`놀이 화면의 요소가 서로 겹치지 않고 화면 안에 있다${big ? '(글자 크게)' : ''}`, async ({ page }, info) => {
+for (const big of [false, true]) for (const lever of [false, true]) {
+  test(`놀이 화면의 요소가 서로 겹치지 않고 화면 안에 있다${big ? ' (글자 크게)' : ''}${lever ? ' (레버)' : ''}`, async ({ page }, info) => {
     test.setTimeout(120_000);
     await page.goto('/');
     await page.waitForFunction(() => (window.__iiv as Iiv | undefined)?.ready === true);
-    await setBig(page, big);
+    await setOptions(page, big, lever);
     await page.locator('#go').click();
     await expect(page.locator('#start')).toBeHidden();
+    if (lever) await expect(page.locator('#helm')).toBeVisible();
+    else await expect(page.locator('#helm')).toBeHidden();
 
     // 알림, 경고 띠, 성능 보기를 가장 긴 글로 켜 놓고 잰다
     await page.evaluate(() => {
@@ -56,6 +58,8 @@ for (const big of [false, true]) {
     const bs = await boxes(page);
     // 물때 카드·위쪽 단추·아래쪽 단추는 늘 있어야 한다
     for (const must of ['#tide', '#bMap', '#bJournal', '#bRollbook', '#bSearch', '#bSettings', '#shot', '#act']) expect(bs.map((b) => b.sel), `${must}가 보임`).toContain(must);
+    if (lever) expect(bs.map((b) => b.sel), '레버 조종대가 보임').toContain('#helm');
+    else expect(bs.map((b) => b.sel), '기본 조종에서 숨김').not.toContain('#helm');
     // 화면 높이 480 px 이하(가로 폰)에서는 작은 해도가 숨는다(styles.css)
     if (vp.height <= 480) expect(bs.map((b) => b.sel), '짧은 화면에서는 작은 해도가 숨는다').not.toContain('#miniMap');
     else expect(bs.map((b) => b.sel), '작은 해도가 보임').toContain('#miniMap');
@@ -70,6 +74,35 @@ for (const big of [false, true]) {
     for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++) if (overlap(bs[i], bs[j])) clashes.push(`${bs[i].sel} × ${bs[j].sel}`);
     expect(clashes, `겹친 것(${vp.width}×${vp.height})`).toEqual([]);
 
-    await page.screenshot({ path: `test-results/screens/layout${big ? '-big' : ''}-${info.project.name}.png`, scale: 'css' });
+    if (lever) {
+      const helm = await page.evaluate(() => {
+        const spd = document.getElementById('spd')!;
+        const num = document.getElementById('spdNum')!;
+        const prior = num.textContent;
+        const fits = ['0.0', '9.9', '10', '16'].map((value) => {
+          num.textContent = value;
+          return spd.scrollWidth <= spd.clientWidth;
+        });
+        num.textContent = prior;
+        const buttons = [...document.querySelectorAll('#lever button')].map((b) => {
+          const r = b.getBoundingClientRect();
+          return { width: r.width, height: r.height, step: b.getAttribute('data-v') };
+        });
+        const stick = document.getElementById('stick')!;
+        const knob = document.getElementById('knob')!;
+        const sr = stick.getBoundingClientRect();
+        const kr = knob.getBoundingClientRect();
+        return { fits, buttons, centered: sr.width === 0 || sr.height === 0 || (Math.abs(kr.x + kr.width / 2 - sr.x - sr.width / 2) < 1 && Math.abs(kr.y + kr.height / 2 - sr.y - sr.height / 2) < 1) };
+      });
+      expect(helm.fits, '속도·단위 한 줄').toEqual([true, true, true, true]);
+      expect(helm.buttons).toHaveLength(5);
+      for (const b of helm.buttons) {
+        expect(b.width).toBeGreaterThanOrEqual(24);
+        expect(b.height).toBe(b.step === '0' ? (vp.height <= 700 ? 34 : 40) : (vp.height <= 700 ? 24 : 28));
+      }
+      expect(helm.centered, '스틱 손잡이가 중앙에 있다').toBe(true);
+    }
+
+    await page.screenshot({ path: `test-results/screens/layout${big ? '-big' : ''}${lever ? '-lever' : ''}-${info.project.name}.png`, scale: 'css' });
   });
 }

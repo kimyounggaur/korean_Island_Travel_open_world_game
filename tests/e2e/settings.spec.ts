@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 type Iiv = {
   ready: boolean;
   audio: { ready: boolean; enabled: boolean; masterGain: number; tone: (f: number[]) => void; shutter: () => void };
-  settings: { value: { comp: number; sound: boolean; calm: boolean; perf: boolean; bigText: boolean; miniMap: boolean } };
+  settings: { value: { comp: number; sound: boolean; calm: boolean; perf: boolean; bigText: boolean; miniMap: boolean; lever: boolean } };
   clock: { t: number; comp: number };
   calmState: () => { uCalm: number; actors: boolean };
   boatRot: () => number[];
@@ -321,7 +321,7 @@ test('저장: 시간 압축·성능 보기도 새로 열어도 그대로이고, 
   await page.reload();
   await page.waitForFunction(() => (window.__iiv as Iiv | undefined)?.ready === true);
   const v = await page.evaluate(() => (window.__iiv as unknown as Iiv).settings.value);
-  expect(v).toEqual({ comp: 60, sound: true, calm: false, perf: false, bigText: false, miniMap: true });
+  expect(v).toEqual({ comp: 60, sound: true, calm: false, perf: false, bigText: false, miniMap: true, lever: false });
 });
 
 test('저장소를 못 쓰는 기기: 놀이는 되고 설정 화면에 안내가 뜬다', async ({ page }) => {

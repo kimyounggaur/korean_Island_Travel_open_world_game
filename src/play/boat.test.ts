@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { BOAT, DRAFT, findDeep, findDry, fwd, isGrounded, nearWater, newBoat, stepBoat, type DepthFn } from './boat';
 
+import { Lever, type LeverStep } from './lever';
+import { WALK } from './walk';
+
 const DEEP = 5;
 /** 가운데 반지름 100 m가 마른 섬(깊이 −2), 바깥은 깊이 5 m인 바다 */
 const island: DepthFn = (x, z) => (Math.hypot(x, z) < 100 ? -2 : DEEP);
@@ -190,5 +193,63 @@ describe('가까운 마른 땅·깊은 곳 찾기', () => {
     expect(nearWater(shore, 0, 0, 6)).toBe(true);
     expect(nearWater(shore, 0, 0, 4)).toBe(false);
     expect(nearWater(() => 0.1, 0, 0, 4)).toBe(true); // 서 있는 자리가 이미 젖음(0.08 m 넘음)
+  });
+});
+
+describe('배: 레버 칸', () => {
+  const dt = 1 / 60;
+  const initialSpeed = (step: LeverStep) => {
+    const lever = new Lever();
+    lever.set(step);
+    const b = newBoat();
+    for (let i = 0; i < 1200; i++) stepBoat(b, { x: 0, y: lever.y() }, dt, open, 1e9);
+    return { b, lever };
+  };
+
+  it.each([[-1, -2.45], [0, 0], [1, 2.49], [2, 4.97], [3, 8.29]] as [LeverStep, number][])('20초 동안 칸 %s의 추진력을 유지하면 약 %s m/s다', (step, expected) => {
+    const { b } = initialSpeed(step);
+    expect(Math.abs(b.v - expected)).toBeLessThanOrEqual(0.05);
+  });
+
+  it.each([[3, 2.42, 11.0], [2, 1.48, 5.0], [1, 0.23, 0.5]] as [LeverStep, number, number][])('칸 %s에서 중립으로 내리면 하선 한계까지 %s초, %s m 미끄러진다', (step, expectedTime, expectedDistance) => {
+    const { b, lever } = initialSpeed(step);
+    const before = { ...b };
+    expect(lever.neutral()).toBe(true);
+    expect(b).toEqual(before);
+    let n = 0;
+    while (Math.abs(b.v) >= WALK.landSpeed && n < 1200) {
+      stepBoat(b, { x: 0, y: lever.y() }, dt, open, 1e9);
+      n++;
+    }
+    expect(Math.abs(b.v)).toBeLessThan(WALK.landSpeed);
+    expect(Math.abs(n * dt - expectedTime)).toBeLessThanOrEqual(0.05);
+    expect(Math.abs(Math.hypot(b.x - before.x, b.z - before.z) - expectedDistance)).toBeLessThanOrEqual(0.2);
+  });
+
+  it('전속에서 중립으로 내린 뒤 1초 후에도 충분한 속도가 남아 있다', () => {
+    const { b, lever } = initialSpeed(3);
+    lever.neutral();
+    for (let i = 0; i < 60; i++) stepBoat(b, { x: 0, y: lever.y() }, dt, open, 1e9);
+    expect(b.v).toBeGreaterThanOrEqual(4.2);
+    expect(b.v).toBeLessThanOrEqual(5.4);
+  });
+
+  it('순항에서 곧바로 후진을 선택해도 관성으로 먼저 앞으로 진행한 뒤 후진한다', () => {
+    const { b, lever } = initialSpeed(2);
+    const previousSpeed = b.v;
+    lever.set(-1);
+    expect(b.v).toBe(previousSpeed);
+    for (let i = 0; i < 90; i++) {
+      stepBoat(b, { x: 0, y: lever.y() }, dt, open, 1e9);
+      expect(b.v).toBeGreaterThan(0);
+    }
+    let n = 90;
+    while (b.v > 0 && n < 1200) {
+      stepBoat(b, { x: 0, y: lever.y() }, dt, open, 1e9);
+      n++;
+    }
+    expect(b.v).toBeLessThanOrEqual(0);
+    expect(n * dt).toBeGreaterThanOrEqual(1.8);
+    expect(n * dt).toBeLessThanOrEqual(2.3);
   });
 });

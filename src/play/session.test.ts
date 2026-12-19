@@ -511,3 +511,114 @@ describe('항구 시설: 튕김 안내, 걷기 문, 배 길 검사', () => {
     });
   });
 });
+
+describe('하선 속도 읽기 전용 판정', () => {
+  type Opts = Pick<PlayConfig, 'noLanding' | 'pathBlocked'> & { shore?: number };
+  const shoreline = (opts: Opts = {}) => {
+    const clock = new GameClock(LOW, 0, 6);
+    const eventsLog: unknown[] = [];
+    const stamps = new StampBook();
+    const s = new PlaySession({
+      model: PROTOTYPE_MODEL,
+      clock,
+      heightAt: (x) => (x >= (opts.shore ?? 10) ? -3.5 : -12),
+      size: 400,
+      bar: null,
+      road: null,
+      noLanding: opts.noLanding,
+      pathBlocked: opts.pathBlocked,
+      stamps,
+      events: {
+        toast: (...args) => { eventsLog.push(args); },
+        tone: (...args) => { eventsLog.push(args); },
+        warn: (...args) => { eventsLog.push(args); },
+        missed: (...args) => { eventsLog.push(args); },
+      },
+    });
+    s.reset({ x: -20, z: 0, h: 0 });
+    return { s, clock, stamps, eventsLog };
+  };
+
+  it.each([2.49, 2.2, -2.2])('마른 땅까지 30 m, 속도 %s이면 속도만 낮추라는 판정이 참이다', (v) => {
+    const { s } = shoreline();
+    s.boat.v = v;
+    expect(s.evalAct()).toBeNull();
+    expect(s.tooFastToLand()).toBe(true);
+  });
+
+  it.each([2.0, -2.19])('같은 물가에서 속도 %s이면 내릴 수 있고 감속 안내는 나오지 않는다', (v) => {
+    const { s } = shoreline();
+    s.boat.v = v;
+    expect(s.evalAct()).toBe('land');
+    expect(s.tooFastToLand()).toBe(false);
+  });
+
+  const unreachable: [string, Opts][] = [
+    ['거리 밖', { shore: 30 }],
+    ['하선 금지 구역', { noLanding: () => true }],
+    ['막힌 접근로', { pathBlocked: () => true }],
+  ];
+  it.each(unreachable)('마른 땅이 %s이면 속도만 낮춰서는 내릴 수 없다', (_name, opts) => {
+    const { s } = shoreline(opts);
+    s.boat.v = 2.49;
+    expect(s.evalAct()).toBeNull();
+    expect(s.tooFastToLand()).toBe(false);
+    s.boat.v = 0;
+    expect(s.evalAct()).toBeNull();
+  });
+
+  it('걷는 중은 해당하지 않으며 오르기 행동은 유지된다', () => {
+    const { s } = shoreline();
+    s.mode = 'walk';
+    s.pl.x = 10;
+    s.pl.z = 0;
+    s.boat.v = 2.49;
+    expect(s.evalAct()).toBe('board');
+    expect(s.tooFastToLand()).toBe(false);
+  });
+
+  it('배가 얹히면 밀어내기가 우선이며, 밀어내는 중에서는 행동이 없다', () => {
+    const { s } = shoreline();
+    s.boat.v = 2.49;
+    s.boat.grounded = true;
+    expect(s.evalAct()).toBe('push');
+    expect(s.tooFastToLand()).toBe(false);
+    s.boat.grounded = false;
+    s.boat.push = { x0: -20, z0: 0, x1: -35, z1: 0, k: 0 };
+    expect(s.evalAct()).toBeNull();
+    expect(s.tooFastToLand()).toBe(false);
+  });
+
+  it('시간 건너뛰기, UI 잠금, 물때 놓침 중에는 판정이 끊긴다', () => {
+    const skipping = shoreline();
+    skipping.s.boat.v = 2.49;
+    skipping.clock.skipTo(LOW + 0.5);
+    expect(skipping.clock.skipping).toBe(true);
+    expect(skipping.s.tooFastToLand()).toBe(false);
+    expect(skipping.s.evalAct()).toBeNull();
+    const locked = shoreline();
+    locked.s.boat.v = 2.49;
+    locked.s.uiLock = true;
+    expect(locked.s.tooFastToLand()).toBe(false);
+    expect(locked.s.evalAct()).toBeNull();
+    const missed = shoreline();
+    missed.s.boat.v = 2.49;
+    missed.s.missedOpen = true;
+    expect(missed.s.tooFastToLand()).toBe(false);
+    expect(missed.s.evalAct()).toBeNull();
+  });
+
+  it('같은 조건을 여러 번 판정해도 시계, 경고, 배, 사람, 도장, 행동을 바꾸지 않는다', () => {
+    const { s, clock, stamps, eventsLog } = shoreline();
+    s.boat.v = 2.49;
+    const snapshot = () => ({
+      boat: { ...s.boat }, person: { ...s.pl }, mode: s.mode, lv: s.lv, rt: s.rt,
+      uiLock: s.uiLock, warnOn: s.warnOn, missedOpen: s.missedOpen,
+      t: clock.t, comp: clock.comp, skipping: clock.skipping,
+      stamps: stamps.all(), events: [...eventsLog], act: s.evalAct(),
+    });
+    const before = snapshot();
+    for (let i = 0; i < 10; i++) expect(s.tooFastToLand()).toBe(true);
+    expect(snapshot()).toEqual(before);
+  });
+});

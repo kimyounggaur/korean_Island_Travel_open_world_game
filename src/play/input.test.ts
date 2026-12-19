@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PlayInput, combineInput, stickAxes, stickRadius } from './input';
+import { Lever } from './lever';
 
 const keys = (...k: string[]) => new Set(k);
 const zero = { x: 0, y: 0 };
@@ -178,6 +179,187 @@ describe('PlayInput 잠금·시트·단축키·드래그', () => {
     expect(input.read().x).toBeGreaterThan(0);
     input.locked = true;
     input.locked = false;
+    expect(input.read()).toEqual({ x: 0, y: 0 });
+  });
+
+  it('레버는 선택적 해제 훅을 통해 시트·잠금·blur에서만 중립으로 돌아온다', () => {
+    const { win, stick, input } = setup();
+    const neutral = vi.fn();
+    input.leverHooks = { active: () => true, step: vi.fn(), neutral };
+    input.locked = false;
+    win.emit('keydown', { code: 'KeyW', preventDefault: vi.fn() });
+    win.emit('keyup', { code: 'KeyW' });
+    stick.emit('pointerdown', { pointerId: 1, clientX: 100, clientY: 100, preventDefault: vi.fn() });
+    stick.emit('pointerup', { pointerId: 1 });
+    expect(neutral).not.toHaveBeenCalled();
+    input.sheetOpen = true;
+    input.sheetOpen = true;
+    expect(neutral).toHaveBeenCalledTimes(1);
+    input.sheetOpen = false;
+    input.locked = true;
+    input.locked = true;
+    expect(neutral).toHaveBeenCalledTimes(2);
+    input.locked = false;
+    win.emit('blur');
+    expect(neutral).toHaveBeenCalledTimes(3);
+    expect(input.read()).toEqual({ x: 0, y: 0 });
+  });
+
+  function attachLever(input: PlayInput, active: () => boolean = () => true) {
+    const lever = new Lever();
+    const step = vi.fn((dir: -1 | 1) => dir === 1 ? lever.up() : lever.down());
+    const neutral = vi.fn(() => lever.neutral());
+    input.leverHooks = { active, step, neutral };
+    return { lever, step, neutral };
+  }
+
+  it('W·S·위·아래는 한 번에 한 칸만, X 중립은 추진 입력을 지운다', () => {
+    const { win, input } = setup();
+    input.locked = false;
+    const { lever, step, neutral } = attachLever(input);
+    const down = (code: string, repeat = false) => win.emit('keydown', { code, repeat, preventDefault: vi.fn() });
+    const tap = (code: string) => { down(code); win.emit('keyup', { code }); };
+
+    down('KeyW');
+    expect(lever.step).toBe(1);
+    down('KeyW', true);
+    down('KeyW', true);
+    expect(step).toHaveBeenCalledTimes(1);
+    win.emit('keyup', { code: 'KeyW' });
+    expect(lever.step).toBe(1);
+    tap('KeyW');
+    expect(lever.step).toBe(2);
+    tap('ArrowUp');
+    expect(lever.step).toBe(3);
+    down('ArrowUp', true);
+    expect(step).toHaveBeenCalledTimes(3);
+    tap('ArrowUp');
+    expect(lever.step).toBe(3);
+    tap('KeyS');
+    expect(lever.step).toBe(2);
+    tap('ArrowDown');
+    expect(lever.step).toBe(1);
+    tap('KeyX');
+    expect(lever.step).toBe(0);
+    down('KeyX', true);
+    expect(neutral).toHaveBeenCalledTimes(1);
+    tap('KeyS');
+    expect(lever.step).toBe(-1);
+    down('KeyS', true);
+    tap('ArrowDown');
+    expect(lever.step).toBe(-1);
+    tap('KeyW');
+    expect(lever.step).toBe(0);
+    expect(input.read()).toEqual({ x: 0, y: 0 });
+    expect(input.keys.size).toBe(0);
+  });
+
+  it('레버를 바꾸는 동안에는 A·D와 좌우 방향키의 조향을 유지한다', () => {
+    const { win, input } = setup();
+    input.locked = false;
+    const { lever } = attachLever(input);
+    const p = vi.fn();
+    win.emit('keydown', { code: 'ArrowRight', preventDefault: p });
+    expect(p).toHaveBeenCalledTimes(1);
+    const noDefault = vi.fn();
+    win.emit('keydown', { code: 'KeyW', preventDefault: noDefault });
+    expect(noDefault).not.toHaveBeenCalled();
+    expect(lever.step).toBe(1);
+    expect(input.read()).toEqual({ x: 1, y: 0 });
+    win.emit('keyup', { code: 'KeyW' });
+    expect(input.read()).toEqual({ x: 1, y: 0 });
+    win.emit('keyup', { code: 'ArrowRight' });
+    win.emit('keydown', { code: 'KeyA', preventDefault: vi.fn() });
+    expect(input.read()).toEqual({ x: -1, y: 0 });
+    win.emit('keyup', { code: 'KeyA' });
+    expect(input.read()).toEqual({ x: 0, y: 0 });
+    expect(lever.step).toBe(1);
+  });
+
+  it('입력 잠금과 텍스트 입력·브라우저 단축키는 활성 레버에서도 원래 우선순위를 지킨다', () => {
+    const { win, input } = setup();
+    input.locked = false;
+    const { lever, step, neutral } = attachLever(input);
+    const p = vi.fn();
+    for (const mod of ['ctrlKey', 'metaKey', 'altKey'] as const) {
+      win.emit('keydown', { code: 'KeyW', [mod]: true, preventDefault: p });
+    }
+    const target = Object.assign(Object.create(Element.prototype), { closest: () => ({}) });
+    win.emit('keydown', { code: 'KeyW', target, preventDefault: p });
+    win.emit('keydown', { code: 'ArrowUp', target, preventDefault: p });
+    expect(p).not.toHaveBeenCalled();
+    expect(step).not.toHaveBeenCalled();
+    lever.set(2);
+    input.sheetOpen = true;
+    expect(lever.step).toBe(0);
+    win.emit('keydown', { code: 'ArrowUp', preventDefault: p });
+    expect(p).not.toHaveBeenCalled();
+    expect(step).not.toHaveBeenCalled();
+    input.sheetOpen = false;
+    win.emit('keydown', { code: 'KeyW', repeat: true, preventDefault: p });
+    expect(lever.step).toBe(0);
+    lever.set(3);
+    input.locked = true;
+    expect(lever.step).toBe(0);
+    win.emit('keydown', { code: 'KeyS', preventDefault: p });
+    expect(step).not.toHaveBeenCalled();
+    input.locked = false;
+    lever.set(2);
+    win.emit('blur');
+    expect(lever.step).toBe(0);
+    expect(neutral).toHaveBeenCalledTimes(3);
+  });
+
+  it('레버를 끄거나 걷는 중에는 W·S와 조이스틱 두 축을 그대로 사용한다', () => {
+    const { win, stick, input } = setup();
+    input.locked = false;
+    const { lever, step, neutral } = attachLever(input, () => false);
+    win.emit('keydown', { code: 'KeyW', preventDefault: vi.fn() });
+    expect(input.read().y).toBe(1);
+    win.emit('keyup', { code: 'KeyW' });
+    win.emit('keydown', { code: 'ArrowDown', repeat: true, preventDefault: vi.fn() });
+    expect(input.read().y).toBe(-1);
+    win.emit('keyup', { code: 'ArrowDown' });
+    win.emit('keydown', { code: 'KeyX', preventDefault: vi.fn() });
+    expect(input.read().y).toBe(0);
+    stick.emit('pointerdown', { pointerId: 7, clientX: 103, clientY: 47, preventDefault: vi.fn() });
+    expect(input.read().x).toBeCloseTo(0.5);
+    expect(input.read().y).toBeCloseTo(0.5);
+    expect(lever.step).toBe(0);
+    expect(step).not.toHaveBeenCalled();
+    expect(neutral).not.toHaveBeenCalled();
+  });
+
+  it('레버 조종 시 수직 움직임을 먼저 제거하고 손잡이도 수평으로만 이동한다', () => {
+    const { stick, knob, input } = setup();
+    input.locked = false;
+    const { lever, neutral } = attachLever(input);
+    lever.set(2);
+    stick.emit('pointerdown', { pointerId: 3, clientX: 75, clientY: 5, preventDefault: vi.fn() });
+    expect(input.read()).toEqual({ x: 0, y: 0 });
+    expect(knob.style.transform).toBe('translate(0px,0px)');
+    stick.emit('pointermove', { pointerId: 3, clientX: 103, clientY: 5 });
+    expect(input.read()).toEqual({ x: 0.5, y: 0 });
+    expect(knob.style.transform).toBe('translate(28px,0px)');
+    stick.emit('pointerup', { pointerId: 4 });
+    expect(input.read()).toEqual({ x: 0.5, y: 0 });
+    stick.emit('lostpointercapture', { pointerId: 3 });
+    expect(input.read()).toEqual({ x: 0, y: 0 });
+    expect(knob.style.transform).toBe('');
+    expect(lever.step).toBe(2);
+    expect(neutral).not.toHaveBeenCalled();
+  });
+
+  it('dispose 뒤에는 레버용 키나 포인터 이벤트가 추가로 처리되지 않는다', () => {
+    const { win, stick, input } = setup();
+    input.locked = false;
+    const { lever, step } = attachLever(input);
+    lever.set(2);
+    input.dispose();
+    expect(lever.step).toBe(0);
+    win.emit('keydown', { code: 'KeyW', preventDefault: vi.fn() });
+    stick.emit('pointerdown', { pointerId: 1, clientX: 100, clientY: 100, preventDefault: vi.fn() });
+    expect(step).not.toHaveBeenCalled();
     expect(input.read()).toEqual({ x: 0, y: 0 });
   });
 

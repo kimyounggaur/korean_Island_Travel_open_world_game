@@ -38,13 +38,13 @@ describe('설정 읽기', () => {
   });
 
   it('기본값: 시간 60배, 소리 켬, 작은 해도 켬, 나머지 꺼짐', () => {
-    expect(DEFAULT_SETTINGS).toEqual({ comp: 60, sound: true, calm: false, perf: false, bigText: false, miniMap: true });
+    expect(DEFAULT_SETTINGS).toEqual({ comp: 60, sound: true, calm: false, perf: false, bigText: false, miniMap: true, lever: false });
     expect(COMP_CHOICES).toEqual([30, 60, 120]);
   });
 
   it('칸마다 따로 검사: 잘못된 칸만 기본값으로', () => {
     const s = parseSettings(JSON.stringify({ comp: 45, sound: 'no', calm: true, perf: 1, bigText: true, extra: 9 }));
-    expect(s).toEqual({ comp: 60, sound: true, calm: true, perf: false, bigText: true, miniMap: true });
+    expect(s).toEqual({ comp: 60, sound: true, calm: true, perf: false, bigText: true, miniMap: true, lever: false });
     expect(parseSettings(JSON.stringify({ comp: 120 })).comp).toBe(120);
     expect(parseSettings(JSON.stringify({ comp: '120' })).comp).toBe(60);
   });
@@ -52,7 +52,7 @@ describe('설정 읽기', () => {
   it('작은 해도 보기: 다섯 칸짜리 옛 저장 글은 켬으로 읽고, 글자·숫자가 들어 있으면 켬으로 돌린다', () => {
     // 이 칸이 생기기 전에 저장된 글(다섯 칸)도 그대로 읽혀야 한다
     const old = parseSettings(JSON.stringify({ comp: 30, sound: false, calm: true, perf: true, bigText: true }));
-    expect(old).toEqual({ comp: 30, sound: false, calm: true, perf: true, bigText: true, miniMap: true });
+    expect(old).toEqual({ comp: 30, sound: false, calm: true, perf: true, bigText: true, miniMap: true, lever: false });
     expect(parseSettings(JSON.stringify({ miniMap: false })).miniMap).toBe(false);
     expect(parseSettings(JSON.stringify({ miniMap: true })).miniMap).toBe(true);
     expect(parseSettings(JSON.stringify({ miniMap: 'no' })).miniMap).toBe(true);
@@ -60,14 +60,25 @@ describe('설정 읽기', () => {
     expect(parseSettings(JSON.stringify({ miniMap: null })).miniMap).toBe(true);
   });
 
+  it('레버 조종: 여섯 칸짜리 이전 저장값·잘못된 값은 꺼짐으로 읽고 나머지는 보존한다', () => {
+    const old = { comp: 30, sound: false, calm: true, perf: true, bigText: true, miniMap: false };
+    expect(parseSettings(JSON.stringify(old))).toEqual({ ...old, lever: false });
+    for (const lever of [null, 0, 'true', {}]) {
+      expect(parseSettings(JSON.stringify({ ...old, lever }))).toEqual({ ...old, lever: false });
+    }
+    expect(parseSettings(JSON.stringify({ ...old, lever: false }))).toEqual({ ...old, lever: false });
+    expect(parseSettings(JSON.stringify({ ...old, lever: true }))).toEqual({ ...old, lever: true });
+    expect(parseSettings('{깨진').lever).toBe(false);
+  });
+
   it('저장하고 읽으면 같다', () => {
-    const s = { comp: 30, sound: false, calm: true, perf: true, bigText: true, miniMap: false };
+    const s = { comp: 30, sound: false, calm: true, perf: true, bigText: true, miniMap: false, lever: true };
     expect(parseSettings(serializeSettings(s))).toEqual(s);
   });
 
-  it('저장 글에는 설정 여섯 칸만 들어간다(다른 정보 없음)', () => {
+  it('저장 글에는 설정 일곱 칸만 들어간다(다른 정보 없음)', () => {
     const raw = serializeSettings({ ...DEFAULT_SETTINGS });
-    expect(Object.keys(JSON.parse(raw)).sort()).toEqual(['bigText', 'calm', 'comp', 'miniMap', 'perf', 'sound']);
+    expect(Object.keys(JSON.parse(raw)).sort()).toEqual(['bigText', 'calm', 'comp', 'lever', 'miniMap', 'perf', 'sound']);
   });
 });
 
@@ -171,6 +182,37 @@ describe('설정 보관함', () => {
     st.set({ miniMap: true });
     expect(got).toEqual([['miniMap'], ['miniMap']]);
     expect(loadSettings(m).miniMap).toBe(true);
+  });
+
+  it('레버 조종만 저장하고 변경할 때만 알리며, 새 보관함에도 남는다', () => {
+    const m = memStore();
+    const st = new SettingsStore(m);
+    const got: string[][] = [];
+    st.onChange((_s, ch) => got.push([...ch]));
+    expect(st.value.lever).toBe(false);
+    st.set({ lever: false });
+    expect(m.writes).toBe(0);
+    expect(got).toEqual([]);
+    st.set({ lever: true });
+    expect(got).toEqual([['lever']]);
+    expect(m.writes).toBe(1);
+    expect(JSON.parse(m.data[SETTINGS_KEY])).toEqual({ ...DEFAULT_SETTINGS, lever: true });
+    expect(new SettingsStore(m).value.lever).toBe(true);
+    st.set({ lever: true });
+    expect(m.writes).toBe(1);
+    st.set({ lever: false });
+    expect(got).toEqual([['lever'], ['lever']]);
+    expect(loadSettings(m).lever).toBe(false);
+  });
+
+  it('레버 조종: 기기 저장 실패에도 이번 접속에서 바뀐다', () => {
+    const st = new SettingsStore(null);
+    const got: string[][] = [];
+    st.onChange((_s, ch) => got.push([...ch]));
+    st.set({ lever: true });
+    expect(st.value.lever).toBe(true);
+    expect(st.saved).toBe(false);
+    expect(got).toEqual([['lever']]);
   });
 
   it('달라지지 않았으면 저장도 알림도 없다', () => {
