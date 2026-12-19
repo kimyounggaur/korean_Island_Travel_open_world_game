@@ -532,7 +532,8 @@ test.describe('카메라 통합 회귀', () => {
 
   test('G09·G12 OS 동작 줄이기 회전 속도, 독립 설정 저장 네 조합', async ({ page }, info) => {
     test.skip(info.project.name !== 'desktop', '감속 수치와 저장 네 조합');
-    test.setTimeout(180_000);
+    // 소프트웨어 3D 환경에서는 네 번의 전체 장면 초기화가 오래 걸릴 수 있다.
+    test.setTimeout(process.env.PW_SWIFTSHADER === '1' ? 360_000 : 180_000);
     await page.emulateMedia({ reducedMotion:'reduce' });
     await openGame(page);
     await page.locator('#bSettings').click();
@@ -559,7 +560,8 @@ test.describe('카메라 통합 회귀', () => {
       }
       const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('iiv-settings-v1') ?? '{}'));
       expect({lever:saved.lever,camFollow:saved.camFollow}).toEqual({lever,camFollow});
-      await page.reload();
+      // 글꼴 같은 외부 리소스의 load 대신 게임 준비 신호로 실제 초기화 완료를 판정한다.
+      await page.reload({ waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => (window.__iiv as Iiv | undefined)?.ready===true);
       await page.locator('#go').click();
       await page.locator('#bSettings').click();

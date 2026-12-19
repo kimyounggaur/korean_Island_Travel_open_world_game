@@ -7,6 +7,7 @@ import type { Journal } from '../journal/journal';
 import type { ObsSpot } from '../photo/flow';
 import type { PortalFile } from '../data/island-portal';
 import type { MapPier } from './sea-map';
+import type { NeighborItem } from '../data/neighbors';
 import './search.css';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -14,7 +15,19 @@ const node = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''
   const n = document.createElement(tag); if(cls) n.className=cls; if(text) n.textContent=text; return n;
 };
 type Filter = 'all' | SearchKind;
-const filters: readonly Filter[] = ['all','rollbook','island','card','pier','observation','journal'];
+const filters: readonly Filter[] = ['all','rollbook','island','neighbor','card','pier','observation','journal'];
+
+function actionLabel(entry: SearchEntry): string {
+  switch (entry.kind) {
+    case 'rollbook': return T.book;
+    case 'island': return entry.hasPoint ? T.map : T.listOnly;
+    case 'neighbor': return T.neighborOpen;
+    case 'card': return T.cardOpen;
+    case 'journal': return T.journalOpen;
+    case 'pier': return T.localMap;
+    case 'observation': return T.localMap;
+  }
+}
 
 export class UnifiedSearch {
   readonly dialog = $<HTMLDialogElement>('globalSearch');
@@ -32,16 +45,25 @@ export class UnifiedSearch {
   beforeOpen = () => {};
   onChange = () => {};
   onSelect: (entry: SearchEntry) => void = () => {};
-  getData: () => {registry: RegistryFile;chart: ChartFile;islands: IslandsFile;journal: Journal | null;spots: readonly ObsSpot[];portal?: PortalFile | null;piers?: readonly MapPier[]} = () => { throw new Error('missing data'); };
+  getData: () => {
+    registry: RegistryFile;
+    chart: ChartFile;
+    islands: IslandsFile;
+    journal: Journal | null;
+    spots: readonly ObsSpot[];
+    portal?: PortalFile | null;
+    piers?: readonly MapPier[];
+    neighbors?: readonly NeighborItem[];
+  } = () => { throw new Error('missing data'); };
   canSelect: (entry: SearchEntry) => boolean = () => true;
 
   constructor() {
     for(const id of ['bSearch','stSearch']) { const b=$<HTMLButtonElement>(id);b.addEventListener('click',()=>this.open(b)); }
     $<HTMLButtonElement>('searchClose').addEventListener('click',()=>this.close());
-    this.dialog.addEventListener('cancel', e=>{e.preventDefault();this.close()});
+    this.dialog.addEventListener('cancel', e=>{e.preventDefault();if(!this.composing)this.close()});
     this.dialog.addEventListener('keydown',e=>{
       e.stopPropagation();
-      if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); this.close(); }
+      if (e.key === 'Escape' && !e.isComposing && !this.composing) { e.preventDefault(); this.close(); }
     });
     this.input.addEventListener('compositionstart',()=>this.composing=true);
     this.input.addEventListener('compositionend',()=>{this.composing=false;this.visible=30;this.render()});
@@ -58,7 +80,13 @@ export class UnifiedSearch {
     this.beforeOpen();
     this.opener=trigger;
     const data=this.getData();
-    this.entries=buildSearchIndex(data.registry,data.chart,data.islands,data.journal,data.spots,data.portal,data.piers);
+    this.entries=buildSearchIndex(data.registry,data.chart,data.islands,data.journal,data.spots,data.portal,data.piers,data.neighbors);
+    const hasNeighbors = this.entries.some(entry => entry.kind === 'neighbor');
+    this.buttons.get('neighbor')!.hidden = !hasNeighbors;
+    if (!hasNeighbors && this.kind === 'neighbor') {
+      this.kind = 'all';
+      this.visible = 30;
+    }
     this.dialog.showModal();
     this.render();
     this.input.focus({preventScroll:true});
@@ -68,6 +96,7 @@ export class UnifiedSearch {
     if(!this.isOpen) return;
     const opener = this.opener;
     this.opener = null;
+    this.composing = false;
     this.dialog.close();
     this.onChange();
     if (restoreFocus) opener?.focus({preventScroll:true});
@@ -83,7 +112,10 @@ export class UnifiedSearch {
       const card=node('article','gs-result');
       const top=node('div','gs-result-head');
       top.append(node('span','gs-kind',T[entry.kind]),node('h3','',entry.title));
-      card.append(top,node('p','gs-description',entry.description));
+      const description = entry.kind === 'neighbor' && !entry.hasPoint
+        ? [entry.description, T.neighborListOnly].join(' · ')
+        : entry.description;
+      card.append(top,node('p','gs-description',description));
       if(entry.kind==='rollbook') {
         const excerpt=entry.text.split(' ').slice(-24).join(' ');
         card.append(node('p','gs-excerpt',excerpt));
@@ -91,8 +123,7 @@ export class UnifiedSearch {
       const button=node('button','gs-action');
       button.type='button'; button.dataset.kind=entry.kind;button.dataset.id=entry.id;
       const ready=this.canSelect(entry);
-      const label=entry.kind==='rollbook'?T.book:entry.kind==='island'?(entry.hasPoint?T.map:T.listOnly):entry.kind==='card'?T.cardOpen:entry.kind==='journal'?T.journalOpen:T.localMap;
-      button.textContent=ready?label:T.beforeStart;button.disabled=!ready;
+      button.textContent=ready?actionLabel(entry):T.beforeStart;button.disabled=!ready;
       button.addEventListener('click',()=>{if(!this.canSelect(entry))return;this.close(false);this.onSelect(entry)});
       card.append(button);this.results.append(card);
     }

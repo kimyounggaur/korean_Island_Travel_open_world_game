@@ -1,0 +1,27 @@
+{
+  "format": "iiv-neighbor-chart",
+  "version": 1,
+  "unit": "game-m",
+  "islands": [
+    {
+      "id": "gp-baengmado",
+      "x": 11500,
+      "z": -12300
+    },
+    {
+      "id": "gp-buraedo",
+      "x": 6000,
+      "z": -13700
+    },
+    {
+      "id": "gp-dokdo",
+      "x": 10000,
+      "z": -13300
+    },
+    {
+      "id": "gp-yudo",
+      "x": 5800,
+      "z": -16900
+    }
+  ]
+}

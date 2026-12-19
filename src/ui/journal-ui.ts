@@ -2,10 +2,12 @@
  * 항해록 화면(#journal): 발견 도장, 지점별 물때 짝 사진, 물음 카드, 앨범, 기록 지우기.
  * 글자는 모두 이 파일에서 만들고, 안에 들어가는 이름은 HTML로 쓰기 전에 걸러 낸다.
  */
-import type { Journal, PhotoView } from '../journal/journal';
+import type { Journal, Pair, PhotoView } from '../journal/journal';
+import { getNeighbor } from '../data/neighbors';
+import { NeighborCard } from './neighbor-card';
 import { esc } from './html';
 import { fmtLevel } from './tide-card';
-import { JOURNAL_T } from './texts';
+import { JOURNAL_T, JOURNAL_NEIGHBOR_T } from './texts';
 
 export interface JournalVp {
   id: string;
@@ -13,6 +15,30 @@ export interface JournalVp {
 }
 
 export const JT = JOURNAL_T;
+
+/** 해당 지점에서 서로 다른 두 물때 사진이 모두 있을 때만 지명 기록으로 연결한다. */
+export function isNeighborPair(spotId: string, pair: Pair): boolean {
+  return (spotId === 'buoy-keunpulan' || spotId === 'soijak-lookout')
+    && !!pair.low && !!pair.high && pair.low.vp === spotId && pair.high.vp === spotId
+    && pair.low.slot === 'low' && pair.high.slot === 'high'
+    && pair.low.id !== pair.high.id;
+}
+
+interface ReadingReturn {
+  spotId: string;
+  lowId: string;
+  highId: string;
+  button: HTMLButtonElement;
+  sheet: HTMLElement;
+  panel: HTMLElement;
+  card: NeighborCard;
+  scrollTop: number;
+  relativeTop: number;
+  sheetWidth: number;
+  sheetHeight: number;
+  bodyHidden: HTMLElement['hidden'];
+  bodyInert: boolean;
+}
 
 export { esc };
 
@@ -39,12 +65,16 @@ export class JournalUi {
   private armed = false;
   private clearTimer: ReturnType<typeof setTimeout> | null = null;
   private clearing = false;
+  private reading: ReadingReturn | null = null;
+  private readingDirty = false;
 
   constructor(
     private readonly journal: Journal,
     private readonly vps: () => JournalVp[],
     private readonly body: HTMLElement,
     private readonly onCleared: () => void,
+    private readonly onNeighborActive: (active: boolean) => void = () => {},
+    private readonly canOpenNeighbor: () => boolean = () => true,
   ) {
     journal.onChange(() => {
       if (this.isOpen()) this.render();
@@ -52,13 +82,116 @@ export class JournalUi {
     body.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('button');
       if (!b) return;
-      if (b.dataset.quiz !== undefined) this.answer(b);
+      if (b.dataset.neighborSpot !== undefined) this.openNeighbor(b);
+      else if (b.dataset.quiz !== undefined) this.answer(b);
       else if (b.id === 'jClear') this.clickClear(b);
     });
   }
 
   private isOpen(): boolean {
     return this.body.closest('.sheet')?.classList.contains('open') ?? false;
+  }
+
+  get neighborActive(): boolean {
+    return this.reading !== null;
+  }
+
+  /** Esc/J는 자료를 먼저 닫고 나서 읽기 패널만 닫는다. */
+  backNeighbor(): boolean {
+    if (!this.reading) return false;
+    if (!this.reading.card.back()) this.exitNeighbor();
+    return true;
+  }
+
+  private openNeighbor(button: HTMLButtonElement): void {
+    const spotId = button.dataset.neighborSpot ?? '';
+    if (this.reading || this.clearing || !this.isOpen() || !this.canOpenNeighbor()) return;
+    if (spotId !== 'buoy-keunpulan' && spotId !== 'soijak-lookout') return;
+    const story = getNeighbor('gp-dokdo');
+    const pair = this.journal.pair(spotId);
+    if (!story || !isNeighborPair(spotId, pair) || !pair.low || !pair.high) return;
+    const sheet = this.body.closest<HTMLElement>('.sheet');
+    if (!sheet || !this.body.contains(button)) return;
+    const panel = document.createElement('div');
+    panel.id = 'jNeighborReading';
+    panel.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab') return;
+      const accessible = Array.from(panel.querySelectorAll<HTMLElement>('button:not([disabled]), [href], [tabindex="0"]'))
+        .filter((el) => el.tabIndex >= 0 && el.getClientRects().length && !el.closest('[hidden], [inert]'));
+      if (!accessible.length) return;
+      if (e.shiftKey && document.activeElement === accessible[0]) {
+        e.preventDefault();
+        accessible.at(-1)?.focus();
+      } else if (!e.shiftKey && document.activeElement === accessible.at(-1)) {
+        e.preventDefault();
+        accessible[0].focus();
+      }
+    });
+    const card = new NeighborCard(panel, { onClose: () => this.exitNeighbor() });
+    this.reading = {
+      spotId, lowId: pair.low.id, highId: pair.high.id, button, sheet, panel, card,
+      scrollTop: sheet.scrollTop,
+      relativeTop: button.getBoundingClientRect().top - sheet.getBoundingClientRect().top,
+      sheetWidth: sheet.clientWidth, sheetHeight: sheet.clientHeight,
+      bodyHidden: this.body.hidden, bodyInert: this.body.inert,
+    };
+    this.cancelClearTimer();
+    if (this.armed) {
+      this.armed = false;
+      const clear = this.body.querySelector<HTMLButtonElement>('#jClear');
+      if (clear) {
+        clear.textContent = JT.clear;
+        clear.classList.remove('warn');
+      }
+    }
+    this.readingDirty = false;
+    this.body.insertAdjacentElement('afterend', panel);
+    sheet.dataset.neighborReading = '1';
+    this.body.hidden = true;
+    this.body.inert = true;
+    card.show(story);
+    sheet.scrollTop = 0;
+    card.focus();
+    this.onNeighborActive(true);
+  }
+
+  /** 읽기 시작 전 상태를 복원한다. 관찰은 저장 기록을 쓰거나 본 것으로 표시하지 않는다. */
+  exitNeighbor(): void {
+    const r = this.reading;
+    if (!r) return;
+    this.reading = null;
+    r.card.hide();
+    r.panel.remove();
+    delete r.sheet.dataset.neighborReading;
+    this.body.hidden = r.bodyHidden;
+    this.body.inert = r.bodyInert;
+    const changed = this.readingDirty;
+    this.readingDirty = false;
+    if (changed) this.render();
+    // 기존 두 사진이 그대로인 단추만 복귀 대상으로 삼는다.
+    const pair = this.journal.pair(r.spotId);
+    const samePair = pair.low?.id === r.lowId && pair.high?.id === r.highId;
+    const button = samePair && this.body.contains(r.button)
+      ? r.button
+      : samePair
+        ? Array.from(this.body.querySelectorAll<HTMLButtonElement>('[data-neighbor-spot]')).find((b) => b.dataset.neighborSpot === r.spotId)
+        : undefined;
+    r.sheet.scrollTop = r.scrollTop;
+    if (button) {
+      const resized = r.sheet.clientWidth !== r.sheetWidth || r.sheet.clientHeight !== r.sheetHeight;
+      if (changed || resized) {
+        const desiredTop = Math.max(0, Math.min(r.relativeTop, r.sheet.clientHeight - button.offsetHeight));
+        r.sheet.scrollTop += button.getBoundingClientRect().top - r.sheet.getBoundingClientRect().top - desiredTop;
+      }
+      button.focus({ preventScroll: true });
+    } else {
+      const spot = Array.from(this.body.querySelectorAll<HTMLElement>('[data-spot-id]')).find((el) => el.dataset.spotId === r.spotId);
+      const photo = Array.from(this.body.querySelectorAll<HTMLElement>('[data-record-id]')).find((el) => el.dataset.recordId === r.lowId || el.dataset.recordId === r.highId);
+      const fallback = spot ?? photo ?? this.body.querySelector<HTMLElement>('h3');
+      fallback?.focus({ preventScroll: true });
+      fallback?.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+    }
+    this.onNeighborActive(false);
   }
 
   private answer(b: HTMLButtonElement): void {
@@ -107,6 +240,11 @@ export class JournalUi {
   }
 
   render(): void {
+    // 읽는 동안 기존 본문은 그대로 둔다. 읽기 중 들어온 저장 완료 알림은 돌아갈 때 반영한다.
+    if (this.reading) {
+      this.readingDirty = true;
+      return;
+    }
     this.cancelClearTimer();
     this.armed = false;
     const j = this.journal;
@@ -116,13 +254,17 @@ export class JournalUi {
       ? `<div class="stamps">${stamps.map((s) => `<div class="stamp" data-record-id="${esc(s.id)}" tabindex="-1">${esc(s.title)}<small>${esc(JT.stampMeta(s.clock, fmtLevel(s.level)))}</small></div>`).join('')}</div>`
       : `<p>${JT.stampsEmpty}</p>`;
     let quizShown = false;
-    const vps = this.vps();
+    const vps = [...new Map(this.vps().map((v) => [v.id, v])).values()];
     const currentIds = new Set(vps.map((v) => v.id));
     // 다른 권역에서 저장한 짝 사진도 검색 결과에 나오므로 유효한 기록의 진입점을 함께 유지한다.
     const allVps = [...vps, ...j.pairedIds.filter((id) => !currentIds.has(id)).map((id) => ({ id, name: id }))];
+    const hasNeighborCard = !!getNeighbor('gp-dokdo');
     for (const v of allVps) {
       const p = j.pair(v.id);
       h += `<h3 data-spot-id="${esc(v.id)}" tabindex="-1">${esc(JT.pairH(v.name))}</h3><div class="pair">${slot(p.low, JT.low)}${slot(p.high, JT.high)}</div>`;
+      if (hasNeighborCard && isNeighborPair(v.id, p)) {
+        h += `<div class="journal-neighbor-link"><p>${JOURNAL_NEIGHBOR_T.prompt}</p><button class="btn" type="button" data-neighbor-spot="${esc(v.id)}">${JOURNAL_NEIGHBOR_T.open}</button></div>`;
+      }
       if (p.low && p.high && !quizShown) {
         quizShown = true;
         h += this.quizHtml(p.low, p.high);
@@ -146,6 +288,7 @@ export class JournalUi {
   }
 
   private focusEntry(key: 'recordId' | 'spotId', selector: string, id: string): boolean {
+    this.exitNeighbor();
     // id는 검색·저장된 자료에서 오므로 CSS 선택자에 삽입하지 않는다.
     const entry = Array.from(this.body.querySelectorAll<HTMLElement>(selector)).find((el) => el.dataset[key] === id);
     const target = entry ?? this.body.querySelector<HTMLElement>('h3');

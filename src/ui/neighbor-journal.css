@@ -1,0 +1,25 @@
+#journal[data-neighbor-reading="1"] > header,
+#journal #jBody[hidden],
+#journal #jNeighborReading[hidden] {
+  display: none;
+}
+#journal .journal-neighbor-link {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(85, 67, 147, .22);
+}
+#journal .journal-neighbor-link p {
+  margin: 0 0 8px;
+}
+#journal .journal-neighbor-link button {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  line-height: 1.4;
+  white-space: normal;
+}
+#journal #jNeighborReading {
+  min-width: 0;
+}

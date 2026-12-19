@@ -1,4 +1,7 @@
 import './styles.css';
+import './ui/neighbor.css';
+import './ui/neighbor-map.css';
+import './ui/neighbor-journal.css';
 import { SeaScene } from './render/sea-scene';
 import { loadHeightfield } from './world/heightfield';
 import { loadHorizon } from './world/horizon-data';
@@ -40,6 +43,7 @@ import { loadIslands } from './data/islands';
 import { loadPortal } from './data/island-portal';
 import { loadChart } from './data/incheon-chart';
 import { loadRegistry } from './data/island-registry';
+import { neighbors, getNeighbor } from './data/neighbors';
 import { aboutHtml } from './ui/about';
 import { CT, IslandCardUi } from './ui/island-card';
 import { Toaster } from './ui/toast';
@@ -56,7 +60,7 @@ import { MINI } from './ui/mini-map-view';
 import { GameAudio, onFirstGesture } from './audio/audio';
 import { shoreDistance, waveGain } from './audio/synth';
 import { SettingsStore, deviceStore, effectiveCalm, watchReducedMotion } from './settings/settings';
-import { FORM_T, HELM_T, HUD_T, INC_T, SET_T, SYS_T, PIER_T } from './ui/texts';
+import { FORM_T, HELM_T, HUD_T, INC_T, SET_T, SYS_T, PIER_T, NEIGHBOR_UNAVAILABLE_T } from './ui/texts';
 import { FpsMeter } from './ui/perf-meter';
 import { Rollbook } from './ui/rollbook';
 import { UnifiedSearch } from './ui/search';
@@ -96,7 +100,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const rollbook = new Rollbook();
 const search = new UnifiedSearch();
 // 그래픽 장치가 없어도 롤북과 섬 명부를 검색할 수 있다.
-search.getData = () => ({ registry: loadRegistry(), chart: loadChart(), islands: loadIslands(), journal: null, spots: [] });
+search.getData = () => ({ registry: loadRegistry(), chart: loadChart(), islands: loadIslands(), journal: null, spots: [], neighbors });
 search.canSelect = (item) => item.kind === 'rollbook';
 search.onSelect = (item) => {
   if (item.kind === 'rollbook' && item.section) rollbook.openChapter($('stRollbook'), item.section, item.id);
@@ -160,6 +164,30 @@ let barCrest: number | null = null;
 let mapSheet: MapSheet | null = null;
 let incheon: IncheonChart | null = null;
 let mapTabs: MapTabs | null = null;
+// 검색으로 지역 해도에서 들어온 경우에만 정상적인 뒤로 동작에서 탭을 복원한다.
+let neighborReturnToSea = false;
+
+function neighborReading(): boolean {
+  return Boolean(incheon?.neighborActive || journalUi?.neighborActive);
+}
+function canOpenNeighbor(): boolean {
+  return started && !!play && !play.missedOpen && !play.warnOn && !clock.skipping &&
+    !photo?.isOpen && !photo?.fullAsking && !rollbook.isOpen;
+}
+function neighborActivityChanged(active: boolean): void {
+  if (active) {
+    input.releaseAll();
+    neutralLeverIfNeeded();
+    mapSheet?.ui.cancelPointer();
+  }
+  syncLocks();
+}
+// 다시 열기·시트 전체 닫기에서 미뤄 놓은 선택과 정지 사유를 없앤다.
+function clearNeighborReading(): void {
+  neighborReturnToSea = false;
+  incheon?.exitNeighbor(false);
+  journalUi?.exitNeighbor();
+}
 /** 작은 해도(구상 08): 놀이 화면 오른쪽 위의 작은 지도와, 다시 그리는 때를 재는 시계 */
 let miniUi: MiniMapUi | null = null;
 let miniT = 0;
@@ -204,6 +232,7 @@ let chartReturnFocus: HTMLElement | null = null;
 
 /** 열린 시트를 모두 닫는다. 닫힌 시트는 inert로 두어 Tab 키가 들어가지 못하게 한다. */
 function shutSheets(): void {
+  clearNeighborReading();
   incheon?.cancelPointer();
   mapSheet?.ui.cancelPointer();
   document.querySelectorAll<HTMLElement>('.sheet.open').forEach((el) => {
@@ -241,6 +270,7 @@ function openSheet(id: string): void {
 }
 
 function closeDetailOrSheets(): void {
+  if ($('journal').classList.contains('open') && journalUi?.backNeighbor()) return;
   if (chartReturnFocus && ($('islandCard').classList.contains('open') || $('journal').classList.contains('open'))) {
     const focus = chartReturnFocus;
     openSheet('seaMap');
@@ -296,6 +326,7 @@ function applySettings(syncComp = false): void {
 /** 항해록을 연다. 열면 새 기록 표시가 사라진다 */
 function openJournal(): void {
   if (!journal || !journalUi) return;
+  journalUi.exitNeighbor();
   photo?.close();
   // 열기 전에 먼저 '본 것'으로 하면(시트가 아직 닫혀 있어 다시 그리지 않는다) 화면을 한 번만 그린다
   journal.markSeen();
@@ -305,6 +336,10 @@ function openJournal(): void {
 
 /** 단추와 J키: 열려 있으면 닫고, 닫혀 있으면 연다 */
 function toggleJournal(): void {
+  if ($('journal').classList.contains('open') && journalUi?.neighborActive) {
+    journalUi.exitNeighbor();
+    return;
+  }
   if ($('journal').classList.contains('open')) closeDetailOrSheets();
   else openJournal();
 }
@@ -388,6 +423,7 @@ function closeGlobalChartPanel(): boolean {
       return true;
     }
   }
+  if (incheon?.backNeighbor()) return true;
   if (!$('incSelection').hidden) {
     $('incSelectionClose').click();
     return true;
@@ -481,6 +517,7 @@ function tone(freqs: number[], dur?: number, type?: 'sine' | 'square' | 'triangl
 /** 처음 자리(또는 다시 시작)에서 놀이를 되돌린다 */
 function resetPlay(): void {
   if (!play) return;
+  clearNeighborReading();
   leverNotice.reset();
   if (settings.value.lever) input.releaseAll();
   neutralLeverIfNeeded();
@@ -630,7 +667,7 @@ function syncButtons(): void {
 }
 
 function doAct(): void {
-  if (!started || !play || photo?.isOpen) return;
+  if (!started || !play || photo?.isOpen || neighborReading()) return;
   const k = play.doAct();
   if (k) {
     if (settings.value.lever) input.releaseAll();
@@ -666,12 +703,13 @@ function setGameFov(fov: number): void {
 }
 
 function toggleView(): void {
-  if (!started || photo?.isOpen) return;
+  if (!started || photo?.isOpen || neighborReading()) return;
   high = !high;
   hud.setView(high);
 }
 
 function skipTo(kind: 'low' | 'high'): void {
+  if (neighborReading()) return;
   const to = nextExtreme(model, clock.t, kind);
   if (to === null) return;
   if (play && !play.trySkip(to)) return;
@@ -689,19 +727,33 @@ function wireUi(): void {
   search.beforeOpen = () => {
     photo?.cancelPendingJournal(); photo?.close();
     // 지도에서 연 검색은 기존 지도 탭과 시야를 보존한다. dialog가 게임 입력을 차단하고 취소 시 포커스를 되돌린다.
-    if (!$('seaMap').classList.contains('open')) closeSheets();
+    if (!$('seaMap').classList.contains('open') && !journalUi?.neighborActive) closeSheets();
   };
   $('mapSearch').addEventListener('click', () => search.open($('mapSearch')));
   search.onChange = syncLocks;
-  search.getData = () => ({ registry, chart: loadChart(registry), islands, journal, spots: obsSpots, portal, piers: mapSheet?.spec.piers ?? [] });
-  search.canSelect = (item) => item.kind === 'rollbook' || (!!started && !!play && !!mapSheet && !!cardUi && !!journalUi);
+  search.getData = () => ({ registry, chart: loadChart(registry), islands, journal, spots: obsSpots, portal, piers: mapSheet?.spec.piers ?? [], neighbors });
+  search.canSelect = (item) => item.kind === 'rollbook' || (!!started && !!play && !!mapSheet && !!cardUi && !!journalUi && (item.kind !== 'neighbor' || canOpenNeighbor()));
   search.onSelect = (item) => {
     if (item.kind === 'rollbook' && item.section) {
       rollbook.openChapter($(started ? 'bRollbook' : 'stRollbook'), item.section, item.id);
       return;
     }
     if (!started || !play) return;
-    if (item.kind === 'island' && incheon && mapTabs) {
+    if (item.kind === 'neighbor' && incheon && mapTabs) {
+      if (!canOpenNeighbor()) return;
+      const alreadyOpen = $('seaMap').classList.contains('open');
+      const fromSea = alreadyOpen && mapTabs.current === 'sea';
+      if (!alreadyOpen) openSheet('seaMap');
+      if (fromSea) neighborReturnToSea = true;
+      mapTabs.show('all');
+      refreshMap();
+      if (!getNeighbor(item.id) || !incheon.selectNeighbor(item.id)) {
+        toaster.show(NEIGHBOR_UNAVAILABLE_T);
+        const list = $<HTMLDetailsElement>('incListPanel');
+        list.open = true;
+        list.querySelector<HTMLElement>('summary')?.focus({ preventScroll: true });
+      }
+    } else if (item.kind === 'island' && incheon && mapTabs) {
       openSheet('seaMap');
       mapTabs.show('all');
       refreshMap();
@@ -725,9 +777,11 @@ function wireUi(): void {
     }
   };
   pierHud.onWait = () => {
+    if (neighborReading()) return;
     if (play?.waitForPier()) syncButtons();
   };
   pierHud.onRecover = () => {
+    if (neighborReading()) return;
     if (play?.recoverPier()) {
       trails.clear(); track.cut(); input.camYaw = 0;
       lookSeen = input.lookMoves;
@@ -736,6 +790,7 @@ function wireUi(): void {
     }
   };
   pierHud.onInfo = () => {
+    if (neighborReading()) return;
     const id = play?.pierAssessment()?.berth?.pierId;
     if (!play || !id || !mapSheet || !mapTabs || !canOpenPierInfo(play, id)) return;
     openSheet('seaMap'); mapTabs.show('sea'); refreshMap();
@@ -792,7 +847,7 @@ function wireUi(): void {
     if (e.detail === 0) chooseLever(e);
   });
   const jumpSpringNeap = (kind: 'spring' | 'neap') => {
-    if (photo?.isOpen || photo?.fullAsking) return;
+    if (neighborReading() || photo?.isOpen || photo?.fullAsking) return;
     const t = nextSpringNeap(model, clock.t, kind);
     if (t === null) return;
     if (play && !play.trySkip(t, true)) return;
@@ -812,7 +867,11 @@ function wireUi(): void {
   onFirstGesture(window, () => audio.unlock(), () => audio.settled);
   document.addEventListener('visibilitychange', () => {
     audio.setHidden(document.hidden);
-    if (document.hidden && leverMode()) input.releaseAll();
+    if (document.hidden && (leverMode() || neighborReading())) input.releaseAll();
+    if (document.hidden && neighborReading()) {
+      incheon?.cancelPointer();
+      mapSheet?.ui.cancelPointer();
+    }
     syncHelm();
   });
   const rm = watchReducedMotion(window, (r) => {
@@ -834,6 +893,7 @@ function wireUi(): void {
   hud.onForm(doForm);
   hud.onShot(() => photo?.doShot());
   hud.onRestartFromBoat(() => {
+    if (neighborReading()) return;
     if (settings.value.lever) input.releaseAll();
     neutralLeverIfNeeded();
     play?.restartFromBoat();
@@ -951,8 +1011,10 @@ function syncWaves(): void {
 
 function advancePlayFrame(dt: number): { t: number; lv: number } | null {
   // 읽는 사이에 물때가 바뀌거나 배가 표류하지 않도록 게임 전체를 잠시 멈춘다.
-  if (rollbook.isOpen || search.isOpen) {
+  if (rollbook.isOpen || search.isOpen || neighborReading()) {
     if (FORM_ENABLED) audio.setSpeedboat(0, 0);
+    // 정지 중에도 화면 회전과 카드 크기 변경은 반영한다. 해도 draw는 dirty일 때만 실행된다.
+    if (incheon?.neighborActive) refreshMap();
     return null;
   }
   if (started) {
@@ -1155,9 +1217,21 @@ async function init(): Promise<void> {
     },
     buildItems(registry, loadChart(registry)),
     { areaHalf: hf.size / 2, asOf: registry.asOf, origin: region?.chart ? [region.chart.x, region.chart.z] : null, terrain: { heightAt: hAt },
-      onCard: openChartCard, onLocalMap: () => { mapTabs?.show('sea'); refreshMap(); } },
+      onCard: openChartCard, onLocalMap: () => { mapTabs?.show('sea'); refreshMap(); },
+      neighbors, canOpenNeighbor, onNeighborActive: neighborActivityChanged,
+      onNeighborExit: () => { neighborReturnToSea = false; },
+      onNeighborBack: () => {
+        if (neighborReturnToSea) {
+          neighborReturnToSea = false;
+          mapTabs?.show('sea', true);
+        }
+      } },
   );
-  mapTabs = new MapTabs({ tabSea: $('mapTabSea'), tabAll: $('mapTabAll'), paneSea: $('mapSeaPane'), paneAll: $('mapAllPane') }, () => {
+  mapTabs = new MapTabs({ tabSea: $('mapTabSea'), tabAll: $('mapTabAll'), paneSea: $('mapSeaPane'), paneAll: $('mapAllPane') }, (tab) => {
+    if (tab === 'sea') {
+      neighborReturnToSea = false;
+      incheon?.exitNeighbor(false);
+    }
     incheon?.cancelPointer();
     mapSheet?.ui.cancelPointer();
     refreshMap();
@@ -1180,6 +1254,7 @@ async function init(): Promise<void> {
     () => obsSpots.map((v) => ({ id: v.id, name: v.name })),
     $('jBody'),
     () => toaster.show(JT.cleared),
+    neighborActivityChanged, canOpenNeighbor,
   );
   mapSheet.setJournal(jr, bar?.crest);
   const syncChartRecords = () => {
@@ -1247,7 +1322,7 @@ async function init(): Promise<void> {
     heightAt: playH,
     who: () => pl.at,
     now: () => ({ lv: level(model, clock.t), t: clock.t, clock: clock.clockText() }),
-    canShoot: () => started && !clock.skipping && !pl.missedOpen && !pl.warnOn,
+    canShoot: () => started && !neighborReading() && !clock.skipping && !pl.missedOpen && !pl.warnOn,
     toast: (msg, sec) => toaster.show(msg, sec),
     tone,
     shutter: () => {
@@ -1287,6 +1362,7 @@ async function init(): Promise<void> {
   const onResize = () => {
     sea.resize();
     layoutMsgs();
+    if (neighborReading()) refreshMap();
   };
   onResize();
   addEventListener('resize', onResize);
@@ -1353,6 +1429,8 @@ async function init(): Promise<void> {
       },
       incheon,
       mapTabs,
+      journalUi,
+      neighborReading,
       audio,
       settings,
       calmState: () => ({ uCalm: sea.U.uCalm.value, actors: actors.calm }),

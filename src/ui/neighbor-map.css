@@ -1,0 +1,36 @@
+/* 인천의 197곳 목록·등급·기존 조작부는 건드리지 않는다. */
+#seaMap #neighborJump, #seaMap #neighborLabels button {
+  min-width:44px; min-height:44px; padding:6px 10px; border:1.5px solid #554393; border-radius:8px;
+  background:#fff5dc; color:#554393; font-size:calc(14px * var(--rt)); font-weight:700;
+}
+#seaMap #neighborJump {width:100%; margin:0 0 6px}
+#seaMap #neighborLabels {position:absolute; inset:0; pointer-events:none; overflow:hidden}
+#seaMap #neighborLabels button {position:absolute; width:max-content; pointer-events:auto; white-space:nowrap}
+#seaMap #neighborLabels button[aria-current=true] {color:#fff5dc; background:#554393}
+#seaMap #incLegend .neighbor-key {width:10px; height:10px; transform:rotate(45deg); background:#554393; flex:none}
+#seaMap #neighborGroup, #seaMap #neighborCandidates ul, #seaMap #incInfo:has(.neighbor-card) {clear:both}
+#seaMap #neighborGroup button, #seaMap #neighborList button, #seaMap #neighborCandidates button {font-size:calc(14px * var(--rt)); line-height:1.4; overflow-wrap:anywhere}
+#seaMap :is(#neighborJump,[data-neighbor],[data-choice]):focus-visible {outline:2px solid #245e61; outline-offset:2px}
+@media(min-width:601px) and (min-height:481px) {
+  #seaMap #incSelection.neighbor-active {width:min(360px,calc(100% - var(--chart-rail) - 40px)); max-height:calc(100% - 32px)}
+  #seaMap #incSelection.neighbor-active.neighbor-narrow {max-height:52%}
+}
+
+/* 카드와 후보를 읽는 동안 닫기와 펼치기는 스크롤 본문 바깥에 둔다. */
+#seaMap #incSelection:is(.neighbor-active,:has(#neighborCandidates)):not([hidden]) {
+  display:grid; grid-template-columns:minmax(0,1fr) auto auto; grid-template-rows:auto minmax(0,1fr);
+  overflow:hidden; padding:6px 11px 9px; gap:0 4px;
+}
+#seaMap #incSelection:is(.neighbor-active,:has(#neighborCandidates)) :is(#incSelectionClose,#incSelectionExpand) {
+  float:none; position:static; grid-row:1; margin:0; background:#e6d3ae;
+}
+#seaMap #incSelection:is(.neighbor-active,:has(#neighborCandidates)) #incSelectionClose {grid-column:3}
+#seaMap #incSelection:is(.neighbor-active,:has(#neighborCandidates)) #incSelectionExpand {grid-column:2}
+#seaMap #incSelection:is(.neighbor-active,:has(#neighborCandidates)) :is(#incInfo,#neighborCandidates) {
+  grid-area:2 / 1 / 3 / -1; overflow:auto; overscroll-behavior:contain; padding:4px;
+  scrollbar-width:thin; scrollbar-color:#ad956b #e8dab9;
+}
+#seaMap #incSelection.neighbor-active::before {
+  content:attr(aria-label); grid-area:1 / 1; align-self:center;
+  font-size:calc(15px * var(--rt)); font-weight:700; color:#554393; padding-left:4px;
+}

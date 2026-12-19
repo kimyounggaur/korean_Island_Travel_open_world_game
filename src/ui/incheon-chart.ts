@@ -31,11 +31,14 @@ import {
   type Limits,
   type View,
 } from './incheon-view';
-import { fitView, mapBounds, scaleBar, type Bounds, type XZ } from './chart-view';
+import { fitView, toWorld, scaleBar, type LabelBox, type Bounds, type XZ } from './chart-view';
 import { chartArt, CHART_COLORS, CHART_FONT } from './chart-art';
 import { TerrainLayer, areaRect, hereZoom, levelChanged, recenterOnOpen } from './incheon-terrain';
 import { MINI_C } from './sea-map';
-import { CARD_T, INC_T, MAP_T } from './texts';
+import { CARD_T, INC_T, MAP_T, NEIGHBOR_MAP_T } from './texts';
+import type { NeighborItem } from '../data/neighbors';
+import { NeighborMap } from './neighbor-map';
+import { combinedHits, fitNeighborGroup, NEIGHBOR_GROUP, revealNeighbor } from './neighbor-view';
 import { strokeTrack } from './track-draw';
 
 export interface IncheonEls {
@@ -101,6 +104,13 @@ const TRACK_STYLE = { color: MINI_C.track, width: 2.6, gap: 6 } as const;
 
 export class IncheonChart {
   private readonly items: ChartItem[];
+  private readonly neighbor: NeighborMap;
+  private pendingNeighbor: string | null = null;
+  private neighborReturn: {
+    v: View; center: XZ; zoom: number; w: number; h: number;
+    sel: string | null; nearCount: number; nearIds: string[]; focus: HTMLElement | null;
+    drawer: HTMLDetailsElement | null; scroll: number; panelScroll: number; spread: boolean;
+  } | null = null;
   private readonly withPoint: ChartItem[];
   private readonly byId = new Map<string, ChartItem>();
   private readonly cardIds = new Map<string, CardId>();
@@ -149,6 +159,11 @@ export class IncheonChart {
       origin?: XZ | null;
       /** 지형 높이를 읽는 함수(이 바다 좌표). 주면 지금 바다 네모를 크게 볼 때 안에 지형을 칠한다 */
       terrain?: { heightAt: (x: number, z: number) => number };
+      neighbors?: readonly NeighborItem[];
+      onNeighborActive?: (active: boolean) => void;
+      onNeighborBack?: () => void;
+      onNeighborExit?: () => void;
+      canOpenNeighbor?: () => boolean;
       onCard?: (id: CardId) => void;
       onLocalMap?: () => void;
       onSelect?: (id: string | null) => void;
@@ -161,13 +176,14 @@ export class IncheonChart {
     this.origin = opts.origin === undefined ? [0, 0] : opts.origin;
     this.aligned = this.origin !== null;
     this.terrain = this.origin && opts.terrain ? new TerrainLayer(opts.terrain.heightAt, opts.areaHalf) : null;
-    this.bounds = this.origin ? chartBounds(items, opts.areaHalf, this.origin) : mapBounds(this.withPoint.map((it) => it.at as XZ), 0.05);
     for (const c of CARD_IDS) {
       const id = FACTS[c].registryId;
       if (id) this.cardIds.set(id, c);
     }
     this.updateControls();
     this.fillStatic(opts.asOf);
+    this.neighbor = new NeighborMap(els, opts.neighbors ?? [], id => this.selectNeighbor(id), () => this.backNeighbor(), this.redrawArt);
+    this.bounds = chartBounds(items, this.half, this.origin, this.neighbor.points.map(p => p.at));
     this.bind();
     this.showInfo();
   }
@@ -194,7 +210,7 @@ export class IncheonChart {
 
   /** 섬의 해도 자리(게임 m). 점이 없으면 null */
   at(id: string): XZ | null {
-    return this.byId.get(id)?.at ?? null;
+    return this.byId.get(id)?.at ?? this.neighbor.points.find(p => p.id === id)?.at ?? null;
   }
 
   /** 인천 전체 지도의 게임 좌표 → 캔버스 안의 CSS 픽셀(시험용). 대이작도 권역은 이 바다 좌표와 같다 */
@@ -219,6 +235,11 @@ export class IncheonChart {
     const hasNowChanged = Boolean(this.now) !== Boolean(now);
     this.now = now;
     if (hasNowChanged) this.updateControls();
+    if (this.pendingNeighbor && this.fit()) {
+      const id = this.pendingNeighbor;
+      this.pendingNeighbor = null;
+      this.selectNeighbor(id);
+    }
     if (this.pendingRecenter) this.applyReopen();
     if (changed) this.dirty = true;
     this.draw();
@@ -229,7 +250,7 @@ export class IncheonChart {
    * 배율은 그대로 두고, 전체 보기에 가까우면 아무것도 하지 않는다(그때는 내 표시가 보인다).
    */
   reopen(): void {
-    this.pendingRecenter = true;
+    this.pendingRecenter = !this.neighborActive && !this.pendingNeighbor;
   }
 
   private applyReopen(): void {
@@ -245,8 +266,116 @@ export class IncheonChart {
     return this.now && this.origin ? [this.now.x + this.origin[0], this.now.z + this.origin[1]] : null;
   }
 
+  get neighborActive(): boolean { return !!this.neighborReturn; }
+
+  /** S1~S4 최초 진입 한 번만 복귀 위치를 기억한다. */
+  selectNeighbor(id: string): boolean {
+    const n = this.neighbor;
+    const item = n.items.find(it => it.id === id);
+    if (!n.items.length || (!item && id !== NEIGHBOR_GROUP) || this.opts.canOpenNeighbor?.() === false) return false;
+    this.pendingRecenter = false;
+    this.pendingNeighbor = null;
+    if (!this.fit()) {
+      this.pendingNeighbor = id;
+      return true;
+    }
+    this.cancelPointer();
+    n.dismiss(true);
+    const drawer = this.els.wrap.closest('#mapAllPane')?.querySelector<HTMLDetailsElement>('.chart-drawer[open]') ?? null;
+    const first = !this.neighborReturn;
+    if (first) {
+      const { w, h } = this.css;
+      this.neighborReturn = {
+        v: this.v, center: toWorld(this.v, w / 2, h / 2), zoom: this.v.k / this.base.k, w, h,
+        sel: this.sel, nearCount: this.nearCount, nearIds: this.nearIds, focus: document.activeElement as HTMLElement | null,
+        drawer, scroll: drawer?.querySelector('.chart-drawer-content')?.scrollTop ?? 0, panelScroll: n.panel.scrollTop, spread: n.spread,
+      };
+      this.sel = null;
+      this.markList();
+      this.opts.onNeighborActive?.(true);
+    }
+    if (drawer) drawer.open = false;
+    const same = item && item.id === n.card.id;
+    n.show(item);
+    n.panel.classList.toggle('neighbor-narrow', this.css.w - n.panel.offsetWidth < 280);
+    if (n.points.length && !same && (!item || item.at)) {
+      const frame = { ...this.css, bounds: this.bounds, view: this.v, limits: this.lim, reserved: this.blockedAreas() };
+      if (first || !item) {
+        this.v = fitNeighborGroup(n.points, frame) ?? this.v;
+        n.spread = true;
+      } else if (item.at) this.v = revealNeighbor(item.at, frame);
+    }
+    this.redrawArt();
+    return true;
+  }
+
+  /** Esc·빈 바다·카드 ×는 후보 → 자료 → 카드 → 묶음 중 한 층만 닫는다. */
+  backNeighbor(): boolean {
+    if (this.neighbor.dismiss(true)) {
+      this.redrawArt();
+      return true;
+    }
+    if (this.pendingNeighbor) {
+      this.pendingNeighbor = null;
+      return true;
+    }
+    if (!this.neighborReturn) return false;
+    if (this.neighbor.card.back()) return true;
+    if (this.neighbor.card.id) {
+      this.neighbor.show();
+      this.redrawArt();
+    } else {
+      this.exitNeighbor(true);
+      this.opts.onNeighborBack?.();
+    }
+    return true;
+  }
+
+  /** 명시적 이동은 옛 시야로 되돌리지 않는다. */
+  exitNeighbor(restore = false): void {
+    this.pendingNeighbor = null;
+    const n = this.neighbor;
+    const dismissed = n.dismiss(false);
+    const saved = this.neighborReturn;
+    if (!saved) {
+      if (dismissed) this.redrawArt();
+      return;
+    }
+    this.cancelPointer();
+    this.pendingRecenter = false;
+    this.neighborReturn = null;
+    n.card.hide();
+    n.panel.classList.remove('neighbor-active', 'neighbor-narrow');
+    if (restore) {
+      this.fit();
+      const { w, h } = this.css;
+      this.v = w === saved.w && h === saved.h ? saved.v : centerOn(...saved.center, saved.zoom * this.base.k, this.bounds, w, h, this.lim);
+      this.sel = saved.sel && this.byId.has(saved.sel) ? saved.sel : null;
+      this.nearIds = saved.nearIds.filter(id => this.byId.has(id));
+      this.nearCount = saved.nearCount;
+      n.spread = saved.spread;
+    }
+    this.showInfo();
+    this.markList();
+    this.redrawArt();
+    if (restore) {
+      n.panel.scrollTop = saved.panelScroll;
+      if (saved.drawer?.isConnected) {
+        saved.drawer.open = true;
+        const content = saved.drawer.querySelector('.chart-drawer-content');
+        if (content) content.scrollTop = saved.scroll;
+      }
+      const focus = saved.focus;
+      const usable = focus?.isConnected && focus.getClientRects().length && getComputedStyle(focus).visibility !== 'hidden' && !focus.matches(':disabled');
+      const fallback = saved.drawer?.querySelector('summary') ?? document.getElementById('mapSearch') ?? this.els.canvas;
+      (usable ? focus : fallback).focus({ preventScroll: true });
+    } else this.opts.onNeighborExit?.();
+    this.opts.onNeighborActive?.(false);
+  }
+
   /** 섬을 고른다. focus가 참이고 점이 있으면 그 섬이 가운데 오게 옮긴다. null이면 선택을 푼다 */
   select(id: string | null, focus = false, nearCount = 0, nearIds: string[] = []): void {
+    this.exitNeighbor();
     const it = id ? this.byId.get(id) : undefined;
     const changed = (it?.id ?? null) !== this.sel;
     this.sel = it ? it.id : null;
@@ -269,12 +398,14 @@ export class IncheonChart {
   }
 
   fitAllView(): void {
+    this.exitNeighbor();
     if (!this.ready) return;
     this.setView(this.base);
   }
 
   /** 지금 바다 한가운데로 간다. 네모가 캔버스 짧은 변의 절반쯤(낮은 화면에서는 더 크게) 보이게 당긴다 */
   fitHereView(): void {
+    this.exitNeighbor();
     if (!this.ready || !this.origin) return;
     const k = hereZoom(this.half, this.css.w, this.css.h);
     this.setView(centerOn(this.origin[0], this.origin[1], k, this.bounds, this.css.w, this.css.h, this.lim));
@@ -285,6 +416,7 @@ export class IncheonChart {
    * 지도를 옮길 뿐 놀이 상태(배·사람의 자리)는 바꾸지 않는다.
    */
   fitPlayerView(): void {
+    this.exitNeighbor();
     const here = this.hereXZ();
     if (!this.ready || !here) return;
     const k = Math.max(this.v.k, hereZoom(this.half, this.css.w, this.css.h));
@@ -378,6 +510,7 @@ export class IncheonChart {
   }
 
   private showInfo(): void {
+    if (this.neighborActive || this.neighbor.choosing) return;
     const it = this.sel ? this.byId.get(this.sel) : undefined;
     const panel = this.els.info.closest<HTMLElement>('#incSelection');
     if (panel) panel.hidden = !it;
@@ -425,6 +558,7 @@ export class IncheonChart {
   }
 
   private setView(v: View): void {
+    this.neighbor.dismiss(false);
     this.v = v;
     this.dirty = true;
     this.draw();
@@ -506,7 +640,10 @@ export class IncheonChart {
       this.ptrs.delete(ev.pointerId);
       const t = this.tap;
       this.tap = null;
-      if (wasOne && ev.type === 'pointerup' && t && !t.moved && performance.now() - t.t < TAP_MS) this.onTap(t.x, t.y);
+      if (wasOne && ev.type === 'pointerup' && t && !t.moved && performance.now() - t.t < TAP_MS) {
+        const [x, y] = this.local(ev);
+        if (Math.hypot(x - t.x, y - t.y) <= TAP_SLOP) this.onTap(t.x, t.y);
+      }
       this.finishCoarse();
     };
     cv.addEventListener('pointerup', end);
@@ -530,10 +667,11 @@ export class IncheonChart {
     e.fitAll.addEventListener('click', () => this.fitAllView());
     e.fitHere.addEventListener('click', () => this.fitHereView());
     e.fitPlayer?.addEventListener('click', () => this.fitPlayerView());
-    e.localMap?.addEventListener('click', () => this.opts.onLocalMap?.());
+    e.localMap?.addEventListener('click', () => { this.exitNeighbor(); this.opts.onLocalMap?.(); });
     const detail = e.info.closest<HTMLElement>('#incSelection');
     detail?.querySelector('#incSelectionExpand')?.addEventListener('click', () => { this.dirty = true; this.draw(); });
     detail?.querySelector('#incSelectionClose')?.addEventListener('click', () => {
+      if (this.backNeighbor()) return;
       this.select(null);
       cv.focus({ preventScroll: true });
     });
@@ -555,8 +693,27 @@ export class IncheonChart {
   /** 캔버스를 눌렀다: 가까운 섬을 고른다(여럿이면 가장 가까운 것, 나머지 수를 알린다). 빈 곳을 누르면 선택을 푼다 */
   private onTap(x: number, y: number): void {
     const hits: Hit[] = hitTest(this.withPoint, this.v, x, y, HIT_R);
+    const all = combinedHits(hits, this.neighbor.visible, this.v, x, y);
+    if (this.neighbor.choosing) {
+      this.backNeighbor();
+      return;
+    }
+    if (all.length > hits.length && this.opts.canOpenNeighbor?.() !== false) {
+      if (all.length === 1) this.selectNeighbor(all[0].id);
+      else {
+        this.neighbor.choose(all.map(({ id }) => {
+          const it = this.byId.get(id);
+          return { id, label: it ? this.nameOf(it) + NEIGHBOR_MAP_T.local : this.neighbor.label(id) + NEIGHBOR_MAP_T.gimpo };
+        }), id => {
+          if (this.byId.has(id)) this.select(id);
+          else this.selectNeighbor(id);
+        });
+        this.redrawArt();
+      }
+      return;
+    }
     if (hits.length === 0) {
-      this.select(null);
+      if (!this.backNeighbor()) this.select(null);
       return;
     }
     this.select(hits[0].id, false, hits.length - 1, hits.slice(1).map((h) => h.id));
@@ -579,7 +736,12 @@ export class IncheonChart {
     if (w === this.css.w && h === this.css.h && cv.width === Math.round(w * dpr)) return true;
     // 보던 가운데와 '전체 보기의 몇 배인가'를 적어 두었다가 새 크기에서 되살린다
     const keep = this.ready ? { c: [(this.css.w / 2 - this.v.ox) / this.v.k, (this.css.h / 2 - this.v.oz) / this.v.k] as XZ, zoom: this.v.k / this.base.k } : null;
+    if (this.ptrs.size) {
+      this.coarseDrawn = false;
+      this.cancelPointer();
+    }
     this.css = { w, h };
+    if (this.neighborActive) this.neighbor.panel.classList.toggle('neighbor-narrow', w - this.neighbor.panel.offsetWidth < 280);
     cv.width = Math.round(w * dpr);
     cv.height = Math.round(h * dpr);
     cv.style.width = `${w}px`;
@@ -709,11 +871,24 @@ export class IncheonChart {
     }
   }
 
+  private blockedAreas(): LabelBox[] {
+    const { w, h } = this.css;
+    const top = w < 620 && (this.sel || this.neighborActive || this.neighbor.choosing);
+    const boxes = [{ x: w - 92, y: 0, w: 92, h: 92 }, { x: 0, y: top ? 4 : h - 40, w: 150, h: 40 }];
+    const panel = this.neighbor.panel;
+    if (!panel.hidden) {
+      const r = this.els.canvas.getBoundingClientRect();
+      const p = panel.getBoundingClientRect();
+      boxes.push({ x: p.left - r.left, y: p.top - r.top, w: p.width, h: p.height });
+    }
+    return boxes;
+  }
+
   private paintLabels(ctx: CanvasRenderingContext2D, w: number, h: number, grow: number): void {
     const all = this.v.k >= this.base.k * LABEL_ZOOM;
     const reqs: LabelReq[] = [];
     const text = new Map<string, { s: string; px: number }>();
-    const reserved = [{ x: w - 92, y: 0, w: 92, h: 92 }, { x: 0, y: w < 620 && this.sel ? 4 : h - 40, w: 150, h: 40 }];
+    const reserved = this.blockedAreas();
     const here = this.hereXZ();
     if (here) {
       const [px, py] = toPx(this.v, here[0], here[1]);
@@ -723,12 +898,6 @@ export class IncheonChart {
         const me = this.meText(ctx, px, py, w);
         if (me) reserved.push(me.box);
       }
-    }
-    const panel = this.els.info.closest<HTMLElement>('#incSelection');
-    if (panel && !panel.hidden) {
-      const r = this.els.canvas.getBoundingClientRect();
-      const p = panel.getBoundingClientRect();
-      reserved.push({ x: p.left - r.left, y: p.top - r.top, w: p.width, h: p.height });
     }
     for (const it of this.withPoint) {
       const prio = it.id === this.sel ? 0 : this.cardIds.has(it.id) ? 1 : it.inhabited ? 2 : all && !it.unnamed ? 3 : -1;
@@ -740,6 +909,18 @@ export class IncheonChart {
       const s = this.nameOf(it);
       text.set(it.id, { s, px });
       reqs.push({ id: it.id, x, y, r: this.radius(it, grow) + (it.id === this.sel ? 5 : it.proposed ? 3 : 0), w: Math.ceil(ctx.measureText(s).width) + 2, h: px + 2, prio });
+    }
+    if (this.neighbor.points.length) {
+      const protect = this.withPoint.map(it => {
+        const [x, y] = toPx(this.v, ...it.at!);
+        return { x: x - HIT_R, y: y - HIT_R, w: HIT_R * 2, h: HIT_R * 2 };
+      });
+      const selected = reqs.find(r => r.id === this.sel);
+      if (selected) {
+        const pos = placeLabels([selected], w, h, 4, reserved)[0];
+        if (pos) protect.push({ x: pos.x, y: pos.y, w: selected.w, h: selected.h });
+      }
+      this.neighbor.paint(ctx, this.v, w, h, reserved, protect, this.v.k === this.base.k && !this.neighborActive);
     }
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -822,7 +1003,7 @@ export class IncheonChart {
     // 축척 막대(게임 m)
     const bar = scaleBar(this.v.k, Math.min(80, w * .24));
     const bx = 14;
-    const by = w < 620 && this.sel ? 32 : h - 16;
+    const by = w < 620 && (this.sel || this.neighborActive || this.neighbor.choosing) ? 32 : h - 16;
     ctx.textBaseline = 'middle';
     ctx.strokeStyle = CHART_COLORS.ink;
     ctx.lineWidth = 3;

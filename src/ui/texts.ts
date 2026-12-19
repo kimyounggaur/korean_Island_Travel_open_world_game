@@ -472,6 +472,7 @@ export const SEARCH_T = {
   all: '전체',
   rollbook: '롤북',
   island: '섬 명부',
+  neighbor: '이웃 섬',
   card: '섬 카드',
   journal: '내 항해록',
   observation: '관측 지점',
@@ -483,6 +484,8 @@ export const SEARCH_T = {
   beforeStart: '출항 후 열 수 있습니다.',
   loadWait: '게임 자료를 불러오는 중입니다.',
   listOnly: '해도 목록에서 보기',
+  neighborListOnly: '목록에서 보기',
+  neighborOpen: '관찰 카드 열기',
   map: '인천 전체 해도에서 보기',
   book: '롤북에서 보기',
   journalOpen: '항해록에서 보기',
@@ -548,3 +551,48 @@ export const PIER_T = {
   },
   diagramText: {reverse:'후진',sea:'바다',ladder:'사다리',land:'뭍',deck:'잔교',ramp:'경사로',boat:'내 배',left:'왼쪽 · 수심 상태',right:'오른쪽 · 수심 상태',card:'섬 카드 보기'},
 } as const;
+/** 물때 사진에서 이어지는 이웃 김포의 섬 읽기 */
+export const JOURNAL_NEIGHBOR_T = {
+  open: '같은 자리에 다른 이야기가 있는 섬',
+  prompt: '한강에도 독도가 있어요. 이름표 두 장을 포개 볼까요?',
+} as const;
+
+export const NEIGHBOR_UNAVAILABLE_T = '지금은 이 기록을 볼 수 없어요.';
+
+/* 김포의 네 이웃 섬 관찰 카드(공용 UI). 섬별 원고와 자료 시점은 자료 파일에 둔다. */
+export const NEIGHBOR_CARD_T = {
+  close: '관찰 카드 닫기',
+  showRecord: '기록 겹쳐 보기',
+  showBase: '처음 그림 보기',
+  sources: '자료 보기',
+  published: '자료 시점',
+  reviewed: '검토 시점',
+  sourceNote: '자료의 범위',
+  evidence: { plan: '계획 자료', survey: '조사 자료', name: '지명 자료', statement: '발표 자료' },
+  notice: '게임에서는 해도로만 관찰해요. 실제 방문 가능 여부는 해당 기관의 안내를 확인해 주세요.',
+  artError: '그림을 불러오지 못했어요. 글로 관찰해 볼까요?',
+  bridgePlan: '다리 계획도',
+  bridgeMudflat: '갯벌',
+  bridgeChannel: '배가 지나는 물길',
+  birdBill: '주걱 모양',
+  birdName: '저어새',
+  nameRiver: '한강',
+  nameOld: '형제섬',
+  nameNew: '독도(獨島)',
+  futureLabel: '상상한 쉼터',
+} as const;
+
+export const NEIGHBOR_MAP_T = {
+  local: ' · 인천',
+  gimpo: ' · 경기 김포',
+  jump: (n: number) => '김포 ' + n + '곳 보기',
+  heading: (n: number) => '이웃 김포의 섬 ' + n + '곳',
+  cluster: (n: number) => '김포 ' + n + '곳',
+  places: (p: number, n: number) => '해도에 ' + p + '곳 · 목록에서 ' + n + '곳',
+  list: '목록에서 보기',
+  pending: '위치를 확인하고 있어요. 이야기를 먼저 읽을 수 있어요.',
+  legend: '마름모는 이웃 김포의 섬이에요. 묶음의 숫자는 해도에 표시한 섬 수예요.',
+  choose: '어느 섬을 볼까요?',
+  selected: '선택',
+  group: '묶음',
+};

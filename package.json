@@ -26,7 +26,8 @@
     "geo:terrain": "tsx scripts/geo-terrain.ts",
     "geo:outline": "tsx scripts/geo-outline.ts",
     "geo:horizon": "tsx scripts/geo-horizon.ts",
-    "geo:region": "tsx scripts/geo-region.ts"
+    "geo:region": "tsx scripts/geo-region.ts",
+    "geo:neighbors": "node --import tsx scripts/geo-neighbors.ts"
   },
   "dependencies": {
     "three": "0.180.0"

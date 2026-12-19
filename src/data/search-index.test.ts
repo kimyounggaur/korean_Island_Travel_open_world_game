@@ -4,6 +4,8 @@ import { CARD_IDS, FACTS } from './island-facts';
 import { loadRegistry } from './island-registry';
 import { loadChart } from './incheon-chart';
 import { loadIslands } from './islands';
+import { loadNeighbors } from './neighbors';
+import neighborChart from '../../tests/fixtures/gimpo/chart.json';
 import { buildSearchIndex, normalizeSearch, searchEntries } from './search-index';
 import type { Journal } from '../journal/journal';
 
@@ -63,5 +65,61 @@ describe('통합 검색 색인', () => {
     expect(searchEntries(withJournal, '썰물 사진', 'journal').map((entry) => entry.id)).toEqual(['photo-a']);
     expect(JSON.stringify(withJournal.filter((entry) => entry.kind === 'journal'))).not.toContain('private');
     expect(buildSearchIndex(registry, chart, islands, null).filter((entry) => entry.kind === 'journal')).toHaveLength(0);
+  });
+});
+
+describe('이웃 섬 검색', () => {
+  const stories = loadNeighbors(undefined, { ...neighborChart, islands: [] });
+  const index = buildSearchIndex(registry, chart, islands, null, [], null, [], stories);
+  const ids = (query: string) => searchEntries(index, query, 'neighbor').map((row) => row.id);
+
+  it('선착장과 김포 섬 검색을 함께 사용한다', () => {
+    const pier = { id: 'ijak-pier', name: '대이작 선착장', cardId: 'daeijak', x0: 0, z0: 0, x1: 0, z1: 25, sides: [] };
+    const combined = buildSearchIndex(registry, chart, islands, null, [], null, [pier], stories);
+    expect(searchEntries(combined, '대이작 선착장', 'pier').map((row) => row.id)).toEqual(['ijak-pier']);
+    expect(searchEntries(combined, '형제섬', 'neighbor').map((row) => row.id)).toEqual(['gp-dokdo']);
+  });
+
+  it('기존 여섯 인수와 빈 목록의 결과가 같고 인천의 197개 행과 정렬을 유지한다', () => {
+    const legacy = buildSearchIndex(registry, chart, islands, null, [], null);
+    expect(buildSearchIndex(registry, chart, islands, null, [], null, [])).toEqual(legacy);
+    expect(index.filter((row) => row.kind !== 'neighbor')).toEqual(legacy);
+    expect(index.filter((row) => row.kind === 'island')).toHaveLength(197);
+    expect(ids('김포').sort()).toEqual(['gp-baengmado', 'gp-buraedo', 'gp-dokdo', 'gp-yudo']);
+    expect(ids('   ')).toEqual([]);
+  });
+
+  it('김포 독도의 여러 이름과 띄어쓰기를 같은 ID로 찾으며 전달받은 이야기만 한 번씩 넣는다', () => {
+    for (const query of ['김포 독도', '김포독도', '독도', '형제섬', '獨島', '지명 기록', '형제섬'.normalize('NFD')]) {
+      expect(ids(query)).toEqual(['gp-dokdo']);
+    }
+    const subset = stories.filter((item) => item.id === 'gp-dokdo');
+    const partial = buildSearchIndex(registry, chart, islands, null, [], null, [], [...subset, ...subset]);
+    expect(partial.filter((entry) => entry.kind === 'neighbor')).toEqual([
+      expect.objectContaining({ id: 'gp-dokdo', title: '김포 독도', description: '경기 김포 · 한강 · 지명 기록', hasPoint: false }),
+    ]);
+  });
+
+  it('정확한 제목은 부분 일치보다 먼저 나오며 지역과 주제어도 검색된다', () => {
+    const matches = searchEntries(index, '유도');
+    expect(matches[0]).toMatchObject({ id: 'gp-yudo', title: '유도' });
+    expect(matches.some((row) => row.kind === 'island' && row.title === '영종용유도')).toBe(true);
+    expect(ids('저어새')).toEqual(['gp-yudo']);
+    expect(ids('염하 갯벌')).toEqual(['gp-buraedo']);
+    expect(ids('강변 쉼터')).toEqual(['gp-baengmado']);
+  });
+
+  it('위치 유무만 반영하고 정답·출처·좌표는 색인하지 않는다', () => {
+    const withPoints = loadNeighbors(undefined, neighborChart);
+    const mapped = buildSearchIndex(registry, chart, islands, null, [], null, [], withPoints);
+    const rows = mapped.filter((row) => row.kind === 'neighbor');
+    expect(rows).toHaveLength(4);
+    expect(rows).toEqual(index.filter((row) => row.kind === 'neighbor').map((row) => ({ ...row, hasPoint: true })));
+    for (const story of withPoints) {
+      const text = rows.find((row) => row.id === story.id)!.text;
+      for (const value of [story.id, story.answer, 'https://', ...story.sourceIds, ...story.at!.map(String)]) {
+        expect(text).not.toContain(value);
+      }
+    }
   });
 });

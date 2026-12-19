@@ -1,0 +1,50 @@
+[
+  {
+    "id": "B1",
+    "institution": "김포시의회",
+    "title": "부래도 다리 구조 변경 이유",
+    "publishedMonth": "2025년 3월",
+    "reviewedMonth": "2026년 12월",
+    "evidence": "plan"
+  },
+  {
+    "id": "D1",
+    "institution": "김포시",
+    "title": "한강하구 독도 지명 고시 기록(2024년 5월)",
+    "publishedMonth": null,
+    "reviewedMonth": "2026년 12월",
+    "evidence": "name"
+  },
+  {
+    "id": "D2",
+    "institution": "김포시",
+    "title": "형제섬과 독도 명칭 사용 기록",
+    "publishedMonth": null,
+    "reviewedMonth": "2026년 12월",
+    "evidence": "name"
+  },
+  {
+    "id": "M1",
+    "institution": "김포시의회",
+    "title": "백마도 개방 준비 관련 시정연설",
+    "publishedMonth": "2026년 11월",
+    "reviewedMonth": "2026년 12월",
+    "evidence": "statement"
+  },
+  {
+    "id": "Y1",
+    "institution": "국립생태원",
+    "title": "국내 저어새 번식 조사 · 유도 기록",
+    "publishedMonth": "2021년 12월",
+    "reviewedMonth": "2026년 12월",
+    "evidence": "survey"
+  },
+  {
+    "id": "Y2",
+    "institution": "국립생태원",
+    "title": "저어새 부리의 생김새",
+    "publishedMonth": "2022년 5월",
+    "reviewedMonth": "2026년 12월",
+    "evidence": "survey"
+  }
+]

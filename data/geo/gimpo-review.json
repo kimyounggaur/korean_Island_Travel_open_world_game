@@ -1,0 +1,34 @@
+[
+  {
+    "id": "gp-baengmado",
+    "story": "approved",
+    "point": "pending",
+    "pointSourceKey": null,
+    "reuseChecked": false,
+    "reviewedMonth": "2026년 12월"
+  },
+  {
+    "id": "gp-buraedo",
+    "story": "approved",
+    "point": "pending",
+    "pointSourceKey": null,
+    "reuseChecked": false,
+    "reviewedMonth": "2026년 12월"
+  },
+  {
+    "id": "gp-dokdo",
+    "story": "approved",
+    "point": "pending",
+    "pointSourceKey": null,
+    "reuseChecked": false,
+    "reviewedMonth": "2026년 12월"
+  },
+  {
+    "id": "gp-yudo",
+    "story": "approved",
+    "point": "pending",
+    "pointSourceKey": null,
+    "reuseChecked": false,
+    "reviewedMonth": "2026년 12월"
+  }
+]

@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { Journal } from '../journal/journal';
 import { StampBook } from '../journal/stamps';
 import { MemoryStore } from '../journal/store';
-import { esc, hoursText, JournalUi, JT } from './journal-ui';
+import { esc, hoursText, isNeighborPair, JournalUi, JT } from './journal-ui';
+import * as NeighborData from '../data/neighbors';
+import { JOURNAL_NEIGHBOR_T } from './texts';
 
 describe('항해록 화면 글자', () => {
   it('시각 차이: 시간과 분으로(분이 60이 되면 올림)', () => {
@@ -63,5 +65,96 @@ describe('검색·해도에서 항해록 기록으로 이동', () => {
     expect(spot.focus).toHaveBeenCalled();
     expect(ui.focusRecord('deleted')).toBe(false);
     expect(fallback.focus).toHaveBeenCalled();
+  });
+});
+
+
+describe('이웃 김포 독도 읽기 연결', () => {
+  const first = 'buoy-keunpulan';
+  const second = 'soijak-lookout';
+  const spots = [{ id: first, name: '큰풀안 앞 관측 부표' }, { id: second, name: '소이작도 풀등전망대' }];
+
+  async function setup() {
+    const journal = new Journal(new MemoryStore(), new StampBook(), () => {});
+    await journal.init();
+    const body = { innerHTML: '', addEventListener: vi.fn(), closest: () => null };
+    const ui = new JournalUi(journal, () => spots, body as unknown as HTMLElement, () => {});
+    const add = (vp: string, slot: 'low' | 'high') => journal.addPhoto({
+      vp, slot, blob: new Blob(['x']), clock: '12:00', level: slot === 'low' ? 0 : 1, t: slot === 'low' ? 1 : 2,
+    });
+    const render = () => {
+      ui.render();
+      return Array.from(body.innerHTML.matchAll(/data-neighbor-spot="([^"]+)"/g), (m) => m[1]);
+    };
+    return { journal, body, ui, add, render };
+  }
+
+  it('짝 없음, 한 장, 서로 다른 지점 사진은 연결을 만들지 않는다', async () => {
+    const { add, render } = await setup();
+    expect(render()).toEqual([]);
+    await add(first, 'low');
+    expect(render()).toEqual([]);
+    await add(second, 'high');
+    expect(render()).toEqual([]);
+  });
+
+  it('같은 지점의 썰물·밀물이 있어야 하나씩 연결하고 다른 지점은 제외한다', async () => {
+    const { add, render, body } = await setup();
+    await add(first, 'low');
+    await add(first, 'high');
+    expect(render()).toEqual([first]);
+    await add(second, 'low');
+    await add(second, 'high');
+    await add('another-place', 'low');
+    await add('another-place', 'high');
+    expect(render()).toEqual([first, second]);
+    expect(render()).toEqual([first, second]);
+    expect(body.innerHTML.match(/id="quiz"/g)).toHaveLength(1);
+    expect(body.innerHTML).toContain(JOURNAL_NEIGHBOR_T.open);
+    expect(body.innerHTML).toContain(JOURNAL_NEIGHBOR_T.prompt);
+  });
+
+  it('짝의 지점, 슬롯과 사진 ID를 모두 확인한다', async () => {
+    const { add, journal } = await setup();
+    await add(first, 'low');
+    await add(first, 'high');
+    await add(second, 'high');
+    const pair = journal.pair(first);
+    expect(isNeighborPair(first, pair)).toBe(true);
+    expect(isNeighborPair(second, pair)).toBe(false);
+    expect(isNeighborPair(first, { low: pair.low, high: journal.pair(second).high })).toBe(false);
+    expect(isNeighborPair(first, { low: pair.high, high: pair.low })).toBe(false);
+    expect(isNeighborPair(first, { low: pair.low, high: pair.low })).toBe(false);
+  });
+
+  it('문안 보류나 기능 비활성화 상태에서는 기존 사진과 물음 카드만 제공한다', async () => {
+    const { add, render, body } = await setup();
+    await add(first, 'low');
+    await add(first, 'high');
+    const withheld = vi.spyOn(NeighborData, 'getNeighbor').mockReturnValue(undefined);
+    try {
+      expect(render()).toEqual([]);
+      expect(body.innerHTML).toContain('id="quiz"');
+      expect(body.innerHTML).toContain('data-record-id="p1"');
+      expect(body.innerHTML).toContain('data-record-id="p2"');
+    } finally {
+      withheld.mockRestore();
+    }
+  });
+
+  it('물음 답과 기록은 반복 렌더에서 바뀌지 않는다', async () => {
+    const { add, render, journal, body, ui } = await setup();
+    await add(first, 'low');
+    await add(first, 'high');
+    await journal.answerQuiz({ ok: true, pick: '대개 두 번' });
+    const pair = { ...journal.pair(first) };
+    const before = { count: journal.count(), unseen: journal.unseen, quiz: journal.quiz, stamps: journal.stamps.all() };
+    render();
+    render();
+    expect(ui.backNeighbor()).toBe(false);
+    ui.exitNeighbor();
+    expect(journal.pair(first)).toEqual(pair);
+    expect({ count: journal.count(), unseen: journal.unseen, quiz: journal.quiz, stamps: journal.stamps.all() }).toEqual(before);
+    expect(body.innerHTML).toContain(JT.quizYes);
   });
 });

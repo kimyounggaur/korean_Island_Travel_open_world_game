@@ -11,8 +11,8 @@
 .gs-main{padding:20px 26px;overflow:auto;overscroll-behavior:contain}
 .gs-label{display:block;font-weight:700;font-size:14px;margin-bottom:6px}
 #searchInput{width:100%;min-height:48px;font:inherit;font-size:16px;padding:10px 13px;border:1px solid #9aafa3;border-radius:11px;background:#fffaf0;color:#193e43}
-#searchFilters{display:flex;overflow-x:auto;gap:6px;padding:12px 2px 8px;scrollbar-width:thin}
-.gs-filter{white-space:nowrap;min-height:40px;border:1px solid #b7c6b7;border-radius:999px;padding:7px 14px;color:#20434a;background:#fffaf0;font-size:14px;font-weight:600}
+#searchFilters{display:flex;flex-wrap:wrap;gap:6px;padding:12px 2px 8px}
+.gs-filter{white-space:nowrap;min-height:44px;border:1px solid #b7c6b7;border-radius:999px;padding:7px 14px;color:#20434a;background:#fffaf0;font-size:14px;font-weight:600}
 .gs-filter[aria-pressed=true]{background:#1c5259;color:#fff8ea;border-color:#1c5259}
 .gs-privacy{font-size:12px;color:#4e615e;margin:4px 0}
 #searchStatus{color:#425e60;font-size:14px;margin:16px 0 10px;font-weight:600}
@@ -22,7 +22,7 @@
 .gs-result h3{font-size:19px;line-height:1.3;margin:0;color:#143e48}
 .gs-kind{border-radius:999px;padding:3px 8px;font-size:12px;background:#dbe8d9;color:#1c5259;font-weight:700}
 .gs-description,.gs-excerpt{font-size:13px;line-height:1.55;color:#486266;margin:8px 0}
-.gs-action,#searchMore{min-height:42px;padding:8px 12px;border-radius:10px;border:1px solid #aebfb2;color:#173e42;background:#edf2e7;font-size:13px;font-weight:600}
+.gs-action,#searchMore{min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid #aebfb2;color:#173e42;background:#edf2e7;font-size:13px;font-weight:600}
 .gs-action:disabled{color:#65736a;background:#ecece2;cursor:default}
 #searchMore{width:100%;margin-top:14px}
 #searchMore[hidden]{display:none}

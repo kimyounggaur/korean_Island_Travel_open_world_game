@@ -1,0 +1,127 @@
+/* 김포 네 섬의 읽기 카드만 스타일을 적용한다. 해도/항해록 바깥 화면에는 영향이 없다. */
+.neighbor-card {
+  --neighbor-paper:#f6e9cb;
+  --neighbor-ink:#3c2a1c;
+  --neighbor-sub:#65513c;
+  --neighbor-accent:#554393;
+  --neighbor-action:#245e61;
+  position:relative;
+  isolation:isolate;
+  border-radius:7px;
+  border:1px solid #c6af87;
+  background:var(--neighbor-paper);
+  color:var(--neighbor-ink);
+  padding:12px;
+  line-height:1.5;
+  max-width:100%;
+  box-sizing:border-box;
+  color-scheme:light;
+  container-type:inline-size;
+}
+.neighbor-card [hidden] { display:none!important }
+.neighbor-card h3.neighbor-title,
+#seaMap .chart-detail .neighbor-card h3.neighbor-title {
+  color:var(--neighbor-ink);font-size:calc(20px * var(--rt,1));line-height:1.25;margin:2px 0 6px;
+}
+.neighbor-card .neighbor-title:focus-visible,.neighbor-card button:focus-visible {
+  outline:2px solid var(--neighbor-accent);
+  outline-offset:2px;
+}
+.neighbor-card .neighbor-meta,
+#seaMap .chart-detail .neighbor-card .neighbor-meta {
+  color:var(--neighbor-accent);font-size:calc(13px * var(--rt,1));font-weight:600;margin:0 0 4px;
+}
+.neighbor-card .neighbor-question,
+#seaMap .chart-detail .neighbor-card .neighbor-question {
+  color:var(--neighbor-ink);font-size:calc(17px * var(--rt,1));line-height:1.4;font-weight:650;margin:0 0 8px;
+}
+.neighbor-card .neighbor-close {
+  width:44px;height:44px;float:right;
+  margin:0 0 4px 8px;border:1px solid #bca683;border-radius:7px;
+  color:var(--neighbor-ink);font-size:24px;line-height:1;background:#e6d3ae;
+}
+.neighbor-card .neighbor-figure {
+  margin:0 0 10px;clear:both;border:1px solid #d4c095;border-radius:7px;
+  overflow:hidden;background:#faf1d8;
+  container-type:inline-size;
+}
+.neighbor-card .neighbor-illustration { width:100% }
+.neighbor-card .neighbor-art { display:block;width:100%;height:auto;aspect-ratio:320 / 132 }
+.neighbor-card .neighbor-art-record { opacity:0;transition:opacity 180ms ease-out }
+.neighbor-card[data-layer="record"] .neighbor-art-record { opacity:1 }
+/* 캔버스 없이도 같은 문장에 접근할 수 있다. SVG 글자는 화면 낭독기에 노출하지 않는다. */
+.neighbor-card .neighbor-description,.neighbor-card .neighbor-live {
+  position:absolute!important;width:1px;height:1px;padding:0!important;
+  margin:-1px!important;overflow:hidden;clip-path:inset(50%);white-space:nowrap;
+}
+.neighbor-card .neighbor-art-error,.neighbor-card .neighbor-art-labels { display:none }
+.neighbor-card .neighbor-art-labels span { grid-area:1 / 1;visibility:hidden }
+.neighbor-card[data-layer="base"] [data-art-labels="base"],.neighbor-card[data-layer="record"] [data-art-labels="record"] { visibility:visible }
+@container (max-width:248px) {
+  .neighbor-card .neighbor-art-label { opacity:0 }
+  .neighbor-card .neighbor-art-labels,
+  #seaMap .chart-detail .neighbor-card .neighbor-art-labels {
+    display:grid;color:var(--neighbor-sub);font-weight:600;margin:0;padding:5px 8px;
+    font-size:calc(12px * var(--rt,1));line-height:1.4;
+  }
+}
+html[data-big="1"] .neighbor-card .neighbor-art-label { opacity:0 }
+html[data-big="1"] .neighbor-card .neighbor-art-labels,
+html[data-big="1"] #seaMap .chart-detail .neighbor-card .neighbor-art-labels {
+  display:grid;color:var(--neighbor-sub);font-weight:600;margin:0;padding:5px 8px;
+  font-size:calc(12px * var(--rt,1));line-height:1.4;
+}
+.neighbor-card .art-missing .neighbor-illustration,.neighbor-card .art-missing .neighbor-art-labels {
+  display:none!important;
+}
+.neighbor-card .art-missing .neighbor-art-error,.neighbor-card .art-missing .neighbor-description {
+  display:block!important;position:static!important;width:auto;height:auto;
+  clip-path:none;white-space:normal;margin:6px 8px!important;
+  color:var(--neighbor-ink);font-size:calc(14px * var(--rt,1));
+}
+.neighbor-card .neighbor-copy { display:grid;clear:both;margin-bottom:8px }
+.neighbor-card .neighbor-copy p,
+#seaMap .chart-detail .neighbor-card .neighbor-copy p {
+  grid-area:1 / 1;color:var(--neighbor-ink);font-size:calc(16px * var(--rt,1));line-height:1.5;margin:0;
+  transition:none;
+}
+.neighbor-card .neighbor-copy p[aria-hidden="true"] { visibility:hidden;pointer-events:none }
+.neighbor-card .neighbor-toggle,.neighbor-card .neighbor-sources-toggle {
+  width:100%;min-height:48px;display:block;border-radius:7px;padding:8px 10px;
+  font-size:calc(15px * var(--rt,1));font-weight:600;line-height:1.35;
+}
+.neighbor-card .neighbor-toggle { background:var(--neighbor-action);color:#fff9e8;border:1px solid #1e5153 }
+.neighbor-card .neighbor-sources-toggle {
+  min-height:44px;margin-top:6px;color:var(--neighbor-ink);
+  border:1px solid #baaa87;background:#f3e3c4;text-align:left;position:relative;padding-right:34px;
+}
+.neighbor-card .neighbor-sources-toggle::after {
+  content:'+';position:absolute;right:12px;top:50%;transform:translateY(-50%);
+}
+.neighbor-card .neighbor-sources-toggle[aria-expanded="true"]::after { content:'−' }
+.neighbor-card .neighbor-sources {
+  list-style:none;margin:0;padding:0;color:var(--neighbor-sub);
+  font-size:calc(13px * var(--rt,1));line-height:1.45;
+}
+.neighbor-card .neighbor-sources li {
+  display:grid;gap:3px;padding:9px 4px;border-bottom:1px solid #d7c4a2;
+  color:var(--neighbor-sub);overflow-wrap:anywhere;font-size:calc(13px * var(--rt,1));line-height:inherit;
+}
+.neighbor-card .neighbor-notice,
+#seaMap .chart-detail .neighbor-card .neighbor-notice {
+  color:var(--neighbor-sub);font-size:calc(13px * var(--rt,1));line-height:1.5;margin:8px 0 0;
+}
+@media(prefers-reduced-motion:reduce) {
+  .neighbor-card .neighbor-art-record { transition:none }
+}
+html[data-calm="1"] .neighbor-card .neighbor-art-record { transition:none }
+/* 기존 해도 선택 상자가 이미 종이 패널 테두리와 스크롤을 제공한다. */
+#seaMap #incInfo>.neighbor-card { border:none;padding:0;background:transparent }
+/* 항해록은 자체 스크롤 본문을 사용한다. 카드는 별도 패널 내부에서 읽는다. */
+#journal .neighbor-card { max-width:520px;margin:0 auto 12px }
+
+html[data-big="1"] #journal .neighbor-card h3.neighbor-title { font-size:calc(20px * var(--rt,1)) }
+html[data-big="1"] #journal .neighbor-card .neighbor-question { font-size:calc(17px * var(--rt,1)) }
+html[data-big="1"] #journal .neighbor-card .neighbor-copy p { font-size:calc(16px * var(--rt,1)) }
+html[data-big="1"] #journal .neighbor-card .neighbor-sources li,
+html[data-big="1"] #journal .neighbor-card .neighbor-notice { font-size:calc(13px * var(--rt,1)) }
