@@ -7,12 +7,12 @@ describe('그림 롤북의 교육 내용과 삽화', () => {
   const cards = ROLLBOOK_SECTIONS.flatMap((section) => section.cards);
   const imageDir = resolve('public/rollbook');
 
-  it('8개 장마다 설명 카드 3개씩, 총 24개이며 식별자와 파일명은 중복되지 않는다', () => {
-    expect(ROLLBOOK_SECTIONS).toHaveLength(8);
-    expect(cards).toHaveLength(24);
-    expect(new Set(ROLLBOOK_SECTIONS.map((section) => section.id)).size).toBe(8);
-    expect(new Set(cards.map((card) => card.id)).size).toBe(24);
-    expect(new Set(cards.map((card) => card.image)).size).toBe(24);
+  it('9개 장마다 설명 카드 3개씩, 총 27개이며 식별자와 파일명은 중복되지 않는다', () => {
+    expect(ROLLBOOK_SECTIONS).toHaveLength(9);
+    expect(cards).toHaveLength(27);
+    expect(new Set(ROLLBOOK_SECTIONS.map((section) => section.id)).size).toBe(9);
+    expect(new Set(cards.map((card) => card.id)).size).toBe(27);
+    expect(new Set(cards.map((card) => card.image)).size).toBe(27);
     for (const section of ROLLBOOK_SECTIONS) {
       expect(section.title.trim()).not.toBe('');
       expect(section.summary.trim()).not.toBe('');

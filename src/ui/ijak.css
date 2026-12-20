@@ -1,0 +1,97 @@
+/* 대이작도: 차양 아래에서 읽는 종이 메모와 목재 악기의 색. 기존 항해 HUD는 그대로 둔다. */
+.ijak-context[hidden],.ijak-reply[hidden],.ijak-confirm[hidden]{display:none}
+.ijak-context{
+  position:fixed;z-index:7;left:50%;transform:translateX(-50%);bottom:max(54px,calc(env(safe-area-inset-bottom) + 48px));
+  display:flex;flex-wrap:wrap;justify-content:center;gap:6px;max-width:min(440px,calc(100vw - 340px));pointer-events:auto;
+}
+.ijak-context-btn{
+  min-height:48px;border-radius:10px;padding:6px 14px;color:#143c39;background:#f4dfab;border:2px solid #765b39;
+  font-weight:700;box-shadow:0 3px 12px rgba(3,20,26,.36);white-space:nowrap
+}
+.ijak-reply{
+  position:fixed;z-index:7;left:50%;transform:translateX(-50%);bottom:max(68px,calc(env(safe-area-inset-bottom) + 56px));
+  width:min(310px,calc(100vw - 32px));padding:10px 12px;background:#f4e8ca;color:#203b35;border:1px solid #987e4f;
+  border-radius:14px;box-shadow:0 5px 18px rgba(3,20,26,.3);pointer-events:none
+}
+.ijak-speaker{color:#385950;font-size:.88rem}
+.ijak-reply p{margin:3px 0 8px;font-size:.94rem;font-weight:600}
+.ijak-dialog{
+  position:fixed;inset:auto auto max(10px,env(safe-area-inset-bottom)) 50%;transform:translateX(-50%);
+  margin:0;box-sizing:border-box;width:min(470px,calc(100vw - 16px));max-width:none;max-height:min(78dvh,580px);
+  overflow:auto;overscroll-behavior:contain;padding:10px 12px 12px;
+  color:#263e35;background:#f5ecd9;border:1px solid #b49b6e;border-radius:15px;box-shadow:0 12px 38px #03141a80;
+  color-scheme:light;font-size:calc(.94rem * var(--rt,1));font-family:"IBM Plex Sans KR",system-ui,sans-serif
+}
+.ijak-dialog::backdrop{background:transparent}
+.ijak-dialog:not([open]){display:none}
+.ijak-head{
+ display:flex;gap:8px;justify-content:space-between;align-items:center;background:#f5ecd9;
+ position:sticky;top:-10px;z-index:2;padding:2px 0 6px
+}
+.ijak-head h2{font-size:clamp(18px,4.7vw,25px);line-height:1.22;color:#234d42;letter-spacing:-.02em}
+.ijak-content{display:grid;gap:10px}
+.ijak-intro,.ijak-empty{margin:0;line-height:1.44;color:#40564c}
+.ijak-dialog .ijak-btn{
+ color:#25463d;border:1px solid #9c9c7d;border-radius:8px;background:#faf3e2;padding:5px 10px;
+ min-height:44px;text-align:center;font-weight:600
+}
+.ijak-dialog .ijak-close{flex:none}
+.ijak-dialog .ijak-primary{color:#fff9ea;background:#235b4b;border-color:#194a3c}
+.ijak-dialog button:disabled{opacity:.48;cursor:default}
+.ijak-dialog button:focus-visible,.ijak-context-btn:focus-visible{outline:3px solid #8a3e1c;outline-offset:2px}
+.ijak-sequence,.ijak-pads,.ijak-reply-pads{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.ijak-chip,.ijak-pad{
+ background:var(--pad-color);color:#102620;border:1px solid #48422ca0;border-radius:7px;display:flex;flex-direction:column;
+ align-items:center;justify-content:center;line-height:1.1;min-width:0
+}
+.ijak-pad{min-height:62px;touch-action:manipulation;box-shadow:inset 0 -4px #4b342e33;padding:5px 0;font-weight:700}
+.ijak-chip{min-height:35px;padding:3px 1px;font-size:.76rem}
+.ijak-chip[style*="#8a8879"]{background:#dfd8c6;color:#55594b;border:1px dashed #8b806d}
+.ijak-pad-name,.ijak-chip-name{white-space:nowrap}
+.ijak-mark{font:700 .74rem/1.3 system-ui,sans-serif;letter-spacing:-.09em;text-align:center;overflow:hidden;max-width:100%}
+.ijak-pad[data-active="true"],.ijak-chip[data-active="true"]{outline:3px solid #173e34;outline-offset:1px;box-shadow:inset 0 0 0 2px #fff8e8}
+.ijak-controls{display:flex;gap:6px;flex-wrap:wrap}
+.ijak-controls>*{flex:1 1 auto;min-width:72px}
+.ijak-secondary{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.ijak-link{color:#325947;text-decoration:underline;text-underline-offset:2px;min-height:44px;padding:5px 8px}
+.ijak-notice{font-size:.86rem;margin:5px 0 0;color:#4c553f;min-height:1.3em}
+.ijak-notice:empty{margin:0;min-height:0}
+.ijak-confirm{background:#e9dbb8;border:1px solid #b5a074;border-radius:10px;padding:8px}
+.ijak-confirm p{margin:0 0 6px;font-weight:600}
+.ijak-frames{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.ijak-frame{margin:0;background:#f7e8c9;border:5px ridge #ae9164;border-radius:2px;overflow:hidden;display:flex;flex-direction:column}
+.ijak-frame img,.ijak-frame svg{width:100%;height:auto;max-height:110px;aspect-ratio:12 / 7;object-fit:cover;display:block}
+.ijak-frame figcaption{padding:4px;text-align:center;color:#354637;font-size:.76rem}
+.ijak-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.ijak-tabs button[aria-pressed="true"]{background:#365d50;color:#fff9ed;border-color:#365d50}
+.ijak-sketch-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.ijak-sketch-choices .ijak-btn{display:grid;gap:4px}
+.ijak-sketch-choices svg{max-height:66px;width:100%;background:#ddd1b6;border-radius:4px}
+.ijak-photos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;max-height:165px;overflow:auto;padding:3px}
+.ijak-photos button{padding:3px;font-size:.78rem}
+.ijak-photos img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:4px;display:block}
+.ijak-choices>.ijak-btn{width:100%;margin-top:7px}
+.ijak-visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media (max-width:800px){
+ .ijak-context{max-width:calc(100vw - 24px);bottom:max(202px,calc(env(safe-area-inset-bottom) + 180px))}
+ .ijak-reply{bottom:max(208px,calc(env(safe-area-inset-bottom) + 186px))}
+}
+@media (max-width:560px){
+ .ijak-dialog{width:calc(100vw - 12px);padding:8px 10px 10px;max-height:68dvh}
+ .ijak-context-btn{font-size:.83rem;padding-inline:10px}
+ .ijak-head{top:-8px}
+ .ijak-content{gap:7px}
+ .ijak-pad{min-height:52px}
+ .ijak-dialog .ijak-btn{min-height:44px;padding-inline:6px}
+}
+@media (max-height:480px) and (min-width:480px){
+ .ijak-context{max-width:calc(100vw - 320px);bottom:max(12px,env(safe-area-inset-bottom))}
+ .ijak-reply{width:min(290px,calc(100vw - 330px));bottom:max(14px,env(safe-area-inset-bottom));padding:6px 9px}
+ .ijak-dialog{width:min(460px,calc(100vw - 24px));max-height:84dvh;padding:5px 12px 8px}
+ .ijak-head{top:-5px;padding-bottom:3px}
+ .ijak-content{gap:5px}
+ .ijak-pad{min-height:48px}
+ .ijak-intro{font-size:.82rem}
+ .ijak-frame img,.ijak-frame svg{max-height:62px}
+ .ijak-sketch-choices svg{max-height:36px}
+}

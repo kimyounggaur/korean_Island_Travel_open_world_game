@@ -4,6 +4,7 @@
  */
 import type { Stamp } from './stamps';
 import { JOURNAL_T } from '../ui/texts';
+import { clearedIjak, cloneIjak, decodeIjak, IJAK_MEMORY_KEY, mergeIjak, type IjakChanges, type IjakMemory } from '../ijak/memory';
 
 export type PhotoSlot = 'low' | 'high' | 'free';
 
@@ -21,6 +22,8 @@ export interface PhotoRecord {
   /** 찍을 때 게임 시간(시) */
   t: number;
   blob: Blob;
+  /** 전시의 고정 참조를 위한 사진 하나의 임의 표식. */
+  displayTag?: string;
 }
 
 export interface QuizAnswer {
@@ -32,16 +35,35 @@ export interface Saved {
   stamps: Stamp[];
   photos: PhotoRecord[];
   quiz: QuizAnswer | null;
+  ijak?: unknown;
 }
 
 export interface JournalStore {
   readonly kind: 'idb' | 'memory';
   load(): Promise<Saved>;
-  putStamp(s: Stamp): Promise<void>;
-  putPhoto(p: PhotoRecord): Promise<void>;
-  deletePhoto(id: string): Promise<void>;
-  setQuiz(q: QuizAnswer): Promise<void>;
-  clear(): Promise<void>;
+  putStamp(s: Stamp, generation?: number): Promise<void>;
+  putPhoto(p: PhotoRecord, generation?: number): Promise<void>;
+  deletePhoto(id: string, generation?: number): Promise<void>;
+  setQuiz(q: QuizAnswer, generation?: number): Promise<void>;
+  saveIjak(expected: IjakMemory, changes: IjakChanges, pins: readonly PinCheck[]): Promise<StoreIjakResult>;
+  clear(): Promise<IjakMemory>;
+}
+
+export interface PinCheck { expected: PhotoRecord; tag: string }
+export interface StoreIjakResult { ok: boolean; memory: IjakMemory; writable: boolean }
+export class StaleJournalError extends Error {}
+function checkGeneration(raw: unknown, generation: number | undefined): void {
+  if (generation !== undefined && decodeIjak(raw).memory.generation !== generation) throw new StaleJournalError(JOURNAL_T.staleGeneration);
+}
+/** 새 촬영에는 항상 새로운 표식이 붙는다. 구버전 사진만 고정할 때 표식을 보강한다. */
+function matchingPin(actual: PhotoRecord | undefined, check: PinCheck): PhotoRecord | null {
+  if (!actual || actual.id !== check.expected.id) return null;
+  if (actual.displayTag) return actual.displayTag === check.tag ? actual : null;
+  const old = check.expected;
+  if (old.displayTag || actual.seq !== old.seq || actual.vp !== old.vp || actual.slot !== old.slot ||
+      actual.clock !== old.clock || actual.t !== old.t || actual.level !== old.level ||
+      actual.blob.size !== old.blob.size || actual.blob.type !== old.blob.type) return null;
+  return { ...actual, displayTag: check.tag };
 }
 
 /** 저장소가 메모리로만 돌 때 한 번 알리는 안내 */
@@ -52,26 +74,44 @@ export class MemoryStore implements JournalStore {
   private stamps = new Map<string, Stamp>();
   private photos = new Map<string, PhotoRecord>();
   private quiz: QuizAnswer | null = null;
+  private ijak: unknown;
 
   async load(): Promise<Saved> {
-    return { stamps: [...this.stamps.values()], photos: [...this.photos.values()], quiz: this.quiz };
+    return { stamps: [...this.stamps.values()], photos: [...this.photos.values()], quiz: this.quiz, ijak: this.ijak ? structuredClone(this.ijak) : undefined };
   }
-  async putStamp(s: Stamp): Promise<void> {
+  async putStamp(s: Stamp, generation?: number): Promise<void> {
+    checkGeneration(this.ijak, generation);
     this.stamps.set(s.id, { ...s });
   }
-  async putPhoto(p: PhotoRecord): Promise<void> {
+  async putPhoto(p: PhotoRecord, generation?: number): Promise<void> {
+    checkGeneration(this.ijak, generation);
     this.photos.set(p.id, p);
   }
-  async deletePhoto(id: string): Promise<void> {
+  async deletePhoto(id: string, generation?: number): Promise<void> {
+    checkGeneration(this.ijak, generation);
     this.photos.delete(id);
   }
-  async setQuiz(q: QuizAnswer): Promise<void> {
+  async setQuiz(q: QuizAnswer, generation?: number): Promise<void> {
+    checkGeneration(this.ijak, generation);
     this.quiz = { ...q };
   }
-  async clear(): Promise<void> {
+  async saveIjak(expected: IjakMemory, changes: IjakChanges, pins: readonly PinCheck[]): Promise<StoreIjakResult> {
+    const { memory, writable } = decodeIjak(this.ijak);
+    const next = writable ? mergeIjak(memory, expected, changes) : null;
+    if (!next) return { ok: false, memory, writable };
+    const records = pins.map(pin => matchingPin(this.photos.get(pin.expected.id), pin));
+    if (records.some(p => !p)) return { ok: false, memory, writable };
+    for (const p of records) if (p) this.photos.set(p.id, p);
+    this.ijak = cloneIjak(next);
+    return { ok: true, memory: next, writable };
+  }
+  async clear(): Promise<IjakMemory> {
     this.stamps.clear();
     this.photos.clear();
     this.quiz = null;
+    const next = clearedIjak(decodeIjak(this.ijak).memory);
+    this.ijak = cloneIjak(next);
+    return next;
   }
 }
 
@@ -137,39 +177,90 @@ class IdbStore implements JournalStore {
   readonly kind = 'idb' as const;
   constructor(private readonly db: IDBDatabase) {}
 
-  private async write(store: string, fn: (s: IDBObjectStore) => void): Promise<void> {
-    const tx = this.db.transaction(store, 'readwrite');
-    fn(tx.objectStore(store));
-    await txDone(tx);
+  private async write(store: string, fn: (s: IDBObjectStore) => void, generation?: number): Promise<void> {
+    const tx = this.db.transaction(store === S_META ? [S_META] : [store, S_META], 'readwrite');
+    const done = txDone(tx);
+    try {
+      if (generation !== undefined) {
+        const raw = await asPromise(tx.objectStore(S_META).get(IJAK_MEMORY_KEY));
+        checkGeneration(raw, generation);
+      }
+      fn(tx.objectStore(store));
+      await done;
+    } catch (e) {
+      try { tx.abort(); } catch { /* 이미 종료 */ }
+      await done.catch(() => {});
+      throw e;
+    }
   }
 
   async load(): Promise<Saved> {
     const tx = this.db.transaction([S_STAMPS, S_PHOTOS, S_META], 'readonly');
-    const [stamps, photos, quiz] = await Promise.all([
+    const [stamps, photos, quiz, ijak] = await Promise.all([
       asPromise(tx.objectStore(S_STAMPS).getAll() as IDBRequest<Stamp[]>),
       asPromise(tx.objectStore(S_PHOTOS).getAll() as IDBRequest<PhotoRecord[]>),
       asPromise(tx.objectStore(S_META).get('quiz') as IDBRequest<{ key: string; ok: boolean; pick: string } | undefined>),
+      asPromise(tx.objectStore(S_META).get(IJAK_MEMORY_KEY)),
     ]);
-    return { stamps, photos, quiz: quiz ? { ok: quiz.ok, pick: quiz.pick } : null };
+    return { stamps, photos, quiz: quiz ? { ok: quiz.ok, pick: quiz.pick } : null, ijak };
   }
-  putStamp(s: Stamp): Promise<void> {
-    return this.write(S_STAMPS, (st) => void st.put(s));
+  putStamp(s: Stamp, generation?: number): Promise<void> {
+    return this.write(S_STAMPS, (st) => void st.put(s), generation);
   }
-  putPhoto(p: PhotoRecord): Promise<void> {
-    return this.write(S_PHOTOS, (st) => void st.put(p));
+  putPhoto(p: PhotoRecord, generation?: number): Promise<void> {
+    return this.write(S_PHOTOS, (st) => void st.put(p), generation);
   }
-  deletePhoto(id: string): Promise<void> {
-    return this.write(S_PHOTOS, (st) => void st.delete(id));
+  deletePhoto(id: string, generation?: number): Promise<void> {
+    return this.write(S_PHOTOS, (st) => void st.delete(id), generation);
   }
-  setQuiz(q: QuizAnswer): Promise<void> {
-    return this.write(S_META, (st) => void st.put({ key: 'quiz', ok: q.ok, pick: q.pick }));
+  setQuiz(q: QuizAnswer, generation?: number): Promise<void> {
+    return this.write(S_META, (st) => void st.put({ key: 'quiz', ok: q.ok, pick: q.pick }), generation);
   }
-  async clear(): Promise<void> {
+  async saveIjak(expected: IjakMemory, changes: IjakChanges, pins: readonly PinCheck[]): Promise<StoreIjakResult> {
+    // 사진 표시의 확인과 구버전 표식 보강, 버전 비교, 메타 쓰기를 한 트랜잭션으로 완료한다.
+    const tx = this.db.transaction([S_META, S_PHOTOS], 'readwrite');
+    const done = txDone(tx);
+    const meta = tx.objectStore(S_META), photos = tx.objectStore(S_PHOTOS);
+    try {
+      const [raw, ...existing] = await Promise.all([
+        asPromise(meta.get(IJAK_MEMORY_KEY)),
+        ...pins.map(pin => asPromise(photos.get(pin.expected.id) as IDBRequest<PhotoRecord | undefined>)),
+      ]);
+      const { memory, writable } = decodeIjak(raw);
+      const next = writable ? mergeIjak(memory, expected, changes) : null;
+      const records = pins.map((pin, i) => matchingPin(existing[i], pin));
+      if (!next || records.some(p => !p)) {
+        await done;
+        return { ok: false, memory, writable };
+      }
+      for (const p of records) if (p) photos.put(p);
+      meta.put({ key: IJAK_MEMORY_KEY, ...next });
+      await done;
+      return { ok: true, memory: next, writable };
+    } catch (e) {
+      try { tx.abort(); } catch { /* 이미 종료 */ }
+      await done.catch(() => {});
+      throw e;
+    }
+  }
+  async clear(): Promise<IjakMemory> {
     const tx = this.db.transaction([S_STAMPS, S_PHOTOS, S_META], 'readwrite');
-    tx.objectStore(S_STAMPS).clear();
-    tx.objectStore(S_PHOTOS).clear();
-    tx.objectStore(S_META).clear();
-    await txDone(tx);
+    const done = txDone(tx);
+    const meta = tx.objectStore(S_META);
+    try {
+      const next = clearedIjak(decodeIjak(await asPromise(meta.get(IJAK_MEMORY_KEY))).memory);
+      tx.objectStore(S_STAMPS).clear();
+      tx.objectStore(S_PHOTOS).clear();
+      meta.clear();
+      // 개인정보가 아닌 삭제 버전만 남겨 다른 탭의 늦은 쓰기를 차단한다.
+      meta.put({ key: IJAK_MEMORY_KEY, ...next });
+      await done;
+      return next;
+    } catch (e) {
+      try { tx.abort(); } catch { /* 이미 종료 */ }
+      await done.catch(() => {});
+      throw e;
+    }
   }
 }
 

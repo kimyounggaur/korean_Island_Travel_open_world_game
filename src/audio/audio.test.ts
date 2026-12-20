@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GameAudio, onFirstGesture, type CtxLike, type GainLike, type OscLike, type SrcLike } from './audio';
+import { greetingEvents } from '../ijak/greeting';
 import { MASTER_GAIN, seaNoise, shoreDistance, shutterNoise, toneNotes, waveGain } from './synth';
 
 function param(v = 0) {
@@ -400,5 +401,57 @@ describe('첫 누름 듣기', () => {
     t.fire('touchend');
     expect(calls).toBe(2);
     expect(t.count()).toBe(0);
+  });
+});
+
+describe('대이작도 음판 소리', () => {
+  it('실제 간격으로 합성하고 음소거 뒤에는 예약된 소리도 다시 울리지 않는다', () => {
+    const { ctx, log } = fakeCtx();
+    const a = new GameAudio(true, () => ctx);
+    const notes = greetingEvents({ keys: [1, 3, 4, 5, 4], gapsMs: [0, 425, 425, 1070, 440] }, 'accordion');
+    expect(a.playGreeting(notes, 'accordion')).toBe(false);
+    a.unlock();
+    expect(a.playGreeting(notes, 'accordion')).toBe(true);
+    expect(log.oscs.length).toBe(15);
+    for (const [i, n] of notes.entries()) {
+      expect(log.oscs[i * 3].freq).toBe(n.freq);
+      expect(log.oscs[i * 3].start! - 1.05).toBeCloseTo(n.startMs / 1000, 6);
+    }
+    a.setEnabled(false);
+    expect(log.oscs.every(o => o.stops.at(-1) === ctx.currentTime)).toBe(true);
+    a.setEnabled(true);
+    expect(log.oscs.length).toBe(15);
+  });
+
+  it('숨긴 화면과 잠긴 컨텍스트에서 예약하지 않고, 숨길 때 이미 예약된 음도 제거한다', () => {
+    const { ctx, log } = fakeCtx();
+    const a = new GameAudio(true, () => ctx);
+    a.unlock();
+    const notes = greetingEvents({ keys: [5], gapsMs: [0] }, 'wood');
+    expect(a.playGreeting(notes, 'wood')).toBe(true);
+    a.setHidden(true);
+    expect(log.oscs.every(o => o.stops.at(-1) === ctx.currentTime)).toBe(true);
+    expect(a.playGreeting(notes, 'wood')).toBe(false);
+    expect(a.tapGreeting(1)).toBe(false);
+    a.setHidden(false);
+    expect(log.oscs.length).toBe(3);
+    expect(a.tapGreeting(2)).toBe(true);
+    expect(log.oscs[3].start).toBe(ctx.currentTime);
+    a.cancelGreeting();
+    expect(log.oscs.slice(3).every(o => o.stops.at(-1) === ctx.currentTime)).toBe(true);
+  });
+
+  it('새 듣기는 이전 소리만 끄고, 다른 경고음은 그대로 둔다', () => {
+    const { ctx, log } = fakeCtx();
+    const a = new GameAudio(true, () => ctx);
+    a.unlock();
+    a.tone([440]);
+    const warning = log.oscs[0];
+    const notes = greetingEvents({ keys: [2, 5], gapsMs: [0, 1000] }, 'wood');
+    a.playGreeting(notes, 'wood');
+    const previous = log.oscs.slice(1);
+    a.playGreeting(notes, 'wood');
+    expect(previous.every(o => o.stops.at(-1) === ctx.currentTime)).toBe(true);
+    expect(warning.stops.at(-1)).toBeGreaterThan(ctx.currentTime);
   });
 });

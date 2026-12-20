@@ -218,6 +218,14 @@ export class SeaScene {
     this.hemi.intensity = 0.45 + 1.33 * day;
   }
 
+  /** Mild fog for the island walk, reset to the original distances on departure. */
+  setIslandFog(factor = 1): void {
+    const f = Math.max(.75, Math.min(1, factor));
+    const fog = this.scene.fog as THREE.Fog;
+    this.U.uFogN.value = fog.near = this.size * .15 * f;
+    this.U.uFogF.value = fog.far = this.size * .56 * f;
+  }
+
   resize(): void {
     const w = innerWidth;
     const h = innerHeight;

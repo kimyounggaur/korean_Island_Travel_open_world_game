@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-// 그림 롤북: 출항 전/후, 8개 목차·24장 그림, 찾기, 키보드·터치 화면, 읽는 동안 놀이 잠금.
+// 그림 롤북: 출항 전/후, 9개 목차·27장 그림, 찾기, 키보드·터치 화면, 읽는 동안 놀이 잠금.
 type RollbookProbe = {
   ready: boolean;
   clock: { t: number };
@@ -44,7 +44,7 @@ test('출항 전에도 롤북을 열어 읽고, 목차·이전/다음·검색을
   await page.goto('/');
   await expect(page.locator('#start')).toBeVisible();
   await openBook(page, '#stRollbook');
-  await expect(chapters(page)).toHaveCount(8);
+  await expect(chapters(page)).toHaveCount(9);
   await expect(chapters(page).nth(0)).toHaveAttribute('aria-current', 'true');
   await expect(illustrations(page)).toHaveCount(3);
   await expect(page.locator('#rbPrev')).toBeDisabled();
@@ -66,8 +66,8 @@ test('출항 전에도 롤북을 열어 읽고, 목차·이전/다음·검색을
   }
   await page.locator('#rbPrev').click();
   await expect(chapters(page).nth(0)).toHaveAttribute('aria-current', 'true');
-  await chapters(page).nth(7).click();
-  await expect(chapters(page).nth(7)).toHaveAttribute('aria-current', 'true');
+  await chapters(page).nth(8).click();
+  await expect(chapters(page).nth(8)).toHaveAttribute('aria-current', 'true');
   await expect(page.locator('#rbNext')).toBeDisabled();
 
   const search = page.locator('#rbSearch');
@@ -129,13 +129,13 @@ test('상단 롤북을 여는 동안 이동과 물때 시간이 멈추고, Escap
   }
 });
 
-test('8개 장의 설명 그림 24개가 서로 다르고 대체 설명과 실제 화소를 가진다', async ({ page }, info) => {
+test('9개 장의 설명 그림 27개가 서로 다르고 대체 설명과 실제 화소를 가진다', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', '같은 이미지 묶음은 한 번만 전수 검사');
   test.setTimeout(120_000);
   await page.goto('/');
   await openBook(page, '#stRollbook');
   const images = new Set<string>();
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 9; i++) {
     await chapters(page).nth(i).click();
     await expect(chapters(page).nth(i)).toHaveAttribute('aria-current', 'true');
     await expect(illustrations(page)).toHaveCount(3);
@@ -158,7 +158,7 @@ test('8개 장의 설명 그림 24개가 서로 다르고 대체 설명과 실�
       images.add(details.filename);
     }
   }
-  expect(images.size).toBe(24);
+  expect(images.size).toBe(27);
 });
 
 test('WebGL을 사용할 수 없어도 출항 전 그림 롤북은 열린다', async ({ page }, info) => {

@@ -4,6 +4,7 @@
  * 아이폰은 무음 스위치가 켜져 있으면 들리지 않을 수 있다(설정 화면에 안내).
  */
 import { MASTER_GAIN, seaNoise, shutterNoise, toneNotes } from './synth';
+import { GREETING, greetingEvents, isNoteKey, type GreetingEvent, type GreetingTimbre } from '../ijak/greeting';
 
 /** 시험에서 바꿔 끼울 수 있게 Web Audio 중 쓰는 부분만 적은 모양 */
 export interface AudioParamLike {
@@ -16,11 +17,13 @@ export interface AudioParamLike {
 }
 export interface NodeLike {
   connect(n: unknown): unknown;
+  disconnect?(): void;
 }
 export interface GainLike extends NodeLike {
   gain: AudioParamLike;
 }
 export interface OscLike extends NodeLike {
+  onended?: (() => void) | null;
   type: string;
   frequency: { value: number };
   start(t?: number): void;
@@ -52,6 +55,12 @@ export interface CtxLike {
 export type CtxFactory = () => CtxLike | null;
 export type FormBeat = 'start' | 'rise' | 'return';
 
+interface GreetingVoice {
+  osc: OscLike;
+  gain: GainLike;
+  until: number;
+}
+
 const speedGain = (mix: number, q: number): number => {
   const unit = (v: number) => Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0;
   return 0.75 * unit(mix) * unit(q);
@@ -75,6 +84,7 @@ export class GameAudio {
   private speedG: GainLike | null = null;
   private speedTarget = 0;
   private speedTried = false;
+  private greetingVoices = new Set<GreetingVoice>();
   private beatOscs: { osc: OscLike; until: number }[] = [];
   private shutterBuf: BufLike | null = null;
   private masterTarget = 0;
@@ -183,6 +193,7 @@ export class GameAudio {
     if (!v) {
       this.silenceSpeedboat();
       this.stopFormBeats();
+      this.cancelGreeting();
     }
     if (this.master && this.ctx) {
       const now = this.ctx.currentTime;
@@ -232,6 +243,120 @@ export class GameAudio {
       }
     } catch {
       /* 소리가 안 나도 놀이는 계속 */
+    }
+  }
+
+  /** Five wood bars sustain a little longer than the short strike itself.
+   * The response uses softly sustained harmonics an octave lower.
+   * Only this channel is cancelled when the scene leaves or a new preview starts.
+   */
+  private greetingVoice(freq: number, start: number, duration: number, timbre: GreetingTimbre): void {
+    const c = this.ctx!, m = this.master!;
+    const wood = timbre === 'wood';
+    const attack = wood ? 0.004 : 0.024;
+    const parts = wood ? [
+      { ratio: 1, gain: .12, decay: 1, type: 'sine' },
+      { ratio: 2.76, gain: .032, decay: .41, type: 'sine' },
+      { ratio: 3.99, gain: .012, decay: .22, type: 'sine' },
+    ] : [
+      { ratio: 1, gain: .085, decay: 1, type: 'triangle' },
+      { ratio: 2, gain: .018, decay: 1, type: 'sine' },
+      { ratio: 3.006, gain: .009, decay: 1, type: 'sine' },
+    ];
+    for (const part of parts) {
+      if (part.ratio * freq >= c.sampleRate / 2) continue;
+      const osc = c.createOscillator(), gain = c.createGain();
+      const dur = Math.max(.015, duration * part.decay);
+      const until = start + dur + .025;
+      const voice = { osc, gain, until };
+      // Add before creating connections, so a partial WebAudio failure is
+      // still cleaned up by the outer catch block.
+      this.greetingVoices.add(voice);
+      osc.type = part.type;
+      osc.frequency.value = freq * part.ratio;
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(part.gain, start + Math.min(attack, dur * .3));
+      if (!wood) gain.gain.linearRampToValueAtTime(part.gain * .74, start + dur * .72);
+      gain.gain.exponentialRampToValueAtTime(.0001, start + dur);
+      osc.connect(gain);
+      gain.connect(m);
+      osc.onended = () => this.releaseGreetingVoice(voice);
+      osc.start(start);
+      osc.stop(until);
+    }
+  }
+
+  private releaseGreetingVoice(voice: GreetingVoice): void {
+    this.greetingVoices.delete(voice);
+    try { voice.osc.onended = null; voice.osc.disconnect?.(); } catch { /* already disconnected */ }
+    try { voice.gain.disconnect?.(); } catch { /* already disconnected */ }
+  }
+
+  /** Cancel nodes even if their scheduled start time is still in the future. */
+  cancelGreeting(): void {
+    const now = this.ctx?.currentTime ?? 0;
+    for (const voice of this.greetingVoices) {
+      try {
+        voice.gain.gain.cancelScheduledValues?.(now);
+        voice.gain.gain.setValueAtTime(0, now);
+        voice.osc.stop(now);
+      } catch { /* a node may already have ended */ }
+      this.releaseGreetingVoice(voice);
+    }
+  }
+
+  /** No sound is scheduled if the browser is muted, hidden or still locked.
+   * The exact same event array is also used for visual playback.
+   */
+  playGreeting(events: readonly GreetingEvent[], timbre: GreetingTimbre, leadMs: number = GREETING.leadMs): boolean {
+    this.cancelGreeting();
+    const c = this.ctx;
+    if (!this.on || this.hidden || !c || !this.master || c.state !== 'running' ||
+        !events.length || events.length > GREETING.maxNotes || !Number.isFinite(leadMs) ||
+        leadMs < 0 || leadMs > 1000) return false;
+    // The pure timeline is the authority. Reject malformed calls rather than
+    // scheduling far-future or non-finite audio events.
+    let previous = 0;
+    for (let i = 0; i < events.length; i++) {
+      const n = events[i];
+      const gap = n.startMs - previous;
+      if (!isNoteKey(n.key) || !Number.isFinite(n.startMs) ||
+          (i === 0 ? n.startMs !== 0 : gap < GREETING.minGapMs || gap > GREETING.maxGapMs) ||
+          !Number.isFinite(n.freq) || n.freq < 200 || n.freq > 1800 ||
+          !Number.isFinite(n.durationMs) || n.durationMs <= 0 || n.durationMs > GREETING.tailMs) return false;
+      previous = n.startMs;
+    }
+    try {
+      const base = c.currentTime + leadMs / 1000;
+      for (const n of events) this.greetingVoice(n.freq, base + n.startMs / 1000, n.durationMs / 1000, timbre);
+      return true;
+    } catch {
+      this.cancelGreeting();
+      return false;
+    }
+  }
+
+  /** A direct hit starts immediately on the same Web Audio context.
+   * The panel cancels an active preview before recording a new hit.
+   */
+  tapGreeting(key: number): boolean {
+    const c = this.ctx;
+    if (!isNoteKey(key) || !c || !this.master || !this.on || this.hidden || c.state !== 'running') return false;
+    try {
+      for (const voice of this.greetingVoices) if (voice.until <= c.currentTime) this.releaseGreetingVoice(voice);
+      // Bound the number of nodes if direct input comes from a rapid pointer sequence.
+      while (this.greetingVoices.size >= 15) {
+        const oldest = this.greetingVoices.values().next().value;
+        if (!oldest) break;
+        try { oldest.osc.stop(c.currentTime); } catch { /* ended */ }
+        this.releaseGreetingVoice(oldest);
+      }
+      const n = greetingEvents({ keys: [key], gapsMs: [0] }, 'wood')[0];
+      this.greetingVoice(n.freq, c.currentTime, n.durationMs / 1000, 'wood');
+      return true;
+    } catch {
+      this.cancelGreeting();
+      return false;
     }
   }
 
@@ -333,6 +458,7 @@ export class GameAudio {
     if (hidden) {
       this.silenceSpeedboat();
       this.stopFormBeats();
+      this.cancelGreeting();
       void c.suspend().catch(() => undefined);
     }
     else if (this.on) void c.resume().catch(() => undefined);

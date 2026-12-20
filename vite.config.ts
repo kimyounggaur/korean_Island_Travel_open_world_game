@@ -2,16 +2,20 @@ import { defineConfig } from 'vitest/config';
 
 // 개발 서버를 같은 와이파이의 폰에서도 열 수 있게 host를 연다(npm run dev가 Network 주소를 보여 준다).
 // 배포용 빌드에는 index.html만 들어간다. tools/ 아래의 윤곽 편집기는 개발 서버에서만 쓴다.
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   server: {
     host: true,
     fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/data/**'] },
   },
   optimizeDeps: { include: ['three', 'three/addons/controls/OrbitControls.js', 'three/addons/loaders/GLTFLoader.js'] },
   // three.js가 한 덩어리로 약 0.5 MB(압축 후 약 130 KB)라서 경고 기준을 조금 올린다.
-  build: { chunkSizeWarningLimit: 800 },
+  build: {
+    chunkSizeWarningLimit: 800,
+    // The normal web build keeps island chunks lazy. A portable HTML needs one JS module.
+    ...(mode === 'offline' ? { rollupOptions: { output: { inlineDynamicImports: true } } } : {}),
+  },
   test: {
     include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
     environment: 'node',
   },
-});
+}));

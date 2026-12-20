@@ -14,7 +14,7 @@
     "test": "vitest run",
     "check": "npm run typecheck && npm run test && npm run build && npm run audit:dist",
     "audit:dist": "node --import tsx scripts/audit-dist.ts",
-    "offline": "npm run build && node tools/offline.mjs",
+    "offline": "npm run build -- --mode offline && node tools/offline.mjs",
     "e2e": "playwright test",
     "terrain:build": "tsx scripts/build-terrain.ts",
     "tide:fetch": "tsx scripts/fetch-tide.ts",

@@ -1,0 +1,289 @@
+import { IJAK_CORE_T } from '../ui/texts';
+/** The island's optional activities share the original navigation, tide and journal. */
+import type { Camera } from 'three';
+import type { GameAudio } from '../audio/audio';
+import type { Journal } from '../journal/journal';
+import type { PlaySession, ActKind } from '../play/session';
+import type { Berth } from '../world/pier-plan';
+import { IjakPanel, type IjakAction } from '../ui/ijak-panel';
+import type { IjakScene } from '../render/ijak-scene';
+import type { IjakLayout, IjakZone } from './layout';
+import { GreetingRecorder, greetingEvents, greetingDuration, greetingActiveIndex, type Greeting, type GreetingDraft, type GreetingEvent } from './greeting';
+import { VisitMachine } from './visit';
+import { resolveDisplay } from './exhibit';
+import type { IjakDisplay } from './memory';
+
+export interface IjakFeatures { walks: boolean; music: boolean; residents: boolean; exhibit: boolean; ambience: boolean }
+export interface IjakDeps {
+  layout: IjakLayout;
+  scene: IjakScene;
+  journal: Journal;
+  audio: GameAudio;
+  features: IjakFeatures;
+  playing(): boolean;
+  blocked(): boolean; // other sheets, photo, tide and visibility; excludes the island panel
+  syncLocks(): void;
+  toast(message: string): void;
+  map(buoy: boolean): void;
+  motionReduced(): boolean;
+}
+
+type Playback = { draft: GreetingDraft; start: number; events: GreetingEvent[]; index: number | null; end: number; auto: boolean; revision: number | null };
+function near(p: PlaySession, z: IjakZone | undefined, radius: number): boolean {
+  return !!z && p.mode === 'walk' && p.walkSupport.kind === 'ground' &&
+    Math.hypot(p.pl.x-z.x,p.pl.z-z.z) <= radius && Math.abs(p.walkSupport.y-z.y) <= 1.3;
+}
+
+export class IjakController {
+  readonly panel: IjakPanel;
+  readonly layout: IjakLayout;
+  private readonly recorder = new GreetingRecorder();
+  private readonly visits = new VisitMachine();
+  private readonly unsubscribe: () => void;
+  private nowPlaying: Playback | null = null;
+  private resting = false;
+  private busy = false;
+  private tapUntil = 0;
+  private actionKey = '';
+  private exhibitKey = '';
+  private currentPlay: PlaySession | null = null;
+  private inPlaza = false;
+  private inMusic = false;
+  private noticeVisit = false;
+  private invalidation = 0;
+  private memoryGeneration: number;
+  private lastRevision: number | null;
+  private disposed = false;
+
+  constructor(private readonly d: IjakDeps) {
+    this.layout = d.layout;
+    this.memoryGeneration = d.journal.ijakMemory.generation;
+    this.lastRevision = d.journal.ijakMemory.greeting?.revision ?? null;
+    this.panel = new IjakPanel({
+      onOpenChange: open => {
+        if (!open) this.stopPlayback();
+        this.resting = false;
+        d.syncLocks();
+      },
+      onAction: action => this.action(action),
+      onHit: key => this.hit(key),
+      onPreview: () => this.preview(),
+      onRestart: () => { this.stopPlayback(); this.recorder.clear(); this.panel.setNotes([]); },
+      onSave: () => this.save(),
+      onDisplay: display => this.display(display),
+      onClearGreeting: () => this.clearGreeting(),
+      onReplay: () => this.replay(),
+    });
+    this.unsubscribe = d.journal.onChange(() => this.changed());
+    this.changed();
+  }
+
+  get isOpen(): boolean { return this.panel.isOpen; }
+  get isResting(): boolean { return this.resting; }
+
+  state() {
+    return { open: this.isOpen, resting: this.resting, inPlaza: this.inPlaza, inMusic: this.inMusic,
+      playing: this.nowPlaying !== null, greeting: this.d.journal.ijakMemory.greeting, layout: this.layout };
+  }
+
+  private changed(): void {
+    if (this.disposed) return;
+    const memory = this.d.journal.ijakMemory;
+    if (memory.generation !== this.memoryGeneration || (memory.greeting?.revision ?? null) !== this.lastRevision) {
+      this.memoryGeneration = memory.generation;
+      this.lastRevision = memory.greeting?.revision ?? null;
+      this.invalidation++;
+      this.visits.reset();
+      this.stopPlayback();
+      this.recorder.clear();
+      if (this.isOpen) this.panel.close(true);
+    }
+    if (!this.d.features.exhibit) return;
+    const {left,right} = resolveDisplay(this.d.journal);
+    const resolved = [left,right] as const;
+    const key = resolved.map(v => v.kind === 'photo' ? v.photo.url : v.tide).join('|');
+    if (key !== this.exhibitKey) {
+      this.exhibitKey = key;
+      this.d.scene.setExhibit(
+        [resolved[0].kind === 'photo' ? resolved[0].photo.url : null, resolved[1].kind === 'photo' ? resolved[1].photo.url : null],
+        [resolved[0].kind === 'sketch' ? resolved[0].tide : 'high', resolved[1].kind === 'sketch' ? resolved[1].tide : 'low'],
+      );
+    }
+    this.panel.refreshExhibit?.();
+  }
+
+  act(kind: ActKind | null, before: Berth | null, after: string | null): void {
+    if (!kind) return;
+    this.visits.act(kind, before, after, this.d.journal.ijakMemory.greeting);
+    if (kind === 'land' && after === 'ijak-pier' && !this.noticeVisit) {
+      this.noticeVisit = true;
+      this.d.toast(IJAK_CORE_T.land);
+    }
+    if (kind === 'board') this.cancel();
+  }
+
+  /** The existing session handles safety and movement. No change to its support surfaces. */
+  tick(p: PlaySession, dt: number, moving: boolean, physicalInput: boolean): void {
+    if (this.disposed) return;
+    this.currentPlay = p;
+    const blocked = this.d.blocked() || !this.d.playing();
+    const zones = this.layout.zones;
+    this.inPlaza = near(p, zones.plaza, this.inPlaza ? 5 : 4);
+    this.inMusic = near(p, zones.music, this.inMusic ? 2.5 : 2);
+    if ((blocked || p.mode === 'boat') && (this.isOpen || this.nowPlaying || this.tapUntil || this.resting || this.actionKey)) this.cancel();
+    if (this.resting && (physicalInput || moving || !this.inPlaza || blocked)) this.resting = false;
+    if (this.nowPlaying?.auto && !this.inPlaza) this.stopPlayback();
+    if (this.nowPlaying && !this.nowPlaying.auto && !this.isOpen && !this.inPlaza) this.stopPlayback();
+    const memory = this.d.journal.ijakMemory;
+    const event = this.d.features.music && !this.busy ? this.visits.tick({
+      dt, x: p.at.x, z: p.at.z, mode: p.mode, moving: moving && physicalInput,
+      blocked: blocked || this.isOpen || !!this.nowPlaying,
+      ground: p.walkSupport.kind === 'ground', inPlaza: near(p, zones.plaza, 4),
+      pierId: p.mooring?.berth.pierId ?? null,
+    }, memory.greeting) : null;
+    if (event && memory.greeting) void this.transition(event, memory.greeting);
+    this.updatePlayback();
+    const actions: { id: IjakAction; label: string }[] = [];
+    if (!blocked && p.mode === 'walk' && (this.isOpen || p.evalAct() === null)) {
+      if (this.d.features.music && this.inMusic) actions.push({id:'music',label:IJAK_CORE_T.music});
+      else if (this.inPlaza) {
+        if (this.d.features.exhibit) actions.push({id:'exhibit',label:IJAK_CORE_T.exhibit});
+        actions.push({id:this.resting ? 'stand' : 'sit',label:this.resting?IJAK_CORE_T.stand:IJAK_CORE_T.sit});
+        if (this.d.features.residents) actions.push({id:'talk',label:IJAK_CORE_T.talk});
+        if (this.d.features.music && memory.greeting) actions.push({id:'replay',label:IJAK_CORE_T.replay});
+      } else if (near(p,zones.largeBeach,4)) actions.push({id:'buoy',label:IJAK_CORE_T.buoy});
+      else if (near(p,zones.lookout,4)) actions.push({id:'map',label:IJAK_CORE_T.map});
+    }
+    const key = actions.map(x=>x.id).join(',');
+    if (key !== this.actionKey) { this.actionKey = key; this.panel.setActions(actions); }
+  }
+
+  private async transition(event: 'away' | 'answer', greeting: Greeting): Promise<void> {
+    const expected = this.d.journal.ijakMemory;
+    if (expected.greeting?.revision !== greeting.revision) return;
+    const generation = this.invalidation;
+    this.busy = true;
+    try {
+      const r = await this.d.journal.updateIjak({greeting: {...greeting, phase: event === 'away'?'away':'answered'}}, expected);
+      if (event === 'answer' && r.ok && generation === this.invalidation &&
+        r.memory.greeting?.revision === greeting.revision && r.memory.greeting.phase === 'answered' &&
+        this.currentPlay && this.inPlaza && this.currentPlay.mooring?.berth.pierId === 'ijak-pier' &&
+        !this.d.blocked() && !this.isOpen && !this.disposed) {
+        this.play(greeting, true, greeting.revision, greeting.keys.length === 1 ? IJAK_CORE_T.answerOne : IJAK_CORE_T.answerMany);
+      }
+    } finally { this.busy = false; }
+  }
+
+  private action(action: IjakAction): void {
+    if (this.d.blocked() || !this.currentPlay) return;
+    if (action === 'music' && this.inMusic) {
+      this.stopPlayback(); this.recorder.clear(); this.panel.openMusic({saved: !!this.d.journal.ijakMemory.greeting});
+      this.panel.setNotes([]);
+    } else if (action === 'exhibit' && this.inPlaza) {
+      this.stopPlayback(); this.panel.openExhibit(this.d.journal);
+    } else if (action === 'sit' && this.inPlaza) this.resting = true;
+    else if (action === 'stand') this.resting = false;
+    else if (action === 'talk' && this.inPlaza) this.d.toast(IJAK_CORE_T.talkLine);
+    else if (action === 'replay' && this.inPlaza) this.replay();
+    else if (action === 'buoy' || action === 'map') this.d.map(action === 'buoy');
+  }
+
+  private hit(key: number): boolean {
+    if (this.d.blocked() || !this.isOpen || !this.inMusic || this.busy) return false;
+    if (!this.recorder.hit(key, performance.now())) return false;
+    if (this.nowPlaying) this.stopPlayback();
+    this.d.audio.tapGreeting(key);
+    this.d.scene.setNote(key);
+    this.tapUntil = performance.now() + 140;
+    this.panel.setNotes(this.recorder.draft.keys,this.recorder.longGap?IJAK_CORE_T.longGap:undefined);
+    return true;
+  }
+
+  private preview(): void {
+    if (!this.d.blocked() && this.isOpen && this.recorder.draft.keys.length) this.play(this.recorder.draft,false,null,IJAK_CORE_T.preview);
+  }
+
+  private replay(): void {
+    const greeting = this.d.journal.ijakMemory.greeting;
+    if (greeting && this.inPlaza && !this.d.blocked()) this.play(greeting,false,greeting.revision,IJAK_CORE_T.replayLine);
+  }
+
+  private async save(): Promise<boolean> {
+    const draft = this.recorder.draft, m = this.d.journal.ijakMemory;
+    if (!draft.keys.length || this.busy || this.d.blocked() || !this.inMusic) return false;
+    this.busy = true;
+    try {
+      const result = await this.d.journal.updateIjak({greeting:{ ...draft,revision: Math.max(m.greeting?.revision ?? 0,m.version)+1,phase:'waiting'}},m);
+      if (result.ok) this.d.toast(result.persisted ? IJAK_CORE_T.saved : IJAK_CORE_T.memoryOnly);
+      return result.ok;
+    } finally { this.busy = false; }
+  }
+
+  private async display(display: IjakDisplay): Promise<boolean> {
+    if (this.d.blocked() || !this.inPlaza || this.busy) return false;
+    this.busy = true;
+    try {
+      const r = await this.d.journal.updateIjak({display}, this.d.journal.ijakMemory);
+      if (r.ok) this.d.toast(r.persisted?IJAK_CORE_T.hung:IJAK_CORE_T.displayMemory);
+      return r.ok;
+    } finally { this.busy = false; }
+  }
+
+  private async clearGreeting(): Promise<boolean> {
+    if (this.busy) return false;
+    this.visits.reset(); this.stopPlayback(); this.invalidation++;
+    const r = await this.d.journal.updateIjak({greeting:null},this.d.journal.ijakMemory);
+    if (r.ok) this.d.toast(IJAK_CORE_T.cleared);
+    return r.ok;
+  }
+
+  private play(draft: GreetingDraft, auto: boolean, revision: number | null, message: string): void {
+    this.stopPlayback();
+    const timbre = auto || revision !== null ? 'accordion' : 'wood';
+    const events = greetingEvents(draft,timbre);
+    if (!events.length) return;
+    const scheduled = this.d.audio.playGreeting(events,timbre,50);
+    this.nowPlaying = {draft,events,start:performance.now()+(scheduled?50:0),index:null,end:greetingDuration(events),auto,revision};
+    this.d.scene.setGreeting(timbre==='accordion');
+    this.panel.showReply(draft.keys,draft.gapsMs,null,message);
+    this.panel.setPreviewActive?.(true);
+  }
+
+  private updatePlayback(): void {
+    if (!this.nowPlaying) {
+      if (this.tapUntil && performance.now() >= this.tapUntil) { this.tapUntil=0; this.d.scene.setNote(null); }
+      return;
+    }
+    const p=this.nowPlaying, elapsed=performance.now()-p.start;
+    if (elapsed >= p.end) { this.stopPlayback(); return; }
+    const next = greetingActiveIndex(p.events,elapsed);
+    if (next!==p.index) {
+      p.index=next;
+      this.panel.setReplyIndex(next);
+      this.d.scene.setNote(next === null ? null : p.draft.keys[next]);
+    }
+  }
+
+  stopPlayback(): void {
+    if (!this.nowPlaying && !this.tapUntil) { this.d.audio.cancelGreeting(); return; }
+    this.nowPlaying=null; this.tapUntil=0;
+    this.d.audio.cancelGreeting();
+    this.d.scene.setNote(null); this.d.scene.setGreeting(false);
+    this.panel.cancelReply(); this.panel.setPreviewActive?.(false);
+  }
+  cancel(): void {
+    this.invalidation++; this.visits.pause();
+    this.stopPlayback(); this.resting=false;
+    if (this.isOpen) this.panel.close(false);
+    if (this.actionKey) { this.actionKey=''; this.panel.setActions([]); }
+  }
+  reset(): void { this.invalidation++; this.visits.reset(); this.cancel(); this.noticeVisit=false; }
+  render(camera: Camera, dt: number, hour: number, calm: boolean, light: number): void {
+    this.d.scene.update(camera.position,dt,hour,calm,light);
+  }
+  dispose(): void {
+    if (this.disposed) return;
+    this.cancel(); this.disposed=true; this.unsubscribe();
+    this.panel.dispose(); this.d.scene.dispose(); this.d.scene.group.removeFromParent();
+  }
+}

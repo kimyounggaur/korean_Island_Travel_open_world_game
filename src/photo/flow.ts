@@ -1,3 +1,4 @@
+import { exhibitWillLosePhoto } from '../ijak/exhibit';
 /**
  * 사진 흐름: 사진 단추를 누르면 관측 지점 14 m 안에서는 '관측 사진기'(자리와 방향이 늘 같다)가 열리고,
  * 그 밖에서는 지금 보이는 장면이 앨범에 들어간다. 썰물·밀물 사진 두 장이 모이면 '물때 짝 사진 완성' 도장과 물음 카드가 열린다.
@@ -279,10 +280,10 @@ export class PhotoFlow {
     this.busy = true;
     try {
       const r = await this.d.journal.addPhoto(inp);
-      if (myGen !== this.gen) return false;
+      if (myGen !== this.gen || r.status === 'cancelled') return false;
       if (r.status === 'full') {
         this.pending = { inp, msg, sp };
-        this.el.fullMsg.textContent = FULL_ASK;
+        this.el.fullMsg.textContent = FULL_ASK + (exhibitWillLosePhoto(this.d.journal) ? PHOTO_T.fullExhibitNote : '');
         this.el.full.classList.add('on');
         this.el.fullYes.focus({ preventScroll: true });
         this.d.onFull?.(true);
@@ -330,7 +331,7 @@ export class PhotoFlow {
     this.busy = true;
     try {
       const r = await this.d.journal.addPhoto(pending.inp, { dropOldest: true });
-      if (myGen !== this.gen) return;
+      if (myGen !== this.gen || r.status === 'cancelled') return;
       if (r.status === 'full') {
         this.d.toast(PHOTO_T.noRoom);
         return;

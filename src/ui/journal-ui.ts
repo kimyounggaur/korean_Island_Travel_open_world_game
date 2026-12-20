@@ -77,7 +77,7 @@ export class JournalUi {
     private readonly canOpenNeighbor: () => boolean = () => true,
   ) {
     journal.onChange(() => {
-      if (this.isOpen()) this.render();
+      if (this.isOpen() && !this.clearing && !journal.isClearing) this.render();
     });
     body.addEventListener('click', (e) => {
       const b = (e.target as HTMLElement).closest('button');
@@ -210,7 +210,7 @@ export class JournalUi {
     if (this.clearing) return;
     if (!this.armed) {
       this.armed = true;
-      b.textContent = JT.clearArmed;
+      b.textContent = JT.clearArmed + JT.clearExhibitNote;
       b.classList.add('warn');
       this.cancelClearTimer();
       this.clearTimer = setTimeout(() => {
@@ -227,14 +227,19 @@ export class JournalUi {
     this.armed = false;
     this.clearing = true;
     b.disabled = true;
+    b.textContent = JT.clearing;
+    this.body.setAttribute('aria-busy', 'true');
     void this.journal
       .clearAll()
-      .then(() => {
-        if (!this.isOpen()) this.render();
-        this.onCleared();
+      .then((ok) => {
+        // 메모리/3D는 삭제 시작 때 비웠어도, 항해록 완료 표시는 실제 트랜잭션 완료 뒤에 한다.
+        this.clearing = false;
+        this.render();
+        if (ok) this.onCleared();
       })
       .finally(() => {
         this.clearing = false;
+        this.body.removeAttribute('aria-busy');
         b.disabled = false;
       });
   }
@@ -245,6 +250,7 @@ export class JournalUi {
       this.readingDirty = true;
       return;
     }
+    if (this.clearing || this.journal.isClearing) return;
     this.cancelClearTimer();
     this.armed = false;
     const j = this.journal;
