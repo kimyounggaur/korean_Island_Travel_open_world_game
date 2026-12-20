@@ -181,12 +181,17 @@ test('정보 화면: 비영리 고지, 실제와 다름, 자료 출처, 글꼴 �
 });
 
 test('사진 주소가 막혀도 카드가 깨지지 않는다(사진 칸만 사라진다)', async ({ page }) => {
+  // 실제 네트워크/DNS의 응답 시간과 무관하게 사진 요청 실패를 재현한다.
+  await page.route('https://example.invalid/**', (route) => route.abort());
   await openGame(page);
   const left = await page.evaluate(async () => {
     const path = '/src/ui/island-card.ts'; // 개발 서버가 그대로 내주는 모듈 주소(타입 검사는 따라가지 않는다)
     const m = await import(/* @vite-ignore */ path);
     const title = document.createElement('h2');
     const body = document.createElement('div');
+    body.id = 'test-island-card-photo-error';
+    // 실제로 열린 카드처럼 이미지가 보이는 영역에 있어야 lazy 이미지 요청이 시작된다.
+    body.style.cssText = 'position:fixed;top:0;left:0;z-index:9999';
     document.body.append(title, body);
     const empty = { intro: [], sights: [], photo: null };
     const file = {
@@ -204,18 +209,9 @@ test('사진 주소가 막혀도 카드가 깨지지 않는다(사진 칸만 사
     const ui = new m.IslandCardUi(file, title, body);
     ui.render('daeijak');
     const before = body.querySelectorAll('figure').length;
-    await new Promise<void>((res) => {
-      const t0 = performance.now();
-      const id = setInterval(() => {
-        if (!body.querySelector('figure') || performance.now() - t0 > 8000) {
-          clearInterval(id);
-          res();
-        }
-      }, 50);
-    });
-    return { before, after: body.querySelectorAll('figure').length, intro: body.textContent?.includes('시험용 소개 문장입니다.') ?? false };
+    return { before, intro: body.textContent?.includes('시험용 소개 문장입니다.') ?? false };
   });
   expect(left.before).toBe(1);
-  expect(left.after).toBe(0);
+  await expect(page.locator('#test-island-card-photo-error figure')).toHaveCount(0);
   expect(left.intro).toBe(true);
 });

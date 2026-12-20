@@ -410,7 +410,8 @@ test.describe('카메라 통합 회귀', () => {
 
   test('G04·G06·G07·G08 시작 방향 재설정, 롤북·검색 정지, 시트, 끄기, 높이 보기와 피치', async ({ page }, info) => {
     test.skip(info.project.name !== 'desktop', '시계·카메라 결정적 프레임 시험');
-    test.setTimeout(150_000);
+    // GPU가 없는 시험 환경에서는 장면 초기화와 실제 클릭이 오래 걸릴 수 있다.
+    test.setTimeout(process.env.PW_SWIFTSHADER === '1' ? 360_000 : 150_000);
     await openGame(page);
     await landAndPause(page);
     await sim(page, 60, ['KeyW']);
@@ -533,7 +534,7 @@ test.describe('카메라 통합 회귀', () => {
   test('G09·G12 OS 동작 줄이기 회전 속도, 독립 설정 저장 네 조합', async ({ page }, info) => {
     test.skip(info.project.name !== 'desktop', '감속 수치와 저장 네 조합');
     // 소프트웨어 3D 환경에서는 네 번의 전체 장면 초기화가 오래 걸릴 수 있다.
-    test.setTimeout(process.env.PW_SWIFTSHADER === '1' ? 360_000 : 180_000);
+    test.setTimeout(process.env.PW_SWIFTSHADER === '1' ? 900_000 : 180_000);
     await page.emulateMedia({ reducedMotion:'reduce' });
     await openGame(page);
     await page.locator('#bSettings').click();

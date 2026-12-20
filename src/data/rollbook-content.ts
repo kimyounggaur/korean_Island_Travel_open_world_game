@@ -4,6 +4,8 @@
  * PhotoFlow, MapTabs, 권역 설명 및 접근 등급. 삽화는 원리 설명용 창작 그림이다.
  * 실측 지도·관광지 실제 사진·현실의 조위 예측으로 쓰지 않는다.
  */
+import { enableGimpoObservation } from './neighbors';
+
 export interface RollbookCard {
   readonly id: string;
   readonly title: string;
@@ -19,6 +21,11 @@ export interface RollbookSection {
   readonly summary: string;
   readonly cards: readonly RollbookCard[];
 }
+
+// 실제 조작 버튼과 같은 빌드 조건을 사용해 끈 기능을 안내하지 않는다.
+const speedboatHelp = import.meta.env.DEV || import.meta.env.VITE_SPEEDBOAT !== '0'
+  ? ' 배에 탄 채 깊은 바다를 향하면 T 또는 [쾌속정]으로 바꿀 수 있습니다. 얕은 곳이나 방파제에 가까워지면 탐사선으로 돌아옵니다. 내리기 전에는 탐사선으로 완전히 돌아와야 합니다.'
+  : '';
 
 export const ROLLBOOK_SECTIONS: readonly RollbookSection[] = [
   {
@@ -38,7 +45,7 @@ export const ROLLBOOK_SECTIONS: readonly RollbookSection[] = [
         id: 'controls',
         title: '배 몰기와 걷기',
         caption: '컴퓨터 키보드와 휴대폰 조이스틱으로 이동',
-        body: '컴퓨터는 W·A·S·D 또는 방향키, 휴대폰은 왼쪽 아래 조이스틱을 사용합니다. 배에선 앞뒤 가속과 좌우 조향, 육지에선 바라보는 방향을 기준으로 걷습니다. 얕은 곳에서는 미리 속도를 줄이세요. 설정에서 레버 조종을 켜면 속도를 한 칸씩 정해 두고 달릴 수 있습니다.',
+        body: '컴퓨터는 W·A·S·D 또는 방향키, 휴대폰은 왼쪽 아래 조이스틱을 사용합니다. 배에선 앞뒤 가속과 좌우 조향, 육지에선 바라보는 방향을 기준으로 걷습니다. 얕은 곳에서는 미리 속도를 줄이세요. 설정에서 레버 조종을 켜면 속도를 한 칸씩 정해 두고 달릴 수 있습니다.' + speedboatHelp,
         image: 'controls.webp',
         alt: '키보드 조작과 손가락으로 움직이는 둥근 조이스틱을 보여 주는 삽화',
       },
@@ -300,4 +307,35 @@ export const ROLLBOOK_SECTIONS: readonly RollbookSection[] = [
       },
     ],
   },
+  ...(enableGimpoObservation ? [{
+    id: 'gimpo-observation',
+    title: '이웃 김포의 섬 관찰',
+    summary: '섬의 이야기와 그림을 겹쳐 보며 물길·새·이름·상상의 풍경을 발견해요.',
+    cards: [
+      {
+        id: 'gimpo-find',
+        title: '김포 네 섬 찾아보기',
+        caption: '해도 목록과 통합 검색으로 이웃 섬의 이야기를 열어요',
+        body: '출항한 뒤 [해도]의 [인천 전체] 탭에서 [섬 목록]을 열고 [김포 4곳 보기]를 선택하세요. 통합 검색에서 김포, 형제섬 또는 저어새를 찾아 관찰 카드를 열 수도 있습니다. 인천 섬 명부 197곳과 별도이며, 김포 대표 위치가 확인되기 전에는 지도에 점을 찍지 않고 목록과 검색에서 이야기를 읽습니다.',
+        image: 'gimpo-find.webp',
+        alt: '김포 네 섬의 이름을 고르는 목록과 다리 아래 물길의 관찰 그림',
+      },
+      {
+        id: 'gimpo-observe',
+        title: '기록을 겹쳐 발견하기',
+        caption: '다리 아래 물길, 저어새, 두 이름, 상상한 쉼터',
+        body: '부래도의 다리 계획 아래 물길, 유도의 과거 조사 기록에 나온 저어새, 형제섬으로도 불리는 김포 독도의 이름, 백마도의 상상한 쉼터를 살펴보세요. [기록 겹쳐 보기]로 단서와 답을 보고 [처음 그림 보기]로 돌아갈 수 있습니다. [자료 보기]에서는 자료의 범위와 시점을 확인합니다. 관찰하는 동안 게임 시간은 멈추고, 빠져나오면 이어집니다.',
+        image: 'gimpo-observe.webp',
+        alt: '부래도 다리 계획, 유도 저어새, 백마도 상상 쉼터를 나란히 보여 주는 그림',
+      },
+      {
+        id: 'gimpo-journal',
+        title: '물때 사진에서 지명 기록으로',
+        caption: '같은 지점에서 찍은 두 물때 사진으로 김포 독도 이야기를 만나요',
+        body: '큰풀안 앞 관측 부표 또는 소이작도 풀등전망대에서 같은 지점의 썰물·밀물 사진을 각각 찍으면 항해록에 김포 독도 이야기 연결이 나타납니다. 독도와 형제섬은 김포에서 같은 섬을 부르는 이름입니다. 서로 다른 지점에서 한 장씩 찍은 것은 짝이 아닙니다. 이야기를 읽어도 사진, 도장, 방문 기록이 새로 생기거나 바뀌지 않습니다. 기록은 기기 안에서 관리하며 저장이 차단되면 접속 중에만 유지될 수 있습니다. 게임에서 읽는 것과 실제 방문 가능 여부는 다르므로 현장 안내를 따로 확인하세요.',
+        image: 'gimpo-journal.webp',
+        alt: '같은 지점의 썰물과 밀물 비교 그림, 한 섬에 닿는 형제섬과 독도 이름표',
+      },
+    ],
+  } as const] : []),
 ] as const;

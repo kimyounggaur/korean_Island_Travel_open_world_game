@@ -7,12 +7,12 @@ describe('그림 롤북의 교육 내용과 삽화', () => {
   const cards = ROLLBOOK_SECTIONS.flatMap((section) => section.cards);
   const imageDir = resolve('public/rollbook');
 
-  it('9개 장마다 설명 카드 3개씩, 총 27개이며 식별자와 파일명은 중복되지 않는다', () => {
-    expect(ROLLBOOK_SECTIONS).toHaveLength(9);
-    expect(cards).toHaveLength(27);
-    expect(new Set(ROLLBOOK_SECTIONS.map((section) => section.id)).size).toBe(9);
-    expect(new Set(cards.map((card) => card.id)).size).toBe(27);
-    expect(new Set(cards.map((card) => card.image)).size).toBe(27);
+  it('10개 장마다 설명 카드 3개씩, 총 30개이며 식별자와 파일명은 중복되지 않는다', () => {
+    expect(ROLLBOOK_SECTIONS).toHaveLength(10);
+    expect(cards).toHaveLength(30);
+    expect(new Set(ROLLBOOK_SECTIONS.map((section) => section.id)).size).toBe(10);
+    expect(new Set(cards.map((card) => card.id)).size).toBe(30);
+    expect(new Set(cards.map((card) => card.image)).size).toBe(30);
     for (const section of ROLLBOOK_SECTIONS) {
       expect(section.title.trim()).not.toBe('');
       expect(section.summary.trim()).not.toBe('');
@@ -23,8 +23,21 @@ describe('그림 롤북의 교육 내용과 삽화', () => {
         expect(card.body.trim().length).toBeGreaterThan(25);
         expect(card.alt.trim().length).toBeGreaterThan(9);
         expect(card.image).toMatch(/^[a-z][a-z-]*\.webp$/);
+        // 통합 검색에서 카드 id를 파일명으로 찾아 해당 장의 정확한 위치로 이동한다.
+        expect(card.image).toBe(`${card.id}.webp`);
       }
     }
+  });
+
+  it('김포 관찰 장과 기존 대이작도 장이 각각 세 카드와 고유 삽화를 유지한다', () => {
+    const gimpo = ROLLBOOK_SECTIONS.find((section) => section.id === 'gimpo-observation');
+    const ijak = ROLLBOOK_SECTIONS.find((section) => section.id === 'ijak-remaster');
+    expect(gimpo?.cards.map((card) => card.id)).toEqual(['gimpo-find', 'gimpo-observe', 'gimpo-journal']);
+    expect(gimpo?.cards.map((card) => card.image)).toEqual(['gimpo-find.webp', 'gimpo-observe.webp', 'gimpo-journal.webp']);
+    expect(ijak?.cards.map((card) => card.id)).toEqual(['ijak-walk', 'ijak-music', 'ijak-exhibit']);
+    const text = gimpo!.cards.map((card) => [card.title, card.caption, card.body, card.alt].join(' ')).join(' ');
+    for (const name of ['김포', '부래도', '유도', '김포 독도', '형제섬', '백마도']) expect(text).toContain(name);
+    expect(text).toContain('관찰');
   });
 
   it('모든 설명에 실제 WebP 삽화가 하나씩 있고 다른 그림 파일은 없다', () => {

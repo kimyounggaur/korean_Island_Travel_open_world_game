@@ -53,6 +53,23 @@ describe('통합 검색 색인', () => {
     expect(searchEntries(index,'선착장','pier')).toEqual([]);
   });
 
+  it('김포 관찰 롤북을 네 섬과 별칭으로 검색해 해당 장·카드를 찾는다', () => {
+    for (const [query, card] of [
+      ['김포', 'gimpo-find'],
+      ['부래도', 'gimpo-observe'],
+      ['유도', 'gimpo-observe'],
+      ['저어새', 'gimpo-observe'],
+      ['백마도', 'gimpo-observe'],
+      ['형제섬', 'gimpo-journal'],
+      ['독도', 'gimpo-journal'],
+    ]) {
+      expect(searchEntries(index, query, 'rollbook')).toContainEqual(expect.objectContaining({
+        id: card, section: 'gimpo-observation', kind: 'rollbook',
+      }));
+    }
+    expect(searchEntries(index, '대이작', 'rollbook').some((entry) => entry.section === 'ijak-remaster')).toBe(true);
+  });
+
   it('새로 획득한 로컬 도장·사진만 색인하며 검색 결과에 Blob 또는 사진 원본을 넣지 않는다', () => {
     const journal = {
       stamps: { all: () => [{ id: 'stamp-x', title: '비밀 발견 도장', clock: '12:34', level: 0 }] },

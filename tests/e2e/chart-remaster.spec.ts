@@ -159,8 +159,8 @@ test('지도 카드의 실제 관측 기록이 한 장·두 장 완성·다시 �
   await expect(infoCard).toContainText('완성');
   expect((await getState(page)).count).toBe(3);
   await infoCard.getByRole('button', { name: /항해록/ }).click();
-  await page.locator('#jClear').click();
-  await page.locator('#jClear').click();
+  // 확인 상태가 4초 동안 유지되므로 두 번의 실제 클릭을 한 동작으로 보낸다.
+  await page.locator('#jClear').dblclick();
   await expect.poll(() => getState(page).then(s => s.count)).toBe(0);
   await page.locator('#journal [data-close]').click();
   await expect(page.locator('#seaMap')).toHaveClass(/open/);

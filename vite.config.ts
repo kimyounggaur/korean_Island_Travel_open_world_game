@@ -17,5 +17,7 @@ export default defineConfig(({ mode }) => ({
   test: {
     include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
     environment: 'node',
+    // 느린 무가속 검사 환경에서만 대기 한도를 늘리고 검증 내용은 유지한다.
+    ...(process.env.IIV_SLOW_TESTS === '1' ? { testTimeout: 30_000 } : {}),
   },
 }));

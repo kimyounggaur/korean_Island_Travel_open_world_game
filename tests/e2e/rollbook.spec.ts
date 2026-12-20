@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-// 그림 롤북: 출항 전/후, 9개 목차·27장 그림, 찾기, 키보드·터치 화면, 읽는 동안 놀이 잠금.
+// 그림 롤북: 출항 전/후, 10개 목차·30장 그림, 찾기, 키보드·터치 화면, 읽는 동안 놀이 잠금.
 type RollbookProbe = {
   ready: boolean;
   clock: { t: number };
@@ -44,7 +44,7 @@ test('출항 전에도 롤북을 열어 읽고, 목차·이전/다음·검색을
   await page.goto('/');
   await expect(page.locator('#start')).toBeVisible();
   await openBook(page, '#stRollbook');
-  await expect(chapters(page)).toHaveCount(9);
+  await expect(chapters(page)).toHaveCount(10);
   await expect(chapters(page).nth(0)).toHaveAttribute('aria-current', 'true');
   await expect(illustrations(page)).toHaveCount(3);
   await expect(page.locator('#rbPrev')).toBeDisabled();
@@ -66,11 +66,21 @@ test('출항 전에도 롤북을 열어 읽고, 목차·이전/다음·검색을
   }
   await page.locator('#rbPrev').click();
   await expect(chapters(page).nth(0)).toHaveAttribute('aria-current', 'true');
-  await chapters(page).nth(8).click();
-  await expect(chapters(page).nth(8)).toHaveAttribute('aria-current', 'true');
+  await chapters(page).nth(9).click();
+  await expect(chapters(page).nth(9)).toHaveAttribute('aria-current', 'true');
   await expect(page.locator('#rbNext')).toBeDisabled();
 
   const search = page.locator('#rbSearch');
+  for (const [query, filename] of [
+    ['김포', 'gimpo-find.webp'],
+    ['부래도', 'gimpo-observe.webp'],
+    ['저어새', 'gimpo-observe.webp'],
+    ['백마도', 'gimpo-observe.webp'],
+    ['형제섬', 'gimpo-journal.webp'],
+  ]) {
+    await search.fill(query);
+    await expect(page.locator(`#rbContent img[data-filename="${filename}"]`)).toBeVisible();
+  }
   await search.fill('풀등');
   await expect(page.locator('#rbContent')).toContainText('풀등');
   await expect.poll(() => illustrations(page).count()).toBeGreaterThan(0);
@@ -129,13 +139,51 @@ test('상단 롤북을 여는 동안 이동과 물때 시간이 멈추고, Escap
   }
 });
 
-test('9개 장의 설명 그림 27개가 서로 다르고 대체 설명과 실제 화소를 가진다', async ({ page }, info) => {
+test('출항 전후 통합 검색에서 김포 롤북의 해당 카드로 이동하고 읽는 동안 시간이 멈춘다', async ({ page }) => {
+  await page.goto('/');
+
+  const openFromSearch = async (trigger: string) => {
+    await page.locator(trigger).click();
+    await expect(page.locator('#globalSearch')).toBeVisible();
+    await page.locator('#searchInput').fill('형제섬');
+    const result = page.locator('#searchResults button[data-kind="rollbook"][data-id="gimpo-journal"]');
+    await expect(result).toHaveCount(1);
+    await result.click();
+    await expect(page.locator('#globalSearch')).toBeHidden();
+    await expect(dialog(page)).toBeVisible();
+    await expect(chapters(page).nth(9)).toHaveAttribute('aria-current', 'true');
+    const card = page.locator('#rbContent article').filter({
+      has: page.locator('img[data-filename="gimpo-journal.webp"]'),
+    });
+    await expect(card).toHaveCount(1);
+    await expect(card).toBeInViewport({ ratio: 0.01 });
+  };
+
+  await openFromSearch('#stSearch');
+  await page.locator('#rbClose').click();
+  await expect(page.locator('#start')).toBeVisible();
+  await expect(page.locator('#stRollbook')).toBeFocused();
+
+  await page.waitForFunction(() => (window.__iiv as RollbookProbe | undefined)?.ready === true);
+  await page.locator('#go').click();
+  await expect(page.locator('#start')).toBeHidden();
+  await openFromSearch('#bSearch');
+  const time = () => page.evaluate(() => (window.__iiv as unknown as RollbookProbe).clock.t);
+  const before = await time();
+  await page.waitForTimeout(350);
+  expect(await time()).toBeCloseTo(before, 7);
+  await page.keyboard.press('Escape');
+  await expectClosed(page, '#bRollbook');
+  await expect.poll(time).toBeGreaterThan(before);
+});
+
+test('10개 장의 설명 그림 30개가 서로 다르고 대체 설명과 실제 화소를 가진다', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', '같은 이미지 묶음은 한 번만 전수 검사');
   test.setTimeout(120_000);
   await page.goto('/');
   await openBook(page, '#stRollbook');
   const images = new Set<string>();
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 10; i++) {
     await chapters(page).nth(i).click();
     await expect(chapters(page).nth(i)).toHaveAttribute('aria-current', 'true');
     await expect(illustrations(page)).toHaveCount(3);
@@ -158,7 +206,7 @@ test('9개 장의 설명 그림 27개가 서로 다르고 대체 설명과 실�
       images.add(details.filename);
     }
   }
-  expect(images.size).toBe(27);
+  expect(images.size).toBe(30);
 });
 
 test('WebGL을 사용할 수 없어도 출항 전 그림 롤북은 열린다', async ({ page }, info) => {
