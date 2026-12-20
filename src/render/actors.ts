@@ -188,6 +188,9 @@ export class Actors {
     this.walker?.update(dt, this.person.position, this.person.visible, depth, this.calm);
   }
 
+  /** 아직 모델이 없으면 빈 이름을 돌려준다. */
+  get personClip(): string { return this.walker?.clip ?? ''; }
+
   poseForPhoto(): void {
     if (this.person.visible) this.walker?.raiseCamera();
   }

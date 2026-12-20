@@ -1,5 +1,5 @@
 /**
- * 조작 입력: 키보드(W A S D·방향키), 화면 조이스틱(#stick), 화면 끌어 둘러보기.
+ * 조작 입력: 키보드(W A S D·방향키·Shift), 화면 조이스틱(#stick), 달리기 단추, 화면 끌어 둘러보기.
  * 키는 글자가 아니라 자판 위치(e.code)로 읽는다. 한글 입력 상태에서도 W A S D가 먹는다.
  */
 import { clampPitch } from './camera';
@@ -13,6 +13,7 @@ const UP = ['KeyW', 'ArrowUp'];
 const DOWN = ['KeyS', 'ArrowDown'];
 const RIGHT = ['KeyD', 'ArrowRight'];
 const LEFT = ['KeyA', 'ArrowLeft'];
+const RUN = ['ShiftLeft', 'ShiftRight'];
 
 const clamp1 = (v: number) => Math.max(-1, Math.min(1, v));
 
@@ -94,6 +95,11 @@ export class PlayInput {
   leverHooks?: LeverHooks;
   private lockedNow = true;
   private sheetNow = false;
+  private runBlockedNow = false;
+  private toggleRun = false;
+  private runHeld = false;
+  private runLatch = false;
+  private rid: number | null = null;
   private sid: number | null = null;
   private sc0 = { x: 0, y: 0 };
   private stickR = STICK_BASE_R;
@@ -104,10 +110,12 @@ export class PlayInput {
     private readonly canvas: HTMLElement,
     private readonly stickEl: HTMLElement | null,
     private readonly knobEl: HTMLElement | null,
+    private readonly runEl: HTMLElement | null = null,
   ) {
     this.wireKeys();
     this.wireStick();
     this.wireDrag();
+    this.wireRun();
   }
 
   /** true면 키·조이스틱·끌기를 모두 무시한다(시작 화면, 놓침 화면, 사진기 등). 잠기는 순간 눌려 있던 것을 모두 놓는다. */
@@ -137,8 +145,62 @@ export class PlayInput {
     return this.lockedNow || this.sheetNow;
   }
 
-  /** 눌려 있던 키, 조이스틱, 끌기를 모두 놓는다(창이 가려지거나 입력이 잠길 때) */
+  /** 사진처럼 F·Esc는 받아야 하지만 이동하면 안 되는 화면에도 달리기를 차단한다. */
+  get runBlocked(): boolean {
+    return this.runBlockedNow;
+  }
+  set runBlocked(v: boolean) {
+    if (v && !this.runBlockedNow) this.releaseAll();
+    this.runBlockedNow = v;
+  }
+
+  get runToggle(): boolean {
+    return this.toggleRun;
+  }
+  set runToggle(v: boolean) {
+    if (this.toggleRun === v) return;
+    this.toggleRun = v;
+    this.resetRun();
+  }
+
+  /** 켜고 끄기 설정의 실제 선택. 일시 잠금 중에도 선택은 기억한다. */
+  get runLatched(): boolean {
+    return this.runLatch;
+  }
+
+  private get runUnavailable(): boolean {
+    return this.blocked || this.runBlockedNow || (typeof document !== 'undefined' && document.hidden);
+  }
+
+  /** 지금 유효한 달리기 요청. */
+  get running(): boolean {
+    return !this.runUnavailable &&
+      (this.runToggle ? this.runLatch : this.runHeld || RUN.some(k => this.keys.has(k)));
+  }
+
+  /** 승하선, 다시 시작, 설정 방식 변경 시 실행 중 선택만 끄고 이동 방향은 보존한다. */
+  resetRun(): void {
+    this.runLatch = false;
+    for (const k of RUN) this.keys.delete(k);
+    this.releaseRunPointer();
+  }
+
+  private releaseRunPointer(): void {
+    const id = this.rid;
+    this.rid = null;
+    this.runHeld = false;
+    if (id !== null && this.runEl) {
+      try {
+        if (this.runEl.hasPointerCapture(id)) this.runEl.releasePointerCapture(id);
+      } catch {
+        /* 캡처가 없거나 이미 해제됐다면 입력 상태 정리로 충분하다. */
+      }
+    }
+  }
+
+  /** 눌려 있던 키, 조이스틱, 끌기를 모두 놓는다. 켜 둔 달리기는 그대로 기억한다. */
   releaseAll(): void {
+    this.releaseRunPointer();
     this.keys.clear();
     this.stick = { x: 0, y: 0 };
     this.sid = null;
@@ -151,6 +213,7 @@ export class PlayInput {
   dispose(): void {
     this.ac.abort();
     this.releaseAll();
+    this.runLatch = false;
   }
 
   /** 지금 조작 입력(잠겨 있으면 0) */
@@ -179,6 +242,13 @@ export class PlayInput {
           if (e.code === 'KeyJ') this.handlers.journal?.();
           else if (e.code === 'KeyC') this.handlers.card?.();
           else if (e.code === 'KeyM') this.handlers.map?.();
+          return;
+        }
+        if (RUN.includes(e.code)) {
+          // 잠금이 해제되거나 설정을 바꿔도 길게 누른 Shift가 새 누름이 되지 않게 한다.
+          if (this.runUnavailable || e.repeat || this.keys.has(e.code)) return;
+          this.keys.add(e.code);
+          if (this.runToggle) this.runLatch = !this.runLatch;
           return;
         }
         if (e.code.startsWith('Arrow')) e.preventDefault();
@@ -215,6 +285,11 @@ export class PlayInput {
     );
     addEventListener('keyup', (e) => this.keys.delete(e.code), { signal });
     addEventListener('blur', () => this.releaseAll(), { signal });
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) this.releaseAll();
+      }, { signal });
+    }
   }
 
   private moveStick(e: PointerEvent): void {
@@ -256,6 +331,36 @@ export class PlayInput {
       if (this.knobEl) this.knobEl.style.transform = '';
     };
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(type, end as EventListener, { signal });
+  }
+
+  /** 조이스틱·둘러보기와 다른 손가락을 받는 달리기 단추. */
+  private wireRun(): void {
+    const el = this.runEl;
+    if (!el) return;
+    const signal = this.ac.signal;
+    el.addEventListener('pointerdown', (e) => {
+      if (this.runUnavailable || this.rid !== null || e.button > 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.rid = e.pointerId;
+      capture(el, e.pointerId);
+      if (this.runToggle) this.runLatch = !this.runLatch;
+      else this.runHeld = true;
+    }, { signal });
+    const end = (e: PointerEvent) => {
+      if (e.pointerId === this.rid) this.releaseRunPointer();
+    };
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      el.addEventListener(type, end as EventListener, { signal });
+    }
+    // 포인터 캡처를 못 하는 환경에서도 단추 밖 해제를 놓치지 않는다.
+    addEventListener('pointerup', end, { capture: true, signal });
+    addEventListener('pointercancel', end, { capture: true, signal });
+    el.addEventListener('click', e => {
+      // 키보드·화면 읽기 활성화만 여기서 받는다. 포인터 클릭은 이미 처리했다.
+      if (e.detail === 0 && this.runToggle && !this.runUnavailable) this.runLatch = !this.runLatch;
+    }, { signal });
+    el.addEventListener('contextmenu', e => e.preventDefault(), { signal });
   }
 
   private wireDrag(): void {

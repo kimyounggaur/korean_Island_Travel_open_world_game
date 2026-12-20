@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 type Iiv = {
   ready: boolean;
   audio: { ready: boolean; enabled: boolean; masterGain: number; tone: (f: number[]) => void; shutter: () => void };
-  settings: { value: { comp: number; sound: boolean; calm: boolean; perf: boolean; bigText: boolean; miniMap: boolean; lever: boolean; camFollow: boolean } };
+  settings: { value: { comp: number; sound: boolean; calm: boolean; perf: boolean; bigText: boolean; miniMap: boolean; lever: boolean; camFollow: boolean; runToggle: boolean } };
   clock: { t: number; comp: number };
   calmState: () => { uCalm: number; actors: boolean };
   boatRot: () => number[];
@@ -246,7 +246,7 @@ test('설정 화면: 소리·흔들림 줄이기·화면이 몸 따라 돌기·�
   await load(page);
   await start(page);
   await openSheet(page, '#bSettings', '#settings');
-  for (const id of ['tgSound', 'tgCalm', 'tgFollow', 'tgBig', 'tgPerf']) await expect(page.locator(`#${id}`)).toBeVisible();
+  for (const id of ['tgSound', 'tgCalm', 'tgFollow', 'tgRun', 'tgBig', 'tgPerf']) await expect(page.locator(`#${id}`)).toBeVisible();
   await expect(page.locator('#settings')).toContainText('무음 스위치');
   await expect(page.locator('#settings')).toContainText('동작 줄이기');
   await expect(page.getByRole('switch', { name: '화면이 몸 따라 돌기' })).toHaveAttribute('aria-checked', 'true');
@@ -260,6 +260,16 @@ test('설정 화면: 소리·흔들림 줄이기·화면이 몸 따라 돌기·�
   await expect(follow).toHaveAttribute('aria-checked', 'false');
   await follow.press('Enter');
   await expect(follow).toHaveAttribute('aria-checked', 'true');
+  const run = page.getByRole('switch', { name: '달리기 켜고 끄기' });
+  await expect(run).toHaveAttribute('aria-checked', 'false');
+  await expect(page.locator('#settings')).toContainText('Shift나 달리기 단추를 한 번 누르면 계속 달리고, 다시 누르면 걸어요. 누르고 있기 힘들 때 켜 주세요.');
+  await page.keyboard.press('Tab');
+  await expect(run).toBeFocused();
+  await run.press('Space');
+  await expect(run).toHaveAttribute('aria-checked', 'true');
+  expect(await page.evaluate(() => (window.__iiv as unknown as Iiv).settings.value.runToggle)).toBe(true);
+  await run.press('Enter');
+  await expect(run).toHaveAttribute('aria-checked', 'false');
   await expect(page.locator('#saveNote')).toContainText('이 기기 안에만');
   await shot(page, 'settings-sheet');
 });
@@ -347,7 +357,7 @@ test('저장: 시간 압축·성능 보기도 새로 열어도 그대로이고, 
   await page.reload();
   await page.waitForFunction(() => (window.__iiv as Iiv | undefined)?.ready === true);
   const v = await page.evaluate(() => (window.__iiv as unknown as Iiv).settings.value);
-  expect(v).toEqual({ comp: 60, sound: true, calm: false, perf: false, bigText: false, miniMap: true, lever: false, camFollow: true });
+  expect(v).toEqual({ comp: 60, sound: true, calm: false, perf: false, bigText: false, miniMap: true, lever: false, camFollow: true, runToggle: false });
 });
 
 test('저장소를 못 쓰는 기기: 놀이는 되고 설정 화면에 안내가 뜬다', async ({ page }) => {

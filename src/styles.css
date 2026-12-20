@@ -34,6 +34,14 @@ button:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
 #acts{position:absolute;right:max(14px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));display:grid;gap:10px;justify-items:end}
 #act{min-width:112px;height:64px;padding:0 16px;border-radius:18px;background:var(--coral);color:#2a0d02;font:22px/1 "Do Hyeon",sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.3)}
 #act[disabled]{background:rgba(5,34,42,.55);color:rgba(255,248,234,.45);box-shadow:none;border:1px solid var(--line)}
+/* 달리기: 손가락 기기에서 걸을 때만 보이고, 누른 동안(또는 켜 두었을 때) 모래색. */
+.actrow{display:flex;gap:10px;align-items:flex-end}
+#run{display:none;width:64px;height:64px;flex:none;border-radius:50%;background:var(--card);border:1px solid var(--line);color:inherit;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:0;font-size:12px;line-height:1.25;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#run svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#run circle{fill:currentColor;stroke:none}
+.coarse body.playing.walking #run{display:flex}
+#run.on{background:var(--sand);color:#3b2a0b;border-color:transparent}
+@media (max-width:400px) and (orientation:portrait){.actrow{flex-direction:column;align-items:flex-end}}
 #shot,#viewb,#form{height:50px;padding:0 14px;border-radius:14px;background:var(--card);border:1px solid var(--line);font-size:14px;display:inline-flex;align-items:center;gap:8px}
 #shot.obs{background:var(--sand);color:#3b2a0b;border-color:transparent;font-weight:600}
 #shot svg,#viewb svg,#form svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -263,6 +271,7 @@ html[data-big="1"] #pfMsg{font-size:calc(16px*var(--rt))}
 html[data-big="1"] #tide .lab,html[data-big="1"] #tide .meta,html[data-big="1"] #tnext{font-size:calc(12px*var(--rh))}
 html[data-big="1"] #tst{font-size:calc(13px*var(--rh))}
 html[data-big="1"] #shot,html[data-big="1"] #viewb,html[data-big="1"] #form{font-size:calc(14px*var(--rh))}
+html[data-big="1"] #run{font-size:calc(12px*var(--rh))}
 
 /* 흔들림 줄이기: 화면 속 움직임(미끄러지듯 열리는 시트, 말풍선 사라짐 등)도 없앤다 */
 html[data-calm="1"] *,html[data-calm="1"] *::before,html[data-calm="1"] *::after{animation:none!important;transition:none!important}
@@ -450,7 +459,7 @@ html[data-calm="1"] *,html[data-calm="1"] *::before,html[data-calm="1"] *::after
   #acts:has(#form:not([hidden])) #viewb{grid-column:2;grid-row:1}
   #acts:has(#form:not([hidden])) #shot{grid-column:2;grid-row:2}
   #acts:has(#form:not([hidden])) #form{grid-column:1;grid-row:3}
-  #acts:has(#form:not([hidden])) #act{grid-column:2;grid-row:3}
+  #acts:has(#form:not([hidden])) .actrow{grid-column:2;grid-row:3}
 }
 
 /* 레버 조종(L-2): 배에 탄 때만 열리는 속도·선택 칸 카드. 기존 HUD 배치를 유지한다. */
@@ -527,4 +536,32 @@ body:has(.sheet.open) #pierHud,body:has(#finder.on) #pierHud,body:has(#missed.on
   #pierHud #pierMetrics{display:none}
   #pierHud h2{font-size:16px}
   #pierHud .pier-state{font-size:14px}
+}
+
+/* 걸을 때 대이작도 상황 단추가 달리기와 기존 조작을 가리지 않게 빈 화면 영역에 둔다.
+   가로 폰에서는 스틱과 쾌속정·행동 단추 사이, 좁은 세로 폰에서는 스틱 위를 쓴다. */
+.coarse body.playing.walking .ijak-context-btn{max-width:100%;white-space:normal}
+@media (min-height:481px) and (max-width:800px){
+  .coarse body.playing.walking .ijak-context:not([hidden]){
+    left:max(12px,env(safe-area-inset-left));right:calc(max(14px,env(safe-area-inset-right)) + 152px);
+    bottom:max(182px,calc(env(safe-area-inset-bottom) + 166px));max-width:none;max-height:35dvh;
+    transform:none;overflow:auto;overscroll-behavior:contain
+  }
+}
+@media (min-height:481px) and (min-width:801px){
+  .coarse body.playing.walking .ijak-context:not([hidden]){max-width:min(440px,calc(100vw - 480px))}
+}
+@media (max-height:480px) and (min-width:600px){
+  .coarse body.playing.walking .ijak-context:not([hidden]){
+    left:calc(max(14px,env(safe-area-inset-left)) + 134px);right:calc(max(14px,env(safe-area-inset-right)) + 328px);
+    bottom:max(16px,env(safe-area-inset-bottom));max-width:none;max-height:48dvh;
+    transform:none;overflow:auto;overscroll-behavior:contain
+  }
+}
+@media (max-height:480px) and (max-width:599px){
+  .coarse body.playing.walking .ijak-context:not([hidden]){
+    left:max(12px,env(safe-area-inset-left));right:calc(max(14px,env(safe-area-inset-right)) + 210px);
+    bottom:calc(max(16px,env(safe-area-inset-bottom)) + 74px);max-width:none;max-height:calc(100dvh - 220px);
+    transform:none;overflow:auto;overscroll-behavior:contain
+  }
 }

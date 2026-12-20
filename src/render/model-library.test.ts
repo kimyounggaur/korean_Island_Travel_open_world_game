@@ -2,7 +2,9 @@ import { readFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { SIZE_LIMIT_BYTES } from '../../scripts/lib/audit';
-import { detail, MODEL_NAMES } from './model-library';
+import { detail, MODEL_NAMES, WalkerAnimation } from './model-library';
+import * as THREE from 'three';
+import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 
 interface Model {
   asset: { version: string };
@@ -67,12 +69,54 @@ describe('섬항해록 3D 모델', () => {
     if (id === 'coastal_boat') expect(web.nodes.some(n => n.name?.startsWith('Pennant'))).toBe(true);
     if (id === 'traveler') for (const model of [master, web]) {
       expect(model.skins[0].joints.length).toBeGreaterThan(0);
-      expect(model.animations.map(a => a.name).sort()).toEqual(['Camera', 'Idle', 'Wade', 'Walk']);
+      expect(model.animations.map(a => a.name).sort()).toEqual(['Camera', 'Idle', 'Run', 'Wade', 'Walk']);
       for (const clip of model.animations) {
         expect(clip.channels.length).toBeGreaterThan(0);
         expect(clip.samplers.some(s => model.accessors[s.input].count > 1)).toBe(true);
       }
     }
+  });
+
+  it.each(['art/masters/traveler.glb', 'public/models/traveler.glb'])('%s의 Run은 17관절과 29개의 연속된 키로 0.68초 동안 제자리 동작을 만든다', path => {
+    const model = readModel(path);
+    const blob = readFileSync(path);
+    const binaryOffset = 20 + blob.readUInt32LE(12) + 8;
+    const names = model.nodes.map(node => node.name);
+    expect(model.skins).toHaveLength(1);
+    expect(model.skins[0].joints).toHaveLength(17);
+    expect(model.images).toHaveLength(2);
+    expect(model.nodes.filter(n => n.mesh !== undefined).every(n => n.skin === 0)).toBe(true);
+    expect(model.animations.map(a => a.name)).toEqual(['Idle', 'Walk', 'Wade', 'Camera', 'Run']);
+    const run = model.animations.at(-1)!;
+    const tracks = new Set<string>();
+    function floats(index: number, stride: number): number[] {
+      const a = model.accessors[index], v = model.bufferViews[a.bufferView!];
+      expect(a.componentType).toBe(5126);
+      expect(a.count).toBe(29);
+      expect(v.byteLength).toBe(a.count * stride * 4);
+      return Array.from({ length: a.count * stride }, (_, i) => blob.readFloatLE(binaryOffset + (v.byteOffset ?? 0) + i * 4));
+    }
+    for (const { target, sampler } of run.channels) {
+      const track = names[target.node] + '.' + target.path;
+      expect(tracks.has(track)).toBe(false);
+      tracks.add(track);
+      const sample = run.samplers[sampler];
+      expect(sample.interpolation).toBe('LINEAR');
+      const stride = target.path === 'rotation' ? 4 : 3;
+      expect(target.path).toBeOneOf(['rotation', 'translation']);
+      const times = floats(sample.input, 1), values = floats(sample.output, stride);
+      expect(times[0]).toBe(0);
+      expect(times.at(-1)).toBeCloseTo(.68, 6);
+      expect(times.slice(1).every((t, i) => t > times[i])).toBe(true);
+      expect(values.every(Number.isFinite)).toBe(true);
+      for (let j = 0; j < stride; j++) expect(values.at(-stride + j)).toBeCloseTo(values[j], 6);
+      if (target.path === 'rotation') for (let i = 0; i < values.length; i += 4) {
+        expect(Math.hypot(...values.slice(i, i + 4))).toBeCloseTo(1, 5);
+        if (i > 0) expect(values.slice(i, i + 4).reduce((sum, v, j) => sum + v * values[i - 4 + j], 0)).toBeGreaterThanOrEqual(0);
+      }
+      if (track === 'Pelvis.translation') for (let i = 2; i < values.length; i += 3) expect(values[i]).toBeCloseTo(0, 6);
+    }
+    for (const track of ['Pelvis.translation', 'Ribcage.rotation', 'ThighR.rotation', 'ThighL.rotation', 'CalfR.rotation', 'CalfL.rotation', 'ForearmR.rotation', 'ForearmL.rotation', 'FootR.rotation', 'FootL.rotation']) expect(tracks.has(track)).toBe(true);
   });
 
   it.each(['art/masters/coastal_boat.glb', 'public/models/coastal_boat.glb'])('%s는 유일한 마디 이름과 정상적인 2.6초 Transform 클립을 포함한다', path => {
@@ -162,5 +206,73 @@ describe('섬항해록 3D 모델', () => {
     expect([lod(10.6, 0), lod(10.8, 0), lod(9.4, 1), lod(9.2, 1)]).toEqual([0, 1, 1, 0]);
     expect([lod(106, 1), lod(108, 1), lod(94, 2), lod(92, 2)]).toEqual([1, 2, 2, 1]);
     expect([lod(150, 0), lod(1, 2)]).toEqual([2, 0]);
+  });
+});
+
+
+describe('여행자 동작 고르기(달리기 구상 S-7)', () => {
+  function walker(hasRun = true) {
+    const clip = (name: string, duration: number) => new THREE.AnimationClip(name, duration, []);
+    const scene = new THREE.Group();
+    const animations = [clip('Idle', 4), clip('Walk', .8), clip('Wade', 1.2), clip('Camera', 1.1)];
+    if (hasRun) animations.push(clip('Run', .68));
+    const w = new WalkerAnimation({ scene, animations } as GLTF);
+    const p = new THREE.Vector3();
+    w.update(1 / 60, p, true, -1, false);
+    const advance = (speed: number, n: number, dt = 1 / 60, depth = -1, calm = false) => {
+      for (let i = 0; i < n; i++) {
+        p.x += speed * dt;
+        w.update(dt, p, true, depth, calm);
+      }
+      return w.clip;
+    };
+    return { w, p, advance };
+  }
+
+  it('2.8m/s는 Walk, 5.6m/s는 Run, 수심 0.15m 초과에서는 Wade', () => {
+    const { w, advance } = walker();
+    expect(advance(2.8, 10)).toBe('Walk');
+    expect(advance(5.6, 10)).toBe('Run');
+    expect(advance(5.6, 5, 1 / 60, .15)).toBe('Run');
+    expect(advance(5.6, 5, 1 / 60, .2)).toBe('Wade');
+    w.dispose();
+  });
+
+  it('0.2초에 한 번 그려도 달리기를 정상 이동으로 판단한다', () => {
+    const { w, advance } = walker();
+    expect(advance(5.6, 5, .2)).toBe('Run');
+    w.dispose();
+  });
+
+  it('4.2m/s 둘레 ±0.2m/s에서 동작을 유지하고 경계를 넘으면 바꾼다', () => {
+    const { w, advance } = walker();
+    expect(advance(4.3, 5)).toBe('Walk');
+    expect(advance(4.5, 5)).toBe('Run');
+    expect(advance(4.1, 5)).toBe('Run');
+    expect(advance(3.9, 5)).toBe('Walk');
+    w.dispose();
+  });
+
+  it('순간 이동과 다시 보이는 첫 프레임은 정지로 판단한다', () => {
+    const { w, p, advance } = walker();
+    expect(advance(5.6, 10)).toBe('Run');
+    p.x += 30;
+    w.update(1 / 60, p, true, -1, false);
+    expect(w.clip).toBe('Idle');
+    w.update(1 / 60, p, false, -1, false);
+    p.x += .1;
+    w.update(1 / 60, p, true, -1, false);
+    expect(w.clip).toBe('Idle');
+    w.dispose();
+  });
+
+  it('구형 모델은 Run 없이도 Walk로 재생하고 정지 중 촬영은 Camera를 유지한다', () => {
+    const { w, advance } = walker(false);
+    expect(advance(5.6, 10)).toBe('Walk');
+    expect(advance(0, 1, 1 / 60, -1, true)).toBe('Idle');
+    w.raiseCamera();
+    expect(advance(0, 10)).toBe('Camera');
+    expect(advance(2.8, 1)).toBe('Walk');
+    w.dispose();
   });
 });

@@ -6,6 +6,8 @@
 import { FORM_T, HUD_T } from './texts';
 export class PlayHud {
   private readonly act = document.getElementById('act') as HTMLButtonElement;
+  private readonly run = document.getElementById('run') as HTMLButtonElement;
+  private runToggle = false;
   private readonly viewl = document.getElementById('viewl') as HTMLElement;
   private readonly shot = document.getElementById('shot') as HTMLButtonElement;
   private readonly form = document.getElementById('form') as HTMLButtonElement;
@@ -26,11 +28,32 @@ export class PlayHud {
   /** 시작 화면이 닫힌 뒤에만 조작 버튼을 보인다 */
   setPlaying(on: boolean): void {
     document.body.classList.toggle('playing', on);
+    if (!on) this.setRun(false, false);
+  }
+
+  /** 요청 중에는 단추를 밝히고, 토글 방식의 눌림은 저장하지 않는 실제 켜 둔 상태를 나타낸다. */
+  setRun(walking: boolean, on: boolean, latched = on): void {
+    const body = document.body.classList;
+    if (body.contains('walking') !== walking) body.toggle('walking', walking);
+    const active = walking && on;
+    if (this.run.classList.contains('on') !== active) this.run.classList.toggle('on', active);
+    if (this.runToggle) {
+      const pressed = String(latched);
+      if (this.run.getAttribute('aria-pressed') !== pressed) this.run.setAttribute('aria-pressed', pressed);
+    }
+  }
+
+  setRunMode(toggle: boolean): void {
+    this.runToggle = toggle;
+    const name = toggle ? HUD_T.runToggle : HUD_T.runHold;
+    if (this.run.getAttribute('aria-label') !== name) this.run.setAttribute('aria-label', name);
+    if (toggle && !this.run.hasAttribute('aria-pressed')) this.run.setAttribute('aria-pressed', 'false');
+    else if (!toggle && this.run.hasAttribute('aria-pressed')) this.run.removeAttribute('aria-pressed');
   }
 
   setAct(label: string, enabled: boolean): void {
     if (this.act.textContent !== label) this.act.textContent = label;
-    this.act.disabled = !enabled;
+    if (this.act.disabled === enabled) this.act.disabled = !enabled;
   }
 
   setView(high: boolean): void {

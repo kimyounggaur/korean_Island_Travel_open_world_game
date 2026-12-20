@@ -195,7 +195,8 @@ export class Trails {
     } else if (dt > 0 && distance > .001) {
       if (walking && !structuralSupport) {
         const depth = tide - heightAt(p.x, p.z);
-        const stepLength = depth > WALK.wadeDepth ? WALK.wadeSpeed * .6 : WALK.speed * .4;
+        const fast = distance / dt > (WALK.speed + WALK.runSpeed) / 2;
+        const stepLength = depth > WALK.wadeDepth ? WALK.wadeSpeed * .6 : fast ? WALK.runSpeed * WALK.runCycle / 2 : WALK.speed * .4;
         this.stepPhase += distance / stepLength;
         if (this.stepPhase >= 1) {
           this.stepPhase %= 1;

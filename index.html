@@ -56,9 +56,12 @@
     <button id="viewb" type="button" aria-label="시점 바꾸기"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span id="viewl">높이 보기</span></button>
     <button id="shot" type="button"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span id="shotl">사진</span></button>
     <button id="form" type="button" hidden aria-label="쾌속정으로 바꾸기" aria-describedby="formReason"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17l-3 4H7zM12 5v7M12 5l5 5M9 16l-2 3M15 16l2 3M4 19h16"/></svg><span id="forml">쾌속정</span><span id="formReason" hidden></span></button>
-    <button id="act" type="button" disabled>배 타는 중</button>
+    <div class="actrow">
+      <button id="run" type="button" aria-label="달리기(누르는 동안)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="15.5" cy="4.5" r="2.2"/><path d="M8 21l3-6 3 2v4M6 11l3.5-3 4.5 1 2.5 3.5 3 1M13 15l-1.5-6"/></svg><span>달리기</span></button>
+      <button id="act" type="button" disabled>배 타는 중</button>
+    </div>
   </div>
-  <div id="keys" class="card">W A S D·방향키 이동 · E 내리기/오르기 · F 사진 · J 항해록 · M 해도 · C 섬 카드 · V 시점 · 화면 끌기 둘러보기</div>
+  <div id="keys" class="card">W A S D·방향키 이동 · Shift 달리기 · E 내리기/오르기 · F 사진 · J 항해록 · M 해도 · C 섬 카드 · V 시점 · 화면 끌기 둘러보기</div>
 </div>
 
 <div id="finder" class="overlay" aria-label="관측 사진 찍기">
@@ -238,6 +241,8 @@
   <p id="calmNote" class="small"></p>
   <div class="row"><span>화면이 몸 따라 돌기</span><button class="tg" id="tgFollow" type="button" role="switch" aria-checked="true" aria-label="화면이 몸 따라 돌기"></button></div>
   <p class="small">걸을 때 화면이 몸 뒤로 천천히 따라 돌고, 끌어서 돌려 둔 화면은 다시 움직이면 뒤로 돌아와요. 흔들림 줄이기를 켜면 더 천천히 돌아요.</p>
+  <div class="row"><span>달리기 켜고 끄기</span><button class="tg" id="tgRun" type="button" role="switch" aria-checked="false" aria-label="달리기 켜고 끄기" aria-describedby="runToggleNote"></button></div>
+  <p id="runToggleNote" class="small">Shift나 달리기 단추를 한 번 누르면 계속 달리고, 다시 누르면 걸어요. 누르고 있기 힘들 때 켜 주세요.</p>
   <div class="row"><span>글자 크게</span><button class="tg" id="tgBig" type="button" role="switch" aria-checked="false" aria-label="글자 크게"></button></div>
   <p class="small">안내, 설정, 항해록의 글자를 크게 보여 줘요.</p>
   <div class="row"><span>작은 해도 보기</span><button class="tg" id="tgMini" type="button" role="switch" aria-checked="true" aria-label="작은 해도 보기"></button></div>

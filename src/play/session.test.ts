@@ -3,7 +3,7 @@ import { PROTOTYPE_MODEL, level } from '../tide';
 import { StampBook } from '../journal/stamps';
 import { GameClock } from './clock';
 import { PlaySession, ROAD_NEAR, STAMP, STRUCT_NEAR_R, type PlayConfig, type PlayEvents } from './session';
-import { BOAT_T, WALK_T } from '../ui/texts';
+import { BOAT_T, HUD_T, WALK_T } from '../ui/texts';
 
 const SIZE = 2500;
 const BAR = { x: -72.5, z: 272.5, crest: -2 };
@@ -152,14 +152,19 @@ describe('행동(밀어내기·내리기·오르기)과 건너뛰기 가드', ()
     // force land directly via non-push state
     s.boat.push = null;
     s.boat.grounded = false;
+    s.runMix = .8;
     expect(s.doAct()).toBe('land');
     expect(s.mode).toBe('walk');
+    expect(s.runMix).toBe(0);
     // 인공적으로 push/grounded 잔여 상태 주입 후 board 시 정리 확인
     s.boat.push = { x0: 0, z0: 0, x1: 50, z1: 50, k: 0.3 };
     s.boat.grounded = true;
     s.pl.x = 5; // x=10에서 5m -> nearWater true
+    s.runMix = .8;
     expect(s.doAct()).toBe('board');
     expect(s.mode).toBe('boat');
+    expect(s.runMix).toBe(0);
+    expect(s.running).toBe(false);
     expect(s.boat.push).toBeNull();
     expect(s.boat.grounded).toBe(false);
   });
@@ -620,5 +625,137 @@ describe('하선 속도 읽기 전용 판정', () => {
     const before = snapshot();
     for (let i = 0; i < 10; i++) expect(s.tooFastToLand()).toBe(true);
     expect(snapshot()).toEqual(before);
+  });
+});
+
+
+describe('달리기 세션', () => {
+  const idle = { x: 0, y: 0 };
+  const forward = { x: 0, y: 1 };
+  const origin = { x: 0, z: 0, h: 0 };
+  function build(depth = -1, gate?: PlayConfig['gate']) {
+    let wet = depth;
+    const clock = new GameClock(0, 0);
+    const toasts: string[] = [];
+    const s = new PlaySession({
+      model: { z0: 0, terms: [] }, clock, size: 2000, bar: null,
+      heightAt: () => -wet, stamps: new StampBook(), gate,
+      events: { toast: m => toasts.push(m), tone() {}, warn() {}, missed() {} },
+    });
+    s.reset(origin);
+    const walk = () => { s.mode = 'walk'; };
+    return { s, walk, toasts, setDepth: (depth: number) => { wet = depth; } };
+  }
+  function forSecond(s: PlaySession, run = false, inp = forward) {
+    const start = { ...s.pl };
+    for (let i = 0; i < 60; i++) s.update(1 / 60, inp, 0, run);
+    return Math.hypot(s.pl.x - start.x, s.pl.z - start.z);
+  }
+
+  it('걸음 2.8m, 가속 첫 1초 약 5.27m, 정속 5.6m, Shift만 놓으면 계속 같은 방향으로 걷는다', () => {
+    const { s, walk } = build();
+    walk();
+    expect(forSecond(s)).toBeCloseTo(2.8);
+    expect(forSecond(s, true)).toBeGreaterThan(5.2);
+    expect(s.pl.z - 2.8).toBeLessThan(5.35);
+    expect(forSecond(s, true)).toBeCloseTo(5.6);
+    for (let i = 0; i < 15; i++) {
+      const before = s.pl.z;
+      s.update(1 / 60, forward, 0, false);
+      expect(s.pl.z).toBeGreaterThan(before);
+    }
+    expect(s.runMix).toBeCloseTo(0);
+    expect(forSecond(s)).toBeCloseTo(2.8);
+  });
+
+  it('젖은 땅에서는 즉시 1.3m/s로 제한하고 안내는 일반 재시작과 배에서 재시작을 합쳐도 한 번이다', () => {
+    const { s, walk, toasts, setDepth } = build();
+    walk();
+    forSecond(s, true);
+    setDepth(.2);
+    const before = s.pl.z;
+    s.update(.05, forward, 0, true);
+    expect(s.pl.z - before).toBeCloseTo(1.3 * .05);
+    expect(s.runMix).toBeCloseTo(.8);
+    expect(forSecond(s, true)).toBeCloseTo(1.3);
+    expect(s.runMix).toBeCloseTo(0);
+    s.reset(origin);
+    walk();
+    expect(forSecond(s, true)).toBeCloseTo(1.3);
+    s.restartFromBoat();
+    walk();
+    expect(forSecond(s, true)).toBeCloseTo(1.3);
+    expect(toasts.filter(t => t === WALK_T.noRunWet)).toEqual(['물이 찬 곳에서는 달릴 수 없어요.']);
+  });
+
+  it('Shift로 서 있는 동안에는 미리 가속하지 않고 실제 이동의 섞기 값이 절반보다 커야 달리는 중이라고 표시한다', () => {
+    const { s, walk } = build();
+    walk();
+    expect(forSecond(s, true, idle)).toBe(0);
+    expect(s.runMix).toBe(0);
+    expect(s.actLabel(null)).toBe(HUD_T.actWalk);
+    s.update(.125, forward, 0, true);
+    expect(s.runMix).toBe(.5);
+    expect(s.actLabel(null)).toBe(HUD_T.actWalk);
+    s.update(.05, forward, 0, true);
+    expect(s.running).toBe(true);
+    expect(s.actLabel(null)).toBe(HUD_T.actRun);
+    expect(s.actLabel('board')).not.toBe(HUD_T.actRun);
+    s.update(0, forward, 0, true);
+    expect(s.running).toBe(false);
+    s.update(.05, idle, 0, true);
+    expect(s.running).toBe(false);
+  });
+
+  it('다시 시작하면 섞기가 0이고 배에서는 달리기 입력이 기존 가속·조향을 바꾸지 않는다', () => {
+    const { s, walk, setDepth } = build();
+    walk();
+    forSecond(s, true);
+    expect(s.runMix).toBeCloseTo(1);
+    s.restartFromBoat();
+    expect(s.runMix).toBe(0);
+    expect(s.running).toBe(false);
+    s.reset(origin);
+    walk();
+    forSecond(s, true);
+    s.reset(origin);
+    expect(s.runMix).toBe(0);
+    setDepth(10);
+    const other = build(10).s;
+    for (let i = 0; i < 60; i++) {
+      const inp = { x: .3, y: 1 };
+      s.update(1 / 60, inp, 0, true);
+      other.update(1 / 60, inp, 0, false);
+    }
+    expect(s.boat).toEqual(other.boat);
+    expect(s.running).toBe(false);
+    expect(s.runMix).toBe(0);
+  });
+
+  it('행동 잠금과 걷기 문은 달리기를 막고 충돌 뒤 달리는 중으로 표시하지 않는다', () => {
+    const { s, walk } = build(-1, (_x0, _z0, _x1, z1) => z1 > 2 ? 'wall' : 'ok');
+    walk();
+    forSecond(s, true);
+    expect(s.pl.z).toBeLessThanOrEqual(2);
+    expect(s.runMix).toBeCloseTo(1);
+    expect(s.actLabel(null)).toBe(HUD_T.actWalk);
+    s.uiLock = true;
+    const before = { ...s.pl };
+    forSecond(s, true, { x: 0, y: -1 });
+    expect(s.pl).toEqual(before);
+    expect(s.runMix).toBeCloseTo(0);
+    s.uiLock = false;
+    expect(forSecond(s, true, { x: 0, y: -1 })).toBeGreaterThan(5.2);
+  });
+
+  it('젖은 땅에서 진입 제한 안내가 먼저 나오고 이후 안전한 이동 중 달리기 안내를 표시한다', () => {
+    let blocked = true;
+    const { s, walk, toasts } = build(.2, () => blocked ? 'edge' : 'ok');
+    walk();
+    forSecond(s, true);
+    expect(toasts).toEqual([WALK_T.bwEdge]);
+    blocked = false;
+    for (let i = 0; i < 3; i++) forSecond(s, true);
+    expect(toasts).toEqual([WALK_T.bwEdge, WALK_T.noRunWet]);
   });
 });

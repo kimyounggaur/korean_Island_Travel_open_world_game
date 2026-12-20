@@ -7,7 +7,7 @@ import { level, nextExtreme, rate, type TideModel } from '../tide';
 import type { StampBook } from '../journal/stamps';
 import type { GameClock } from './clock';
 import { BOAT, DRAFT, DRY_DEPTH, MSG as BOAT_MSG, findDeep, findDry, isGrounded, nearWater, newBoat, stepBoat, type BoatState, type DepthFn } from './boat';
-import { MSG as WALK_MSG, WALK, isMissed, moveVector, skipBlocked, stepWalk, warnHtml, warnInfo, type Walker } from './walk';
+import { MSG as WALK_MSG, WALK, isMissed, moveVector, rampRun, skipBlocked, stepWalk, warnHtml, warnInfo, type Walker } from './walk';
 import { ACT_T, HUD_T, STAMP_T, PIER_T } from '../ui/texts';
 import { FORM, advanceForm, canStart, formMix, newForm, probeAhead, type FormBeat, type FormDecision, type FormGuards, type FormReason, type FormSample, type FormState } from './form';
 import { type Berth, type PierSite, type Pose, PIER, boatPoints, pierContains, segmentPierBlocked } from '../world/pier-plan';
@@ -120,6 +120,13 @@ export class PlaySession {
   readonly pl: Walker = { x: 0, z: 0, yaw: 0 };
   /** 사람이 바라보는 방향(라디안, 마지막으로 걸은 방향) */
   plAngle = 0;
+  /** 달리기 섞기(0=걷기, 1=달리기). 실제 이동 없이 미리 올리지 않는다. */
+  runMix = 0;
+  private walkedNow = false;
+  /** 같은 놀이 세션에서 다시 시작해도 알림은 한 번만 띄운다. */
+  private wetRunTold = false;
+  /** 물때 전환 안내가 뜨면 먼저 읽을 수 있도록 기다린다. */
+  private tideNoticeT = 0;
   missedOpen = false;
   /** 사진기·항해록 같은 다른 화면이 열려 있으면 true: 행동 버튼이 잠긴다 */
   uiLock = false;
@@ -369,6 +376,11 @@ export class PlaySession {
     }
   }
 
+  private resetRunMotion(): void {
+    this.runMix = 0;
+    this.walkedNow = false;
+  }
+
   /** 처음 자리로: 배를 시작 자리에 놓고 타는 중으로 되돌린다 */
   reset(start: Start): void {
     this.resetForm();
@@ -382,6 +394,8 @@ export class PlaySession {
     this.pl.yaw = start.h;
     this.plAngle = start.h;
     this.mode = 'boat';
+    this.resetRunMotion();
+    this.tideNoticeT = 0;
     this.setMissed(false);
     this.clearWarn();
     this.shallowT = this.slowT = this.warnT = 0;
@@ -403,7 +417,10 @@ export class PlaySession {
   private setMissed(open: boolean): void {
     if (this.missedOpen === open) return;
     this.missedOpen = open;
-    if (open) this.resetForm();
+    if (open) {
+      this.resetForm();
+      this.resetRunMotion();
+    }
     this.cfg.events.missed(open);
   }
 
@@ -429,18 +446,23 @@ export class PlaySession {
     return Math.hypot(p.x - r.x, p.z - r.z);
   }
 
-  /** 매 프레임. inp는 조작 입력(−1~1), moveYaw는 걷기 조작 기준이 pl.yaw에서 돈 각도 */
-  update(dt: number, inp: { x: number; y: number }, moveYaw: number): void {
+  /** 매 프레임. run은 달리기 요청이며 배 조작에는 영향을 주지 않는다. */
+  update(dt: number, inp: { x: number; y: number }, moveYaw: number, run = false): void {
     if (this.cfg.pier && dt > 0.05) {
       const n = Math.ceil(dt / 0.05);
-      for (let i = 0; i < n; i++) this.update(dt / n, inp, moveYaw);
+      for (let i = 0; i < n; i++) this.update(dt / n, inp, moveYaw, run);
       return;
     }
     const ev = this.cfg.events;
+    this.walkedNow = false;
+    this.tideNoticeT -= dt;
     this.refresh();
     const active = !this.cfg.clock.skipping && !this.missedOpen;
     if (Number.isNaN(this.lastRt)) this.lastRt = this.rt;
-    if (this.lastRt < 0 && this.rt >= 0 && active && (this.mode === 'walk' || this.barDist() < this.cfg.size * 0.32)) ev.toast(WALK_MSG.tideTurned);
+    if (this.lastRt < 0 && this.rt >= 0 && active && (this.mode === 'walk' || this.barDist() < this.cfg.size * 0.32)) {
+      ev.toast(WALK_MSG.tideTurned);
+      this.tideNoticeT = 3.2;
+    }
     this.lastRt = this.rt;
     this.shallowT -= dt;
     this.slowT -= dt;
@@ -449,6 +471,7 @@ export class PlaySession {
 
     this.lastApproachSpeed = null;
     if (this.mode === 'boat') {
+      this.resetRunMotion();
       const b = this.boat;
       const from = { x: b.x, z: b.z, h: b.h };
       const wasPushing = !!b.push;
@@ -505,7 +528,12 @@ export class PlaySession {
           nextSupport = resolveWalkSupport(this.cfg.pier!.sites, this.cfg.pier!.terrainSurface, previous, { x: x0, z: z0 }, to);
           return nextSupport ? this.lv - nextSupport.y : Infinity;
         } : this.depthAt;
-        const r = stepWalk(this.pl, moveVector(this.pl.yaw + moveYaw, inp), dt, walkDepth);
+        const mv = this.uiLock ? null : moveVector(this.pl.yaw + moveYaw, inp);
+        // 상판과 경사로는 발밑 보행면 높이로 판정한다(아래 바다는 무관).
+        const wet = walkDepth(x0, z0) > WALK.wadeDepth;
+        const wantsRun = run && mv !== null;
+        this.runMix = rampRun(this.runMix, wantsRun && !wet, dt);
+        const r = stepWalk(this.pl, mv, dt, walkDepth, this.runMix);
         if (!Number.isNaN(r.angle)) this.plAngle = r.angle;
         // 걷기 문: 막히면 걷기 전 자리로 되돌린다(walk.ts는 그대로 둔다). 'wall'은 까닭을 알리지 않는다
         const gate = r.moved ? (this.cfg.gate?.(x0, z0, this.pl.x, this.pl.z) ?? 'ok') : 'ok';
@@ -514,11 +542,20 @@ export class PlaySession {
           this.pl.z = z0;
           this.support = previous;
         } else if (r.moved) this.support = nextSupport;
+        this.walkedNow = r.moved && gate === 'ok' && (this.pl.x !== x0 || this.pl.z !== z0);
         const why = gate === 'edge' ? WALK_MSG.bwEdge : gate === 'armor' ? WALK_MSG.bwArmor : r.blocked ? WALK_MSG.tooDeep : null;
         if (why && this.slowT <= 0) {
           ev.toast(why);
           this.slowT = 3;
         }
+        // 안전·충돌 알림이 우선한다. 물에 찬 보행면에서 유효 입력 중일 때 세션당 한 번 안내한다.
+        if (wantsRun && wet && !this.wetRunTold && !why && this.slowT <= 0 && this.tideNoticeT <= 0 &&
+            !isMissed(this.walkDepthAt(this.pl.x, this.pl.z))) {
+          this.wetRunTold = true;
+          ev.toast(WALK_MSG.noRunWet);
+        }
+      } else {
+        this.runMix = rampRun(this.runMix, false, dt);
       }
       this.checkMissed();
       this.checkWarn(dt);
@@ -668,7 +705,12 @@ export class PlaySession {
     if (k === 'land' && this.preferredBerth) return PIER_T.land;
     if (k === 'board' && this.mooring) return PIER_T.board;
     if (k) return ACT_LABEL[k];
-    return this.mode === 'boat' ? HUD_T.actBoat : HUD_T.actWalk;
+    return this.mode === 'boat' ? HUD_T.actBoat : this.running ? HUD_T.actRun : HUD_T.actWalk;
+  }
+
+  /** 달리기를 요청했다는 뜻이 아니라 실제로 이동했고 섞기 값이 절반을 넘었다는 뜻이다. */
+  get running(): boolean {
+    return this.mode === 'walk' && this.walkedNow && this.runMix > 0.5;
   }
 
   /** 행동을 한다. 표시 시점과 달라진 대상은 새로 확인할 때까지 실행하지 않는다. */
@@ -694,6 +736,7 @@ export class PlaySession {
       this.pl.yaw = b.h;
       this.plAngle = b.h;
       this.mode = 'walk';
+      this.resetRunMotion();
       this.resetForm();
       this.support = null;
       // 물이 더 빠져도 뜰 수 있는 깊은 쪽에 닻을 내린다
@@ -737,6 +780,7 @@ export class PlaySession {
       b.v = 0;
       b.anchored = false;
       this.mode = 'boat';
+      this.resetRunMotion();
       this.resetForm();
       this.support = null;
       this.clearWarn();
@@ -796,6 +840,7 @@ export class PlaySession {
       events.toast(PIER_T.boarded, 4);
       events.tone([523, 392], 0.14);
     } else return null;
+    this.resetRunMotion();
     this.transferT = 0.18;
     this.shownAct = null;
     return target.kind;
@@ -872,6 +917,7 @@ export class PlaySession {
     this.setMissed(false);
     this.clearWarn();
     this.mode = 'boat';
+    this.resetRunMotion();
     this.boat.push = null;
     this.boat.grounded = false;
     this.boat.anchored = false;

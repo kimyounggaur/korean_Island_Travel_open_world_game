@@ -142,7 +142,7 @@ describe('항구 모델 4종(F-3)', () => {
     expect(near).toBeLessThanOrEqual(3480);
   });
 
-  it('기록장(art/manifest.json)이 16종을 모두 담고 파일의 해시가 그대로다(기존 12종이 바뀌지 않았다)', () => {
+  it('기록장(art/manifest.json)이 모든 모델을 담고 실제 파일의 해시와 일치한다', () => {
     const manifest: { id: string; master: { path: string; sha256: string }; web: { path: string; sha256: string; triangles: number[] } }[] =
       JSON.parse(readFileSync('art/manifest.json', 'utf8'));
     expect(manifest.map((m) => m.id).sort()).toEqual([...MODEL_NAMES].sort());

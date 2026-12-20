@@ -10,11 +10,11 @@ function sample(height: number) {
   const person = { x: 0, z: 0 };
   const batch = (name: string) => trails.group.getObjectByName(name) as Mesh;
   let t = 0;
-  function run(frames: number, dz: number, walking: boolean, tide = 0, calm = false, dt = .05, visual?: BoatVisualState) {
+  function run(frames: number, dz: number, walking: boolean, tide = 0, calm = false, dt = .05, visual?: BoatVisualState, structuralSupport = false) {
     for (let i = 0; i < frames; i++) {
       (walking ? person : boat).z += dz;
       t += dt;
-      trails.update(dt, t, tide, calm, boat, person, walking, () => height, visual);
+      trails.update(dt, t, tide, calm, boat, person, walking, () => height, visual, structuralSupport);
     }
   }
   return { trails, run, boat, sand: batch('sand-prints'), spray: batch('sea-spray'), wake: batch('boat-wake') };
@@ -32,6 +32,24 @@ describe('풀등 발자국과 항적', () => {
     run(1, 0, true, .16);
     run(1, 0, true);
     expect(sand.geometry.drawRange.count).toBe(6);
+    trails.dispose();
+  });
+
+  it('같은 5.6m를 걸으면 발자국 5개, 달리면 3개가 생긴다', () => {
+    const walk = sample(.13), dash = sample(.13);
+    walk.run(56, .1, true);
+    expect(walk.sand.geometry.drawRange.count).toBe(6 + 5 * 6);
+    dash.run(20, .28, true);
+    expect(dash.sand.geometry.drawRange.count).toBe(6 + 3 * 6);
+    walk.trails.dispose();
+    dash.trails.dispose();
+  });
+
+  it('구조물 위 달리기는 아래 바다에 발자국과 물보라를 남기지 않는다', () => {
+    const { run, sand, spray, trails } = sample(-4);
+    run(20, .28, true, 0, false, .05, undefined, true);
+    expect(sand.geometry.drawRange.count).toBe(0);
+    expect(spray.geometry.drawRange.count).toBe(6); // 배 바닥 그림자만
     trails.dispose();
   });
 

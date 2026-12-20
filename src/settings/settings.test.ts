@@ -38,13 +38,13 @@ describe('설정 읽기', () => {
   });
 
   it('기본값: 시간 60배, 소리 켬, 작은 해도 켬, 화면이 몸 따라 돌기 켬, 나머지 꺼짐', () => {
-    expect(DEFAULT_SETTINGS).toEqual({ comp: 60, sound: true, calm: false, perf: false, bigText: false, miniMap: true, lever: false, camFollow: true });
+    expect(DEFAULT_SETTINGS).toEqual({ comp: 60, sound: true, calm: false, perf: false, bigText: false, miniMap: true, lever: false, camFollow: true, runToggle: false });
     expect(COMP_CHOICES).toEqual([30, 60, 120]);
   });
 
   it('칸마다 따로 검사: 잘못된 칸만 기본값으로', () => {
     const s = parseSettings(JSON.stringify({ comp: 45, sound: 'no', calm: true, perf: 1, bigText: true, extra: 9 }));
-    expect(s).toEqual({ comp: 60, sound: true, calm: true, perf: false, bigText: true, miniMap: true, lever: false, camFollow: true });
+    expect(s).toEqual({ comp: 60, sound: true, calm: true, perf: false, bigText: true, miniMap: true, lever: false, camFollow: true, runToggle: false });
     expect(parseSettings(JSON.stringify({ comp: 120 })).comp).toBe(120);
     expect(parseSettings(JSON.stringify({ comp: '120' })).comp).toBe(60);
   });
@@ -52,7 +52,7 @@ describe('설정 읽기', () => {
   it('작은 해도 보기: 다섯 칸짜리 옛 저장 글은 켬으로 읽고, 글자·숫자가 들어 있으면 켬으로 돌린다', () => {
     // 이 칸이 생기기 전에 저장된 글(다섯 칸)도 그대로 읽혀야 한다
     const old = parseSettings(JSON.stringify({ comp: 30, sound: false, calm: true, perf: true, bigText: true }));
-    expect(old).toEqual({ comp: 30, sound: false, calm: true, perf: true, bigText: true, miniMap: true, lever: false, camFollow: true });
+    expect(old).toEqual({ comp: 30, sound: false, calm: true, perf: true, bigText: true, miniMap: true, lever: false, camFollow: true, runToggle: false });
     expect(parseSettings(JSON.stringify({ miniMap: false })).miniMap).toBe(false);
     expect(parseSettings(JSON.stringify({ miniMap: true })).miniMap).toBe(true);
     expect(parseSettings(JSON.stringify({ miniMap: 'no' })).miniMap).toBe(true);
@@ -62,34 +62,53 @@ describe('설정 읽기', () => {
 
   it('레버 조종: 여섯 칸짜리 이전 저장값·잘못된 값은 꺼짐으로 읽고 나머지는 보존한다', () => {
     const old = { comp: 30, sound: false, calm: true, perf: true, bigText: true, miniMap: false };
-    expect(parseSettings(JSON.stringify(old))).toEqual({ ...old, lever: false, camFollow: true });
+    expect(parseSettings(JSON.stringify(old))).toEqual({ ...old, lever: false, camFollow: true, runToggle: false });
     for (const lever of [null, 0, 'true', {}]) {
-      expect(parseSettings(JSON.stringify({ ...old, lever }))).toEqual({ ...old, lever: false, camFollow: true });
+      expect(parseSettings(JSON.stringify({ ...old, lever }))).toEqual({ ...old, lever: false, camFollow: true, runToggle: false });
     }
-    expect(parseSettings(JSON.stringify({ ...old, lever: false }))).toEqual({ ...old, lever: false, camFollow: true });
-    expect(parseSettings(JSON.stringify({ ...old, lever: true }))).toEqual({ ...old, lever: true, camFollow: true });
+    expect(parseSettings(JSON.stringify({ ...old, lever: false }))).toEqual({ ...old, lever: false, camFollow: true, runToggle: false });
+    expect(parseSettings(JSON.stringify({ ...old, lever: true }))).toEqual({ ...old, lever: true, camFollow: true, runToggle: false });
     expect(parseSettings('{깨진').lever).toBe(false);
   });
 
   it('화면이 몸 따라 돌기: 일곱 칸짜리 이전 설정에서는 켬을 추가하고 레버·작은 해도 등은 보존한다', () => {
     const old = { comp: 30, sound: false, calm: true, perf: true, bigText: true, miniMap: false, lever: true };
-    expect(parseSettings(JSON.stringify(old))).toEqual({ ...old, camFollow: true });
+    expect(parseSettings(JSON.stringify(old))).toEqual({ ...old, camFollow: true, runToggle: false });
     for (const camFollow of [null, 0, 'false', {}]) {
-      expect(parseSettings(JSON.stringify({ ...old, camFollow, extra: 9 }))).toEqual({ ...old, camFollow: true });
+      expect(parseSettings(JSON.stringify({ ...old, camFollow, extra: 9 }))).toEqual({ ...old, camFollow: true, runToggle: false });
     }
-    expect(parseSettings(JSON.stringify({ ...old, camFollow: false }))).toEqual({ ...old, camFollow: false });
-    expect(parseSettings(JSON.stringify({ ...old, camFollow: true }))).toEqual({ ...old, camFollow: true });
+    expect(parseSettings(JSON.stringify({ ...old, camFollow: false }))).toEqual({ ...old, camFollow: false, runToggle: false });
+    expect(parseSettings(JSON.stringify({ ...old, camFollow: true }))).toEqual({ ...old, camFollow: true, runToggle: false });
     expect(parseSettings('{깨진').camFollow).toBe(true);
   });
 
   it('저장하고 읽으면 같다', () => {
-    const s = { comp: 30, sound: false, calm: true, perf: true, bigText: true, miniMap: false, lever: true, camFollow: false };
+    const s = { comp: 30, sound: false, calm: true, perf: true, bigText: true, miniMap: false, lever: true, camFollow: false, runToggle: true };
     expect(parseSettings(serializeSettings(s))).toEqual(s);
   });
 
-  it('저장 글에는 설정 여덟 칸만 들어간다(다른 정보 없음)', () => {
+  it('달리기 켜고 끄기: 여덟 칸짜리 이전 설정·비 boolean은 꺼짐, 실행 중 선택은 저장하지 않는다', () => {
+    const { runToggle: _, ...old } = { ...DEFAULT_SETTINGS, lever: true, camFollow: false, bigText: true };
+    expect(parseSettings(JSON.stringify(old))).toEqual({ ...old, runToggle: false });
+    for (const runToggle of [null, 1, 0, 'true', 'false', {}, []]) {
+      expect(parseSettings(JSON.stringify({ ...old, runToggle }))).toEqual({ ...old, runToggle: false });
+    }
+    expect(parseSettings(JSON.stringify({ ...old, runToggle: true, runLatch: true }))).toEqual({ ...old, runToggle: true });
+    expect(parseSettings(JSON.stringify({ ...old, runToggle: false }))).toEqual({ ...old, runToggle: false });
+    const store = memStore({ [SETTINGS_KEY]: JSON.stringify(old) });
+    const settings = new SettingsStore(store);
+    const got: string[][] = [];
+    settings.onChange((_s, changed) => got.push([...changed]));
+    settings.set({ runToggle: true });
+    settings.set({ runToggle: true });
+    expect(store.writes).toBe(1);
+    expect(got).toEqual([['runToggle']]);
+    expect(new SettingsStore(store).value).toEqual({ ...old, runToggle: true });
+  });
+
+  it('저장 글에는 설정 아홉 칸만 들어간다(다른 정보 없음)', () => {
     const raw = serializeSettings({ ...DEFAULT_SETTINGS });
-    expect(Object.keys(JSON.parse(raw)).sort()).toEqual(['bigText', 'calm', 'camFollow', 'comp', 'lever', 'miniMap', 'perf', 'sound']);
+    expect(Object.keys(JSON.parse(raw)).sort()).toEqual(['bigText', 'calm', 'camFollow', 'comp', 'lever', 'miniMap', 'perf', 'runToggle', 'sound']);
   });
 });
 

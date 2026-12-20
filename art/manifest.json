@@ -32,27 +32,29 @@
     "label": "섬 여행자",
     "master": {
       "path": "art/masters/traveler.glb",
-      "bytes": 1358192,
-      "sha256": "b74247b2dd6a1f9a89b48285c28899518894bdb80bf6fa5953522f7cc758f9f1",
+      "bytes": 1369984,
+      "sha256": "d5391808d05b4e3ebcab032ed5452cbd570086d6da7360ba844f7a079fced3ca",
       "images": 2,
       "animations": [
         "Idle",
         "Walk",
         "Wade",
-        "Camera"
+        "Camera",
+        "Run"
       ],
       "triangles": 27844
     },
     "web": {
       "path": "public/models/traveler.glb",
-      "bytes": 859180,
-      "sha256": "40ad26d3aba69d88cf12bb3067aea45baaf74eb987ec63d925cb1dc5089aefc5",
+      "bytes": 870952,
+      "sha256": "87440598abaf606fdc82efcc69ce51743216b802b8bb62d5db278b7a62a6e4d9",
       "images": 2,
       "animations": [
         "Idle",
         "Walk",
         "Wade",
-        "Camera"
+        "Camera",
+        "Run"
       ],
       "triangles": [
         15050,

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import type { SeaUniforms } from './sea-scene';
+import { WALK } from '../play/walk';
 
 export const MODEL_NAMES = [
   'coastal_boat', 'traveler', 'observation_buoy', 'observation_post',
@@ -188,6 +189,7 @@ export class WalkerAnimation {
   private cameraTime = 0;
   private x = NaN;
   private z = NaN;
+  private wasVisible = false;
 
   constructor(model: GLTF) {
     this.mixer = new THREE.AnimationMixer(model.scene);
@@ -200,24 +202,34 @@ export class WalkerAnimation {
     if (this.playing === 'Camera') this.actions.Camera.reset().play();
   }
 
+  /** 실제로 재생 중인 동작 이름(시험 통로용). */
+  get clip(): string { return this.playing; }
+
   update(dt: number, p: THREE.Vector3, visible: boolean, depth: number, calm: boolean) {
-    const step = Math.hypot(p.x-this.x,p.z-this.z);
+    const step = this.wasVisible ? Math.hypot(p.x-this.x,p.z-this.z) : 0;
     this.x = p.x;
     this.z = p.z;
+    this.wasVisible = visible;
     if (!visible) {
       this.cameraTime = 0;
       return;
     }
     this.cameraTime -= dt;
-    const moving = step > .0001 && step < .65;
-    const name = moving ? (depth > .15 ? 'Wade' : 'Walk') : this.cameraTime > 0 ? 'Camera' : 'Idle';
+    // 느린 기기에서 정상 이동을 순간 이동으로 오판하지 않는다.
+    const moving = dt > 0 && step > .0001 && step < Math.max(.65, dt * 13);
+    const speed = step / Math.max(dt, .001);
+    const line = (WALK.speed + WALK.runSpeed) / 2;
+    // 실제 속도로 고르고, 경계에서 ±.2m/s만큼 지금 동작을 지킨다.
+    // 구형 여행자 GLB에는 Run이 없어도 Walk로 안전하게 달린다.
+    const fast = !!this.actions.Run && speed > (this.playing === 'Run' ? line - .2 : line + .2);
+    const name = moving ? (depth > WALK.wadeDepth ? 'Wade' : fast ? 'Run' : 'Walk') : this.cameraTime > 0 ? 'Camera' : 'Idle';
     if (moving) this.cameraTime = 0;
     if (this.playing !== name) {
       this.actions[this.playing]?.fadeOut(.14);
       this.actions[name].reset().fadeIn(.14).play();
       this.playing = name;
     }
-    const stride = name === 'Wade' ? 1.56 : 2.24;
+    const stride = name === 'Wade' ? 1.56 : name === 'Run' ? WALK.runSpeed * WALK.runCycle : 2.24;
     this.actions[name].timeScale = moving ? THREE.MathUtils.clamp(step * this.actions[name].getClip().duration / Math.max(.001,dt*stride), .48, 1.5) : calm && name === 'Idle' ? 0 : 1;
     this.mixer.update(dt);
   }

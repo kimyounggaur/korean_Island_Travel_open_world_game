@@ -138,7 +138,7 @@ let pierVisual: PierMooringVisual | undefined;
 let activePierTarget: Berth | null = null;
 let pierSignPositions: {pierId: string; x: number; z: number}[] = [];
 sea.scene.add(actors.group, trails.group);
-const input = new PlayInput(canvas, $('stick'), $('knob'));
+const input = new PlayInput(canvas, $('stick'), $('knob'), $('run'));
 const hud = new PlayHud();
 const pierHud = new PierHud();
 const rig = new CameraRig();
@@ -309,6 +309,7 @@ function syncSettings(): void {
   $('tgMini').setAttribute('aria-checked', String(v.miniMap));
   $('tgLever').setAttribute('aria-checked', String(v.lever));
   $('tgFollow').setAttribute('aria-checked', String(v.camFollow));
+  $('tgRun').setAttribute('aria-checked', String(v.runToggle));
   $('tgPerf').setAttribute('aria-checked', String(showPerf));
   $('perf').classList.toggle('on', showPerf);
   $('calmNote').textContent = osReduceMotion ? SET_T.calmNoteOs : SET_T.calmNote;
@@ -333,6 +334,9 @@ function applySettings(syncComp = false): void {
   else delete document.documentElement.dataset.lever;
   if (v.lever !== leverWasEnabled) input.releaseAll();
   if (!v.lever) neutralLeverIfNeeded();
+  input.runToggle = v.runToggle;
+  hud.setRunMode(v.runToggle);
+  syncRun();
   syncSettings();
   syncHelm();
   layoutMsgs();
@@ -536,6 +540,7 @@ function resetPlay(): void {
   clearNeighborReading();
   ijak?.reset();
   leverNotice.reset();
+  input.resetRun();
   if (settings.value.lever) input.releaseAll();
   neutralLeverIfNeeded();
   photo?.close();
@@ -549,7 +554,13 @@ function resetPlay(): void {
   high = false;
   hud.setView(false);
   actors.setPersonVisible(false);
+  syncLocks();
   rig.snap();
+}
+
+/** 실제 누름과 보행 상태만 가볍게 표시한다. 토글 선택은 잠금 중에도 보존한다. */
+function syncRun(): void {
+  hud.setRun(started && play?.mode === 'walk', input.running, input.runLatched);
 }
 
 function syncLocks(): void {
@@ -560,6 +571,9 @@ function syncLocks(): void {
   play.uiLock = full || !!photo?.isOpen || input.sheetOpen || rollbook.isOpen || search.isOpen || !!ijak?.isOpen;
   if (play.uiLock) { activePierTarget = null; pierHud.render(null); }
   input.locked = play.missedOpen || full || !started || rollbook.isOpen || search.isOpen || !!ijak?.isOpen;
+  // 사진기에서는 F·Escape와 둘러보기를 유지하고 달리기 입력만 별도로 막는다.
+  input.runBlocked = play.uiLock || clock.skipping || neighborReading();
+  syncRun();
   if (!canOperateLever()) neutralLeverIfNeeded();
   syncHelm();
 }
@@ -665,10 +679,12 @@ function syncPierHud(): void {
   });
 }
 
+let shownAct: ReturnType<PlaySession['displayAct']> = null;
 function syncButtons(): void {
   if (!play) return;
-  const k = play.displayAct();
+  const k = shownAct = play.displayAct();
   hud.setAct(play.actLabel(k), !!k);
+  syncRun();
   syncPierHud();
   hud.setShot(!!photo?.near());
   if (play.formEnabled) {
@@ -693,6 +709,7 @@ function doAct(): void {
     neutralLeverIfNeeded();
   }
   if (k === 'land' || k === 'board') {
+    input.resetRun();
     input.camYaw = 0;
     lookSeen = input.lookMoves;
     camFollow.reset(play.pl.yaw);
@@ -734,6 +751,7 @@ function skipTo(kind: 'low' | 'high'): void {
   if (play && !play.trySkip(to)) return;
   play?.resetForm();
   clock.skipTo(to);
+  syncLocks();
   if (clock.skipping && leverMode()) {
     input.releaseAll();
     syncHelm();
@@ -803,6 +821,8 @@ function wireUi(): void {
   pierHud.onRecover = () => {
     if (neighborReading()) return;
     if (play?.recoverPier()) {
+      input.resetRun();
+      syncLocks();
       ijak?.reset();
       trails.clear(); track.cut(); input.camYaw = 0;
       lookSeen = input.lookMoves;
@@ -859,6 +879,7 @@ function wireUi(): void {
   $('tgMini').addEventListener('click', () => settings.set({ miniMap: !settings.value.miniMap }));
   $('tgLever').addEventListener('click', () => settings.set({ lever: !settings.value.lever }));
   $('tgFollow').addEventListener('click', () => settings.set({ camFollow: !settings.value.camFollow }));
+  $('tgRun').addEventListener('click', () => settings.set({ runToggle: !settings.value.runToggle }));
   $('lever').addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     chooseLever(e);
@@ -889,7 +910,8 @@ function wireUi(): void {
   document.addEventListener('visibilitychange', () => {
     audio.setHidden(document.hidden);
     if (document.hidden) ijak?.cancel();
-    if (document.hidden && (leverMode() || neighborReading())) input.releaseAll();
+    if (document.hidden) input.releaseAll();
+    syncRun();
     if (document.hidden && neighborReading()) {
       incheon?.cancelPointer();
       mapSheet?.ui.cancelPointer();
@@ -920,6 +942,8 @@ function wireUi(): void {
     neutralLeverIfNeeded();
     ijak?.reset();
     play?.restartFromBoat();
+    if (play?.mode === 'boat') input.resetRun();
+    syncLocks();
     track.cut();
     input.camYaw = 0;
     lookSeen = input.lookMoves;
@@ -952,6 +976,7 @@ function updatePlay(dt: number, lv: number): void {
   const p = play;
   if (!p) return;
   const held = Boolean(photo?.isOpen || photo?.fullAsking || clock.skipping);
+  input.runBlocked = p.uiLock || clock.skipping || neighborReading();
   const raw = held ? { x: 0, y: 0 } : input.read();
   const useLever = leverMode();
   const canOperate = canOperateLever();
@@ -973,7 +998,11 @@ function updatePlay(dt: number, lv: number): void {
     const x0 = p.pl.x;
     const z0 = p.pl.z;
     const at0 = { ...p.at };
-    for (let i = 0; i < steps; i++) p.update(dt / steps, command, f.move);
+    const requestRun = !held && !p.uiLock && input.running;
+    for (let i = 0; i < steps; i++) p.update(dt / steps, command, f.move, requestRun);
+    syncRun();
+    // 행동 대상 탐색은 기존 주기를 지키고 기본 보행 글만 바로 갱신한다.
+    if (!shownAct) hud.setAct(p.actLabel(null), false);
     input.camYaw = camFollow.after({
       dt, enabled, calm: actors.calm, walking: p.mode === 'walk',
       facing: p.plAngle, moved: Math.hypot(p.pl.x - x0, p.pl.z - z0) > 1e-4,
@@ -1537,6 +1566,7 @@ async function init(): Promise<void> {
       maybeShowSlower,
       startPose,
       sync: syncButtons,
+      personClip: () => actors.personClip,
       markerCount: actors.meshCount,
       camFollow,
       pause: () => sea.renderer.setAnimationLoop(null),
@@ -1549,7 +1579,7 @@ async function init(): Promise<void> {
             const state = advancePlayFrame(dt);
             if (!state) continue;
             sea.setTide(state.lv, maxOver(model, state.t));
-            actors.animate(sea.camera.position, dt, simT, play?.mode === 'walk' ? play.depthAt(play.pl.x, play.pl.z) : 0);
+            actors.animate(sea.camera.position, dt, simT, play?.mode === 'walk' ? play.walkDepthAt(play.pl.x, play.pl.z) : 0);
           }
         } finally {
           input.keys.clear();

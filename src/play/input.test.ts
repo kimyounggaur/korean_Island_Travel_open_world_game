@@ -84,22 +84,28 @@ describe('PlayInput 잠금·시트·단축키·드래그', () => {
     const canvas = makeTarget();
     const stick = makeTarget();
     const knob = makeTarget();
+    const run = makeTarget();
+    const doc = Object.assign(makeTarget(), { hidden: false });
     const prevAdd = (globalThis as Record<string, unknown>).addEventListener;
     const prevElem = (globalThis as Record<string, unknown>).Element;
+    const prevDoc = (globalThis as Record<string, unknown>).document;
     class FakeElement {}
     (globalThis as Record<string, unknown>).Element = FakeElement;
     (globalThis as Record<string, unknown>).addEventListener = win.addEventListener.bind(win);
+    (globalThis as Record<string, unknown>).document = doc;
     const input = new PlayInput(
       canvas as unknown as HTMLElement,
       stick as unknown as HTMLElement,
       knob as unknown as HTMLElement,
+      run as unknown as HTMLElement,
     );
     cleanup = () => {
       input.dispose();
       (globalThis as Record<string, unknown>).addEventListener = prevAdd;
       (globalThis as Record<string, unknown>).Element = prevElem;
+      (globalThis as Record<string, unknown>).document = prevDoc;
     };
-    return { win, canvas, stick, knob, input };
+    return { win, canvas, stick, knob, run, doc, input };
   }
 
   it('Ctrl/Meta/Alt 조합 키는 브라우저 단축키로 넘기고 게임 기능을 부르지 않는다', () => {
@@ -437,6 +443,151 @@ describe('PlayInput 잠금·시트·단축키·드래그', () => {
     input.locked = true;
     canvas.emit('pointermove', { pointerId: 14, pointerType: 'touch', clientX: 150, clientY: 150 });
     expect(input.lookMoves).toBe(2);
+  });
+
+  it('달리기: 방향을 유지하면서 어느 Shift든 누르고, 마지막 Shift만 놓으면 걷는다', () => {
+    const { win, input } = setup();
+    input.locked = false;
+    const down = (code: string, repeat = false) => win.emit('keydown', { code, repeat, preventDefault: vi.fn() });
+    const up = (code: string) => win.emit('keyup', { code });
+    expect(input.running).toBe(false);
+    down('KeyW');
+    down('ShiftLeft');
+    down('ShiftRight');
+    expect(input.running).toBe(true);
+    up('ShiftLeft');
+    expect(input.running).toBe(true);
+    up('ShiftRight');
+    expect(input.running).toBe(false);
+    expect(input.read()).toEqual({ x: 0, y: 1 });
+    down('ShiftRight');
+    win.emit('blur');
+    expect(input.running).toBe(false);
+    expect(input.read()).toEqual(zero);
+    down('ShiftRight', true);
+    expect(input.running).toBe(false);
+    down('ShiftLeft');
+    down('ArrowRight');
+    expect(input.running).toBe(true);
+    up('ShiftLeft');
+    expect(input.read()).toEqual({ x: 1, y: 0 });
+  });
+
+  it('달리기: 두 번째 손가락도 받고 조이스틱·끌기와 별개로 해당 포인터만 해제한다', () => {
+    const { win, run, stick, canvas, input } = setup();
+    input.locked = false;
+    stick.emit('pointerdown', { pointerId: 1, clientX: 75, clientY: 19, preventDefault: vi.fn() });
+    const down = (pointerId: number, button = 0) =>
+      run.emit('pointerdown', { pointerId, button, isPrimary: false, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    down(2, 2);
+    expect(input.running).toBe(false);
+    down(2);
+    expect(input.running).toBe(true);
+    expect(input.read()).toEqual({ x: 0, y: 1 });
+    down(3);
+    win.emit('pointerup', { pointerId: 3 });
+    canvas.emit('pointerup', { pointerId: 4 });
+    expect(input.running).toBe(true);
+    run.emit('pointerup', { pointerId: 2 });
+    expect(input.running).toBe(false);
+    expect(input.read()).toEqual({ x: 0, y: 1 });
+    down(5);
+    stick.emit('pointerup', { pointerId: 1 });
+    expect(input.running).toBe(true);
+    expect(input.read()).toEqual(zero);
+    for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      run.emit(event, { pointerId: 5 });
+      expect(input.running).toBe(false);
+      down(5);
+    }
+    win.emit('pointerup', { pointerId: 5 }); // 캡처 실패 후 단추 밖에서 해제
+    expect(input.running).toBe(false);
+    const preventDefault = vi.fn();
+    run.emit('contextmenu', { preventDefault });
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+  });
+
+  it('달리기: 입력 잠금·사진·숨김 상태에서 물리 누름이 사라지고 사진의 F와 Esc는 유지한다', () => {
+    const { win, run, doc, input } = setup();
+    input.locked = false;
+    const shot = vi.fn();
+    const escape = vi.fn();
+    input.handlers = { shot, escape };
+    const shift = (repeat = false) => win.emit('keydown', { code: 'ShiftLeft', repeat });
+    const press = () => run.emit('pointerdown', { pointerId: 7, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    for (const flag of ['sheetOpen', 'locked', 'runBlocked'] as const) {
+      shift();
+      press();
+      expect(input.running).toBe(true);
+      input[flag] = true;
+      expect(input.running).toBe(false);
+      shift();
+      press();
+      input[flag] = false;
+      shift(true);
+      expect(input.running).toBe(false);
+    }
+    input.runBlocked = true;
+    win.emit('keydown', { code: 'KeyF' });
+    win.emit('keydown', { code: 'Escape' });
+    expect(shot).toHaveBeenCalledTimes(1);
+    expect(escape).toHaveBeenCalledTimes(1);
+    input.runBlocked = false;
+    shift();
+    press();
+    doc.hidden = true;
+    doc.emit('visibilitychange');
+    expect(input.running).toBe(false);
+    expect(input.read()).toEqual(zero);
+    doc.hidden = false;
+    doc.emit('visibilitychange');
+    expect(input.running).toBe(false);
+  });
+
+  it('달리기 토글: 반복·일반 클릭은 무시하고 잠금·숨김 뒤에도 선택을 기억한다', () => {
+    const { win, run, doc, input } = setup();
+    input.locked = false;
+    run.emit('click', { detail: 0 });
+    expect(input.running).toBe(false);
+    input.runToggle = true;
+    const down = (code: string, repeat = false) => win.emit('keydown', { code, repeat, preventDefault: vi.fn() });
+    const tap = (code: string) => { down(code); win.emit('keyup', { code }); };
+    down('ShiftLeft');
+    down('ShiftLeft', true);
+    down('ShiftLeft');
+    win.emit('keyup', { code: 'ShiftLeft' });
+    expect(input.runLatched).toBe(true);
+    expect(input.running).toBe(true);
+    input.runToggle = true;
+    expect(input.running).toBe(true);
+    win.emit('blur');
+    expect(input.running).toBe(true);
+    input.sheetOpen = true;
+    expect(input.running).toBe(false);
+    expect(input.runLatched).toBe(true);
+    tap('ShiftRight');
+    input.sheetOpen = false;
+    expect(input.running).toBe(true);
+    doc.hidden = true;
+    doc.emit('visibilitychange');
+    expect(input.running).toBe(false);
+    expect(input.runLatched).toBe(true);
+    doc.hidden = false;
+    expect(input.running).toBe(true);
+    run.emit('pointerdown', { pointerId: 2, preventDefault: vi.fn(), stopPropagation: vi.fn() });
+    run.emit('pointerup', { pointerId: 2 });
+    run.emit('click', { detail: 1 });
+    expect(input.running).toBe(false);
+    run.emit('click', { detail: 0 });
+    expect(input.running).toBe(true);
+    input.runToggle = false;
+    expect(input.running).toBe(false);
+    expect(input.runLatched).toBe(false);
+    down('ArrowUp');
+    down('ShiftRight');
+    input.resetRun();
+    expect(input.running).toBe(false);
+    expect(input.read()).toEqual({ x: 0, y: 1 });
   });
 
 });

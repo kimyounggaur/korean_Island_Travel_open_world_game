@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { aboutHtml } from './about';
 import { loadIslands } from '../data/islands';
+import { ROLLBOOK_SECTIONS } from '../data/rollbook-content';
 import * as ALL from './texts';
 import { DEM_CREDIT_EN, TEXTS } from './texts';
 
@@ -172,6 +173,18 @@ describe('설계 원칙(AGENT_RULES)과 맞는지 스스로 점검', () => {
     expect(ALL.SET_T.soundNote).toContain('아이폰');
     expect(ALL.SET_T.soundNote).toContain('무음 스위치');
     expect(ALL.SET_T.calmNote).toContain('동작 줄이기');
+  });
+
+  it('달리기 키 안내, 단추와 토글 설명이 설계 문구를 따른다', () => {
+    expect(ALL.HUD_T.keys).toContain(' · Shift 달리기 · ');
+    expect(html).toContain(ALL.HUD_T.keys);
+    expect(ALL.HUD_T.actRun).toBe('달리는 중');
+    expect(html).toContain('id="run" type="button" aria-label="' + ALL.HUD_T.runHold + '"');
+    expect(html).toContain('role="switch" aria-checked="false" aria-label="' + ALL.SET_T.runToggle + '" aria-describedby="runToggleNote"');
+    expect(html).toContain(ALL.SET_T.runToggleNote);
+    expect(ALL.WALK_T.noRunWet).toBe('물이 찬 곳에서는 달릴 수 없어요.');
+    expect(ROLLBOOK_SECTIONS.flatMap(section => section.cards).find(card => card.id === 'controls')?.body)
+      .toContain('걸을 때 컴퓨터는 Shift, 휴대폰은 달리기 단추를 누르고 있으면 달립니다. 물이 찬 곳에서는 달릴 수 없습니다.');
   });
 
   it('설정에서 작은 해도 보기를 고를 수 있고, 작은 해도 단추에는 누르면 해도가 열린다는 이름이 있다', () => {

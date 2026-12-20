@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PROTOTYPE_MODEL, level, nextCrossing, nextExtreme } from '../tide';
-import { MSG, WALK, isMissed, moveVector, skipBlocked, stepWalk, walkSpeed, warnHtml, warnInfo } from './walk';
+import { MSG, WALK, isMissed, moveVector, rampRun, skipBlocked, stepWalk, walkSpeed, warnHtml, warnInfo } from './walk';
 
 const m = PROTOTYPE_MODEL;
 const CREST = -2.0;
@@ -10,6 +10,42 @@ describe('걷기', () => {
     expect(walkSpeed(-1)).toBe(2.8);
     expect(walkSpeed(0.15)).toBe(2.8);
     expect(walkSpeed(0.2)).toBe(1.3);
+  });
+
+  it('달리기 섞기와 수심 경계를 적용한 속도', () => {
+    expect(walkSpeed(0, 0)).toBe(2.8);
+    expect(walkSpeed(0, .5)).toBeCloseTo(4.2);
+    expect(walkSpeed(0, 1)).toBe(5.6);
+    expect(walkSpeed(0, -1)).toBe(2.8);
+    expect(walkSpeed(0, 3)).toBe(5.6);
+    expect(walkSpeed(.15, 1)).toBe(5.6);
+    expect(walkSpeed(.1501, 1)).toBe(1.3);
+    expect(walkSpeed(.2, .5)).toBe(1.3);
+  });
+
+  it('달리기 가속·감속을 실제 0.25초 동안 선형으로 적용한다', () => {
+    let mix = 0;
+    for (let i = 0; i < 15; i++) mix = rampRun(mix, true, 1 / 60);
+    expect(mix).toBeCloseTo(1);
+    for (let i = 0; i < 15; i++) mix = rampRun(mix, false, 1 / 60);
+    expect(mix).toBeCloseTo(0);
+    expect(rampRun(0, true, .125)).toBe(.5);
+    expect(rampRun(1, false, .125)).toBe(.5);
+    expect(rampRun(.5, true, 1)).toBe(1);
+    expect(rampRun(.5, false, 1)).toBe(0);
+  });
+
+  it('정속 달리기 거리 및 조이스틱 비율·대각선 입력을 유지하고 깊은 물에 들어가지 않는다', () => {
+    const p = { x: 0, z: 0, yaw: 0 };
+    const diag = moveVector(0, { x: 1, y: 1 })!;
+    expect(stepWalk(p, diag, .5, () => -1, 1).moved).toBe(true);
+    expect(Math.hypot(p.x, p.z)).toBeCloseTo(2.8);
+    const half = { x: 0, z: 0, yaw: 0 };
+    stepWalk(half, moveVector(0, { x: 0, y: .5 }), .5, () => -1, 1);
+    expect(half.z).toBeCloseTo(1.4);
+    const blocked = stepWalk(half, [0, 1], .5, (_x, z) => z > 1.5 ? .32 : -1, 1);
+    expect(blocked).toMatchObject({ moved: false, blocked: true });
+    expect(half.z).toBeCloseTo(1.4);
   });
 
   it('움직임 방향: yaw 0이면 앞 = 남쪽(+z), 오른쪽 = 서쪽(−x)', () => {

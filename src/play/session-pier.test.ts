@@ -3,6 +3,7 @@ import { StampBook } from '../journal/stamps';
 import { PROTOTYPE_MODEL, level, type TideModel } from '../tide';
 import { boatPoints, buildPierSites, pierContains, pierLocal } from '../world/pier-plan';
 import { GameClock } from './clock';
+import { WALK_T } from '../ui/texts';
 import { PlaySession, type PlayConfig, type PlayEvents } from './session';
 
 // A synthetic practice shore permits both sides and a straight walk to dry land.
@@ -57,6 +58,87 @@ describe('전용 선착장 왕복 세션', () => {
     expect((play.pl.z - start.z) * dir).toBeGreaterThan(.5);
     expect(Math.abs(play.pl.x - start.x)).toBeLessThan(1e-6);
     expect(play.walkSupport.kind).toBe('deck');
+  });
+
+  it('마른 상판에서는 발밑 물이 없어 달리고 분할 계산도 같은 속도를 유지한다', () => {
+    const single = make();
+    const split = make();
+    land(single.play);
+    land(split.play);
+    expect(single.play.depthAt(single.play.pl.x, single.play.pl.z)).toBeGreaterThan(3);
+    expect(single.play.walkDepthAt(single.play.pl.x, single.play.pl.z)).toBeLessThan(0);
+    const origin = { ...single.play.pl };
+    const input = { x: 0, y: 1 };
+    for (let i = 0; i < 5; i++) {
+      single.play.update(.2, input, 0, true);
+      for (let j = 0; j < 4; j++) split.play.update(.05, input, 0, true);
+    }
+    expect(single.play.pl.x).toBeCloseTo(split.play.pl.x, 8);
+    expect(single.play.pl.z).toBeCloseTo(split.play.pl.z, 8);
+    expect(single.play.runMix).toBeCloseTo(1);
+    expect(single.play.walkSupport.kind).toBe('deck');
+    expect(single.play.pl.z - origin.z).toBeGreaterThan(5.1);
+    expect(single.play.pl.z - origin.z).toBeLessThan(5.6);
+    expect(single.play.running).toBe(true);
+    const before = single.play.pl.z;
+    single.play.update(.2, input, 0, true);
+    expect(single.play.pl.z - before).toBeCloseTo(.2 * 5.6);
+    expect(single.toasts).not.toContain(WALK_T.noRunWet);
+    expect(single.play.missedOpen).toBe(false);
+
+    // 상판에서 뭍으로 이어지는 마른 경사로도 동일한 보행면 판정으로 달린다.
+    let reachedRamp = false;
+    for (let i = 0; i < 300 && !reachedRamp; i++) {
+      single.play.update(.05, input, 0, true);
+      reachedRamp = single.play.walkSupport.kind === 'ramp';
+    }
+    expect(reachedRamp).toBe(true);
+    expect(single.play.walkDepthAt(single.play.pl.x, single.play.pl.z)).toBeLessThanOrEqual(.15);
+    expect(single.play.running).toBe(true);
+    expect(single.toasts).not.toContain(WALK_T.noRunWet);
+    for (let i = 0; i < 150 && single.play.walkSupport.kind === 'ramp'; i++) {
+      single.play.update(.05, input, 0, true);
+    }
+    expect(single.play.walkSupport.kind).toBe('ground');
+    expect(single.play.missedOpen).toBe(false);
+  });
+
+  it('달리기로 잔교 옆 가장자리를 향해도 좌표와 상판 지지면을 보호하며 막힌 뒤 이동 표시를 끈다', () => {
+    const { play, toasts } = make();
+    land(play);
+    for (let i = 0; i < 20; i++) play.update(.1, { x: -1, y: 0 }, 0, true);
+    const p = { ...play.pl };
+    expect(Math.abs(pierLocal(site, p.x, p.z).t)).toBeLessThanOrEqual(1.22 + 1e-6);
+    expect(play.walkSupport).toMatchObject({ kind: 'deck', pierId: site.id, y: 5.1 });
+    expect(play.running).toBe(false);
+    play.update(.2, { x: -1, y: 0 }, 0, true);
+    expect(play.pl).toEqual(p);
+    expect(play.running).toBe(false);
+    expect(toasts).not.toContain(WALK_T.noRunWet);
+  });
+
+  it('실제 선착장 승하선과 복구 성공 시 달리기 섞기 및 이동 표시를 초기화한다', () => {
+    const { play } = make();
+    toBerth(play);
+    play.runMix = .8;
+    expect(play.displayAct()).toBe('land');
+    expect(play.doAct()).toBe('land');
+    expect(play.runMix).toBe(0);
+    play.update(.2, idle, 0);
+    // 같은 사다리 가까이서 이동한 뒤 실제 돌아오는 행동을 실행한다.
+    for (let i = 0; i < 5; i++) play.update(.05, { x: 0, y: 1 }, 0, true);
+    expect(play.runMix).toBeCloseTo(1);
+    expect(play.displayAct()).toBe('board');
+    expect(play.doAct()).toBe('board');
+    expect(play.runMix).toBe(0);
+    expect(play.running).toBe(false);
+    play.update(.2, idle, 0);
+    land(play);
+    for (let i = 0; i < 5; i++) play.update(.05, { x: 0, y: 1 }, 0, true);
+    expect(play.runMix).toBeCloseTo(1);
+    expect(play.recoverPier()).toBe(true);
+    expect(play.runMix).toBe(0);
+    expect(play.running).toBe(false);
   });
 
   it('변신 중에는 선착장에 내리지 않고 탐사선으로 돌아온 뒤 내린다', () => {

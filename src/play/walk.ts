@@ -9,6 +9,10 @@ import { WALK_T } from '../ui/texts';
 export const WALK = {
   /** 마른 땅에서 걷는 속도(m/s)와, 물이 0.15 m 넘게 찬 곳에서 걷는 속도 */
   speed: 2.8,
+  /** 마른 땅 달리기(m/s), 걷기와의 전환 시간(초), 한 달리기 주기(두 걸음, 초) */
+  runSpeed: 5.6,
+  runRamp: 0.25,
+  runCycle: 0.68,
   wadeSpeed: 1.3,
   wadeDepth: 0.15,
   /** 이보다 깊은 곳으로는 걸어갈 수 없다(물때 놓침 0.35 m보다 낮게 두어 스스로 걸어 들어가 놓치지 않게 한다) */
@@ -47,8 +51,18 @@ export interface Walker {
   yaw: number;
 }
 
-/** 걷는 속도: 물이 0.15 m 넘게 찬 곳은 느리다 */
-export const walkSpeed = (depthHere: number): number => (depthHere > WALK.wadeDepth ? WALK.wadeSpeed : WALK.speed);
+/** 물이 0.15 m 넘게 차면 섞기와 무관하게 물 건너기 속도로 제한한다. */
+export function walkSpeed(depthHere: number, run = 0): number {
+  if (depthHere > WALK.wadeDepth) return WALK.wadeSpeed;
+  const mix = Math.max(0, Math.min(1, run));
+  return WALK.speed + (WALK.runSpeed - WALK.speed) * mix;
+}
+
+/** 실제 dt초 동안 걷기와 달리기 사이를 선형으로 전환한다. */
+export function rampRun(mix: number, want: boolean, dt: number): number {
+  const step = Math.max(0, dt) / WALK.runRamp;
+  return Math.max(0, Math.min(1, mix + (want ? step : -step)));
+}
 
 /**
  * 조작 입력(inp.x 오른쪽 +, inp.y 앞 +)과 카메라가 바라보는 방향(yaw)에서 땅 위 이동 방향을 만든다.
@@ -77,10 +91,10 @@ export interface WalkStep {
 }
 
 /** 사람을 dt초 걷게 한다. 0.32 m보다 깊은 곳으로는 못 간다(단, 이미 더 깊은 물에 있으면 얕은 쪽으로는 나올 수 있다). */
-export function stepWalk(p: Walker, mv: [number, number] | null, dt: number, depthAt: DepthFn): WalkStep {
+export function stepWalk(p: Walker, mv: [number, number] | null, dt: number, depthAt: DepthFn, run = 0): WalkStep {
   if (!mv) return { moved: false, blocked: false, angle: NaN };
   const curDepth = depthAt(p.x, p.z);
-  const sp = walkSpeed(curDepth);
+  const sp = walkSpeed(curDepth, run);
   const nx = p.x + mv[0] * sp * dt;
   const nz = p.z + mv[1] * sp * dt;
   const angle = Math.atan2(mv[0], mv[1]);

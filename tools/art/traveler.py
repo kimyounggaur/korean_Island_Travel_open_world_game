@@ -1,4 +1,4 @@
-"""Build the Incheon traveler and its four in-place actions. Python 3 + NumPy.
+"""Build the Incheon traveler and its five in-place actions. Python 3 + NumPy.
 Run from any directory. Coordinates are Y-up, facing +Z. No third-party art.
 """
 from pathlib import Path
@@ -324,20 +324,22 @@ def smooth(t):
 def pose(action,t):
     angle=t*T
     slow=action=='Wade'
-    walk=action in ('Walk','Wade')
+    run=action=='Run'
+    walk=action in ('Walk','Wade','Run')
     snap=action=='Camera'
     hold=smooth((t-.05)/.8) if snap else 0
     pulse=sin(angle)
-    sway=.017*pulse if walk else .0015*pulse
-    shift=-.005-(.048 if slow else .068)*cos(angle)**2 if walk else 0
-    yaw=.095*pulse if walk else .02*pulse
-    lean=.065 if walk else .012
+    sway=(.01 if run else .017)*pulse if walk else .0015*pulse
+    # A walk vaults over the planted leg; a run sinks at mid-stance and rises in flight.
+    shift=(-.02-.06*sin(angle)**2 if run else -.005-(.048 if slow else .068)*cos(angle)**2) if walk else 0
+    yaw=(.07 if run else .095)*pulse if walk else .02*pulse
+    lean=(.17 if run else .065) if walk else .012
     pos={'Pelvis':loc('Pelvis')+V(sway,shift,0),
          'Viewfinder':loc('Viewfinder')-loc('Ribcage')+V(0,.46*hold,.001*hold+.111*sin(hold*pi))}
     rot={'Pelvis':rotation(), 'Ribcage':rotation(lean+.019*sin(2*angle),yaw,.018*pulse),
          'Gaze':rotation(-lean*.83+.022*pulse+.07*hold,-yaw*.82 if walk else .154*pulse,.018*cos(angle)),
-         'Ponytail':rotation(.12*sin(2*angle+.3) if walk else .033*sin(angle),0,.16*pulse if walk else .061*pulse),
-         'Viewfinder':rotation(.02*pulse if not walk else .064*pulse)}
+         'Ponytail':rotation((.2 if run else .12)*sin(2*angle+.3) if walk else .033*sin(angle),0,(.2 if run else .16)*pulse if walk else .061*pulse),
+         'Viewfinder':rotation(.02*pulse if not walk else (.1 if run else .064)*pulse)}
     if snap:
         pos['Pelvis']=loc('Pelvis')
         rot.update({'Ribcage':rotation(lean), 'Gaze':rotation(.023*hold), 'Viewfinder':rotation()})
@@ -346,10 +348,10 @@ def pose(action,t):
         # Alternate support and recovery. IK keeps feet on the floor during stance.
         phase=(t+.5*i)%1
         if walk:
-            # A brisk stride has shorter contact than wading. Travel during
-            # contact equals speed × seconds, keeping the sole planted.
-            support=.42 if slow else .295
-            span=1.3*1.2*support if slow else 2.8*.8*support
+            # Running has shorter contact than walking or wading, with flight
+            # between steps. Contact travel equals speed × seconds.
+            support=.42 if slow else .21 if run else .295
+            span=1.3*1.2*support if slow else 5.6*.68*support if run else 2.8*.8*support
             stride=(phase-.25+.5)%1-.5
             swing=(abs(stride)-support*.5)/(.5-support*.5)
             if swing<=0:
@@ -358,16 +360,21 @@ def pose(action,t):
                 pitch=0.
             else:
                 z=-math.copysign(.5*span*cos(swing*pi/2),stride)
-                lift=(.221 if slow else .152)*sin(swing*pi/2)**1.8
-                pitch=(.36 if stride>0 else -.15)*sin(swing*pi)*.8
+                lift=(.221 if slow else .34 if run else .152)*sin(swing*pi/2)**1.8
+                pitch=((.55 if stride>0 else -.3) if run else (.36 if stride>0 else -.15))*sin(swing*pi)*.8
             lift=max(lift,.779+shift-sqrt(.777**2-z*z))
             h=.779+shift-lift
             k=acos(np.clip((z*z+h*h-.391**2-.388**2)/(2*.391*.388),-1,1))
             q=-atan2(z,h)-atan2(.388*sin(k),.391+.388*cos(k))
             rot['Thigh'+side]=rotation(q);rot['Calf'+side]=rotation(k);rot['Foot'+side]=rotation(pitch-q-k)
-            rot[a]=rotation(.09+(.27 if slow else .4)*cos(T*phase),0,s*(.22 if slow else .047))
-            rot[b]=rotation(-.22+.12*sin(T*phase))
-            rot[w]=rotation(-.061)
+            if run:
+                rot[a]=rotation(.14+.7*cos(T*phase),0,s*.1)
+                rot[b]=rotation(-1.25+.18*sin(T*phase))
+                rot[w]=rotation(-.18)
+            else:
+                rot[a]=rotation(.09+(.27 if slow else .4)*cos(T*phase),0,s*(.22 if slow else .047))
+                rot[b]=rotation(-.22+.12*sin(T*phase))
+                rot[w]=rotation(-.061)
         else:
             rot[a]=rotation(.031*pulse if not snap else 0,0,s*.035);rot[b]=rotation(-.061);rot[w]=rotation()
             if snap:
@@ -461,7 +468,7 @@ def export(master=False):
         mesh=append('meshes',{'name':'Traveler','primitives':[{'attributes':attrs,'material':0,'indices':acc(f.ravel(),'<u2')}]})
         roots.append(append('nodes',{'name':f'LOD{max(level,0)}','mesh':mesh,'skin':0}))
         print('LOD',level,len(f),'triangles',len(g.p),'verts')
-    for action,dur,keys in [('Idle',4,33),('Walk',.8,33),('Wade',1.2,41),('Camera',1.1,29)]:
+    for action,dur,keys in [('Idle',4,33),('Walk',.8,33),('Wade',1.2,41),('Camera',1.1,29),('Run',.68,29)]:
         samples=np.linspace(0,1,keys)
         times=acc(samples*dur,'<f4',bounds=True)
         anim={'name':action,'channels':[],'samplers':[]}
