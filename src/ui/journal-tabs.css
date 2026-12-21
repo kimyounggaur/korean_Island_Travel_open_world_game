@@ -1,0 +1,42 @@
+#journal .journal-tabs {
+  position: sticky;
+  top: 40px;
+  z-index: 1;
+  display: flex;
+  gap: 6px;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 5px 2px;
+  border-bottom: 1px solid var(--line);
+  background: #0a3743;
+}
+#journal .journal-tabs button {
+  flex: 1 0 auto;
+  min-height: 44px;
+  padding: 8px 16px;
+  font-size: calc(15px * var(--rt, 1));
+  color: var(--ink);
+  white-space: nowrap;
+  border: 1px solid var(--line);
+  border-radius: 14px 14px 5px 5px;
+}
+#journal .journal-tabs [aria-selected='true'] {
+  background: var(--sand);
+  color: #0a3743;
+  font-weight: 700;
+}
+#journal .journal-tabs button:focus-visible {
+  outline: 2px solid var(--coral);
+  outline-offset: -4px;
+}
+#journal [role='tabpanel'][hidden] { display: none; }
+#journal [role='tabpanel'] [tabindex='-1'] { scroll-margin-top: 110px; }
+#journal .journal-visits { margin: 0; padding: 0; list-style: none; }
+#journal .journal-visits li {
+  padding: 8px 12px;
+  margin: 8px 0;
+  border-left: 3px solid var(--sand);
+  overflow-wrap: anywhere;
+}
+#journal .journal-visits strong { display: block; color: var(--ink); }

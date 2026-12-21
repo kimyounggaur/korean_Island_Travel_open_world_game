@@ -2,6 +2,23 @@ import { describe, expect, it } from 'vitest';
 import { GameClock } from './clock';
 
 describe('게임 시계', () => {
+  it('supports a custom skip duration without affecting default acceleration or accepting invalid requests', () => {
+    const c = new GameClock(1);
+    for (const d of [0,-1,NaN,Infinity]) c.skipTo(5, d);
+    c.skipTo(Infinity, 1);
+    expect(c.skipping).toBe(false);
+    c.skipTo(5, 8);
+    c.skipTo(12, 1);
+    c.advance(2);
+    expect(c.t).toBe(1.5);
+    c.advance(6);
+    expect(c.t).toBe(5);
+    c.skipTo(9);
+    c.advance(1.5);
+    expect(c.t).toBe(7);
+    c.advance(1.5);
+    expect(c.skipping).toBe(false);
+  });
   it('60배: 실제 60초 = 바다 1시간', () => {
     const c = new GameClock(0, 60);
     for (let i = 0; i < 60; i++) c.advance(1);

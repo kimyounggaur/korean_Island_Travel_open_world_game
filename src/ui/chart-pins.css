@@ -1,0 +1,43 @@
+#seaMap #mapPinPanel .pin-choices {
+  display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:5px;
+}
+#seaMap .pin-choices .btn {
+  padding:4px 1px; line-height:1.25; font-size:calc(13px * var(--rt)); word-break:keep-all;
+}
+#seaMap .pin-choices .btn[aria-pressed="true"] {
+  background:#dce4d1; border-color:var(--chart-accent); box-shadow:inset 0 0 0 1px var(--chart-accent); font-weight:700;
+}
+#seaMap #mapPinAdd {
+  margin-top:8px; width:100%; background:var(--chart-accent); color:#fff5dc; border-color:var(--chart-accent);
+}
+#seaMap #mapPinPlacing:not([hidden]) {
+  position:absolute; left:50%; top:5px; transform:translateX(-50%); padding:4px 4px 4px 12px;
+  max-width:calc(100% - 10px); width:max-content; display:flex; gap:8px; align-items:center;
+  font-size:calc(13px * var(--rt)); color:var(--chart-ink); background:var(--paper-light);
+  border:1px solid var(--chart-rule); box-shadow:0 3px 10px #392a1c42; border-radius:9px;
+}
+#seaMap #mapPinPlacing .btn { flex:none }
+#seaMap .pin-mode #mapCv { cursor:crosshair }
+#seaMap .pin-mode::after {
+  content:""; position:absolute; pointer-events:none; left:50%; top:50%; transform:translate(-50%,-50%);
+  width:18px; height:18px; border:2px solid #73331f; outline:2px solid #fff2ce; border-radius:50%;
+}
+#seaMap #mapHints button {
+  display:block; text-align:left; padding:10px; line-height:1.4;
+}
+#seaMap .chart-note {
+  display:block; margin-top:6px; padding:5px 0 2px 8px; border-left:2px solid var(--chart-rule);
+  font-size:calc(14px * var(--rt)); line-height:1.5; font-weight:400;
+}
+#seaMap .chart-note strong { display:block; color:var(--chart-accent) }
+#seaMap #mapPinDelete { color:#872f25 }
+#seaMap #mapPinKeep[hidden], #seaMap #mapPinPanel[hidden], #seaMap #mapPinPlacing[hidden] { display:none }
+#seaMap :is(#symPersonalPin,#symHint) { flex-basis:100% }
+@media(max-width:440px) {
+  #seaMap #mapSeaPane .chart-drawer>summary::after { display:none }
+  #seaMap #mapSeaPane .chart-status { overflow-wrap:anywhere }
+  #seaMap .pin-choices .btn span { display:block }
+}
+@media(hover:none) and (pointer:coarse) {
+  #seaMap .pin-key-help { display:none }
+}

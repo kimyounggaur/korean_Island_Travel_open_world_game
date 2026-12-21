@@ -21,9 +21,15 @@ export class StampBook {
 
   /** 새로 찍었으면 true, 이미 있으면 false */
   add(s: Stamp): boolean {
+    if (!this.applyStored(s)) return false;
+    for (const f of this.listeners) f(s);
+    return true;
+  }
+
+  /** Already committed with a village record. Never enqueue another putStamp. */
+  applyStored(s: Stamp): boolean {
     if (this.has(s.id)) return false;
     this.list.push({ ...s });
-    for (const f of this.listeners) f(s);
     return true;
   }
 

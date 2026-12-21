@@ -9,7 +9,9 @@ import type { IslandsFile } from '../data/islands';
 import { portalFor, type PortalFacts, type PortalFile } from '../data/island-portal';
 import { EMPTY_REGISTRY, registryFor, type RegistryFile, type RegistryIsland } from '../data/island-registry';
 import { esc } from './html';
-import { CARD_T } from './texts';
+import { CARD_T, VILLAGE_T } from './texts';
+import type { HintId } from '../journal/record-box';
+import { hintCards, hintName, visitedHints, visitedSightIndices, type VillageContext } from '../village/notes';
 import { SOIJAK_FEATURES, type SoijakFeatures } from '../data/soijak-content';
 import { SOIJAK_CARD_T } from './texts';
 
@@ -53,6 +55,8 @@ export function infoLines(id: CardId, reg: RegistryIsland | null, portal: Portal
 }
 
 export interface IslandCardOptions {
+  village?: () => VillageContext | undefined;
+  openHint?: (id: HintId) => void;
   soijakExhibited?: () => boolean | undefined;
   openSoijakGuide?: () => void;
 }
@@ -93,8 +97,21 @@ export function cardHtml(id: CardId, file: IslandsFile, info: CardInfo = NO_INFO
   h += `<h3>${CT.introH}</h3>`;
   h += d.intro.length ? `<p>${d.intro.map(esc).join(' ')}</p>` : `<p class="small">${esc(EMPTY_TOUR)}</p>`;
 
+  const visits = visitedHints(options.village?.()).filter(hint => hintCards[hint] === id);
   if (d.sights.length) {
-    h += `<h3>${CT.sightsH}</h3><ul class="sights">${d.sights.map((s) => `<li>${esc(s.name)} <span class="small">${esc(SIGHT_TYPE[s.type] ?? '')}</span></li>`).join('')}</ul>`;
+    const matched = visitedSightIndices(visits, d.sights.map(s => s.name));
+    h += `<h3>${CT.sightsH}</h3><ul class="sights">${d.sights.map((s,i) => `<li>${esc(s.name)} <span class="small">${esc(SIGHT_TYPE[s.type] ?? '')}</span>${matched.has(i) ? ` <span class="chip">${esc(VILLAGE_T.visited)}</span>` : ''}</li>`).join('')}</ul>`;
+  }
+
+  if (visits.length) {
+    h += `<section class="village-visits"><h3>${esc(VILLAGE_T.visitedTitle)}</h3><ul>`;
+    for (const hint of visits) {
+      const title = esc(hintName(hint));
+      h += options.openHint
+        ? `<li><button type="button" data-visit="${esc(hint)}">${title} · ${esc(VILLAGE_T.onMap)}</button></li>`
+        : `<li>${title}</li>`;
+    }
+    h += '</ul></section>';
   }
 
   if (id === 'soijak') h += soijakActivityHtml(SOIJAK_FEATURES, options.soijakExhibited?.(), !!options.openSoijakGuide);
@@ -118,6 +135,7 @@ export function cardHtml(id: CardId, file: IslandsFile, info: CardInfo = NO_INFO
 
 /** 섬 카드 화면. 열 때마다 본문을 다시 만들고, 사진이 불러와지지 않으면 사진 칸을 지운다. */
 export class IslandCardUi {
+  private current?: CardId;
   constructor(
     private readonly file: IslandsFile,
     private readonly title: HTMLElement,
@@ -126,6 +144,11 @@ export class IslandCardUi {
     private readonly options: IslandCardOptions = {},
   ) {
     body.addEventListener('click', (e) => {
+      const visit = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-visit]')?.dataset.visit;
+      if (visit) {
+        const hint = visitedHints(this.options.village?.()).find(id => id === visit);
+        if (hint) this.options.openHint?.(hint);
+      }
       if ((e.target as HTMLElement | null)?.closest('[data-soijak-guide]')) this.options.openSoijakGuide?.();
     });
     // 사진 주소가 막히거나 사라졌을 때(오류 이벤트는 거품이 일지 않아 잡기 단계에서 듣는다)
@@ -139,7 +162,19 @@ export class IslandCardUi {
     );
   }
 
+  refreshVillage(): void {
+    if (!this.current || !this.body.closest('.sheet.open')) return;
+    const target = (document.activeElement as HTMLElement | null)?.dataset.visit;
+    this.render(this.current);
+    if (target) {
+      const focus = Array.from(this.body.querySelectorAll<HTMLButtonElement>('[data-visit]'))
+        .find(button => button.dataset.visit === target);
+      (focus ?? this.body.closest('.sheet')?.querySelector<HTMLButtonElement>('[data-close]'))?.focus({preventScroll:true});
+    }
+  }
+
   render(id: CardId): void {
+    this.current = id;
     this.title.textContent = cardTitle(id);
     this.body.innerHTML = cardHtml(id, this.file, this.info, this.options);
   }

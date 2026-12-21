@@ -1,3 +1,7 @@
+import { chartChoices, drawChartAnnotations, type ChartHit as HitRegion } from './chart-annotations';
+import type { MapPin } from './chart-pins';
+import type { PortSpec } from '../play/port-travel';
+import { layoutLocalPortMarks, drawPortGroup, portBox, PORT_PX, type PortMark } from './port-marks';
 /**
  * 해도(바다 지도): 직접 그린 느낌의 단순한 지도. 지형 높이에서 지금 물높이로 '드러난 곳'과 '얕은 곳'을 칠하므로
  * 물때에 따라 풀등과 목섬 바닷길이 나타났다 사라진다. 배(또는 사람) 위치, 관측 지점, 이름, 방위, 축척 막대를 그린다.
@@ -10,7 +14,7 @@ import { chartArt, CHART_FONT } from './chart-art';
 import { strokeTrack } from './track-draw';
 import type { TrackView } from '../play/track';
 
-import { centerOn, fitView, limitsOf, panBy, pinchView, placeLabels, resizeView, scaleBar, toPx, zoomAt, type Bounds, type LabelReq, type View, type XZ } from './chart-view';
+import { centerOn, fitView, limitsOf, panBy, pinchView, placeLabels, resizeView, scaleBar, toPx, toWorld, zoomAt, type Bounds, type LabelReq, type View, type XZ } from './chart-view';
 export { mapBounds, mapAspect, fitView, scaleBar, type Bounds, type XZ } from './chart-view';
 export interface MapLabel {
   /** 권역에 정의된 안정적인 ID (없으면 이름을 보기 ID로 쓴다) */
@@ -60,7 +64,21 @@ export interface MapPier {
   sides: MapPierSide[];
 }
 
+export interface MapHint {
+  id: string;
+  x: number;
+  z: number;
+  name: string;
+  clue: string;
+  visited: boolean;
+  cardId: string;
+  spot: boolean;
+  notes: readonly { author: string; body: string }[];
+}
 export interface MapSpec {
+  /** 읽은 쪽지와 필터를 통과한 핀. 큰 해도에서만 그린다. */
+  hints?: readonly MapHint[];
+  pins?: readonly MapPin[];
   bounds: Bounds;
   /** 높이 자료가 유효한 범위. 밖은 깊은 물로 가정하지 않는다. */
   terrainBounds?: Bounds;
@@ -70,6 +88,7 @@ export interface MapSpec {
   bars: MapBar[];
   /** 방파제·대합실(게임 좌표). 시설이 없는 바다에서는 이 항목 자체가 없다. p는 자리를 확인하기 전인 시설. */
   harbor?: MapHarbor;
+  ports?: PortSpec[];
 }
 
 export interface MapHarbor {
@@ -234,14 +253,11 @@ export function mapCanvasSize(avail: number, viewportHeight: number, tabsBottom:
   return { w, h };
 }
 
-export type SeaSelection = { kind: 'spot' | 'label' | 'bar' | 'pier'; id: string };
+export type SeaSelection = { kind: 'spot' | 'label' | 'bar' | 'pier' | 'port' | 'hint' | 'pin'; id: string };
 export interface SeaRecordState {
   spots?: ReadonlyMap<string, 'low' | 'high' | 'both'>;
   visited?: ReadonlySet<string>;
   bars?: ReadonlySet<string>;
-}
-interface HitRegion extends SeaSelection {
-  x: number; y: number; ax: number; ay: number; r: number; box?: { x: number; y: number; w: number; h: number };
 }
 export function labelId(l: MapLabel): string { return l.id ?? l.name; }
 const MAX_LOCAL_ZOOM = 8;
@@ -337,6 +353,8 @@ export class SeaMapUi {
   private focusPending: XZ | null = null;
   private fitPending = false;
   private hits: HitRegion[] = [];
+  private portsDrawn: PortMark[] = [];
+  get portMarks(): readonly PortMark[] { return this.portsDrawn.map(m => ({ ...m })); }
   private ptrs = new Map<number, XZ>();
   private tap: { x: number; y: number; t: number; moved: boolean } | null = null;
   private raf: number | null = null;
@@ -346,6 +364,8 @@ export class SeaMapUi {
   private assetsRequested = false;
   private observer: ResizeObserver | null = null;
 
+  onPlacePin?: (point: XZ | null) => void;
+  onCancelPlace?: () => void;
   onSelect?: (selection: SeaSelection | null) => void;
   onCandidates?: (choices: readonly SeaSelection[]) => void;
 
@@ -372,6 +392,17 @@ export class SeaMapUi {
     if (!inBounds(this.spec.terrainBounds ?? this.spec.bounds, x, z)) return undefined;
     const h = this.heightAt(x, z);
     return Number.isFinite(h) ? cellOf(h, this.lastNow?.lv ?? 0) : undefined;
+  }
+
+  setAnnotations(hints: readonly MapHint[], pins: readonly MapPin[]): void {
+    this.spec.hints = hints;
+    this.spec.pins = pins;
+    this.hits = this.hits.filter(h => h.kind !== 'pin' && h.kind !== 'hint');
+    if (this.selection && !this.find(this.selection.kind, this.selection.id)) {
+      this.focusPending = null;
+      this.clearSelection();
+    }
+    this.schedule();
   }
 
   setRecordState(state: SeaRecordState = {}): void {
@@ -401,6 +432,12 @@ export class SeaMapUi {
   }
 
   private find(kind: SeaSelection['kind'], id: string): { x: number; z: number } | undefined {
+    if (kind === 'pin') return this.spec.pins?.find(p => p.id === id);
+    if (kind === 'hint') return this.spec.hints?.find(p => p.id === id);
+    if (kind === 'port') {
+      const p = this.spec.ports?.find(p => p.id === id);
+      return p && { x: p.end[0], z: p.end[1] };
+    }
     if (kind === 'pier') {
       const p = this.spec.piers.find(p => p.id === id);
       return p && { x: p.x1, z: p.z1 };
@@ -482,7 +519,7 @@ export class SeaMapUi {
     this.schedule();
   }
 
-  cancelPointer(): void { this.cancelInteractions(); }
+  cancelPointer(): void { this.cancelInteractions(); this.onCancelPlace?.(); }
 
   private bind(): void {
     const cv = this.canvas;
@@ -554,6 +591,7 @@ export class SeaMapUi {
       else if (e.key === '+' || e.key === '=') this.zoomBy(STEP);
       else if (e.key === '-') this.zoomBy(1 / STEP);
       else if (e.key === '0') this.fitAllView();
+      else if (e.key === 'Enter' && this.onPlacePin) this.click(w / 2, h / 2);
       else return;
       e.preventDefault();
       e.stopPropagation();
@@ -566,19 +604,16 @@ export class SeaMapUi {
   }
 
   private click(x: number, y: number): void {
-    const choices = this.hits.flatMap((hit) => {
-      const box = hit.box;
-      const inBox = box && x >= box.x - 3 && x <= box.x + box.w + 3 && y >= box.y - 3 && y <= box.y + box.h + 3;
-      const visual = Math.hypot(x - hit.x, y - hit.y);
-      const anchor = Math.hypot(x - hit.ax, y - hit.ay);
-      return (inBox || Math.min(visual, anchor) <= hit.r) ?
-        [{ selection: { kind: hit.kind, id: hit.id }, d: inBox ? 0 : Math.min(visual, anchor), visual }] : [];
-    }).sort((a, b) => a.d - b.d || a.visual - b.visual);
-    const unique = choices.filter((c, i) => !choices.slice(0, i).some((a) => sameSelection(a.selection, c.selection) || (a.selection.id === c.selection.id && [a.selection.kind,c.selection.kind].every(k => k === 'label' || k === 'bar'))));
-    if (!unique.length) { this.clearSelection(); return; }
-    const [first, second] = unique;
-    if (second && this.onCandidates && !(first.visual <= 9 && second.visual > 18)) this.onCandidates(unique.map((a) => a.selection));
-    else this.select(first.selection.kind, first.selection.id);
+    if (!(x >= 0 && x < this.css.w && y >= 0 && y < this.css.h)) return;
+    if (this.onPlacePin) {
+      const point = toWorld(this.v, x, y);
+      this.onPlacePin(this.cellAt(...point) === undefined ? null : point);
+      return;
+    }
+    const choices = chartChoices(this.hits, x, y);
+    if (!choices.length) this.clearSelection();
+    else if (choices.length > 1 && this.onCandidates) this.onCandidates(choices);
+    else this.select(choices[0].kind, choices[0].id);
   }
 
   /** 실제 래퍼 공간과 CSS px 좌표를 사용한다. 숨은 지도는 캐시만 보존한다. */
@@ -909,6 +944,15 @@ export class SeaMapUi {
       this.hits.push({ kind: 'spot', id: s.id, x, y: y - 13, ax, ay, r: 22 });
       reserves.push({ x: x - 18, y: y - 35, w: 38, h: 40 });
     });
+    // 항구 이동 표식은 기존 관측·선착장·배와 겹치지 않게 배치한다.
+    const groups = layoutLocalPortMarks(this.spec.ports ?? [], (x, z) => P(x, z), w, h,
+      pinReserved.map(([x, y]) => ({ x, y, r: 16 })));
+    this.portsDrawn = groups.flat();
+    for (const group of groups) {
+      for (const m of group) this.hits.push({ kind: 'port', id: m.id, x: m.x, y: m.y, ax: m.x, ay: m.y, r: PORT_PX.hit });
+      reserves.push(portBox(group[0].x, group[0].y));
+      drawPortGroup(ctx, group, group.some(m => selected('port', m.id)), C.selected);
+    }
     // 조작 버튼과 나침반의 실제 화면 자리도 지명 후보 제외 영역으로 둔다.
     const controls = this.canvas.parentElement?.querySelectorAll<HTMLElement>('button');
     if (controls?.length && this.canvas.getBoundingClientRect) {
@@ -947,6 +991,10 @@ export class SeaMapUi {
       haloText(name, x, y, size, selected('label', req.id) ? C.selected : C.ink);
       const hit = this.hits.find((h) => h.kind === 'label' && h.id === req.id);
       if (hit) { hit.x = x; hit.y = y; hit.box = { x: pos.x, y: pos.y, w: req.w, h: req.h }; }
+    }
+    if (this.spec.hints?.length || this.spec.pins?.length) {
+      for (const hit of this.hits) if (hit.kind === 'label' && hit.box) reserves.push(hit.box);
+      drawChartAnnotations(ctx, w, h, P, this.spec.hints ?? [], this.spec.pins ?? [], this.hits, reserves, selected);
     }
     // 세워 둔 배: 내 모양보다 조금 작게, 내 모양 아래에
     if (anchoredBoat && now?.boat) {

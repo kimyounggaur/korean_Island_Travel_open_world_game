@@ -3,6 +3,9 @@ import { CARD_IDS, FACTS, GRADE, NOTES, tideNote } from './island-facts';
 import { isUnnamed, type RegistryFile } from './island-registry';
 import type { IslandsFile } from './islands';
 import type { ChartFile } from './incheon-chart';
+import { noteAuthor, noteText, revealed, visitedHints, type VillageContext } from '../village/notes';
+import { villageStampId, type HintId } from '../journal/record-box';
+import { VILLAGE_T } from '../ui/texts';
 import type { Stamp } from '../journal/stamps';
 import type { Journal } from '../journal/journal';
 import type { ObsSpot } from '../photo/flow';
@@ -24,6 +27,7 @@ export interface SearchEntry {
   hasPoint?: boolean;
   /** 읽기 전용 문갑도 답례 기록. 다른 섬의 항해록 도장/사진이 아니다. */
   mungapReply?: true;
+  villageHint?: HintId;
 }
 export const normalizeSearch = (s: string): string => s.normalize('NFKC').toLocaleLowerCase('ko').replace(/\s+/g, ' ').trim();
 const compact = (s: string) => normalizeSearch(s).replace(/\s/g, '');
@@ -46,6 +50,7 @@ export function buildSearchIndex(
   piers: readonly MapPier[] = [],
   neighbors: readonly NeighborItem[] = [],
   mungap?: MungapSearchContext,
+  village?: VillageContext,
 ): SearchEntry[] {
   const out: SearchEntry[] = [];
   for (const s of getRollbookSections({ mungap: mungap?.enabled, land: mungap?.land })) for (const c of s.cards) {
@@ -102,8 +107,22 @@ export function buildSearchIndex(
     const title = hint ? `${s.name} · ${hint}` : s.name;
     out.push({kind:'observation',id:s.id,title,description:'관측 사진 지점 · 현재 바다',text:[title,'관측 사진 물때 사진기',...soijakSpotAliases(s.id, SOIJAK_FEATURES)].join(' ')});
   }
+  if (village) {
+    for (const [hint, notes] of revealed(village)) {
+      for (const n of notes) {
+        const title = `${VILLAGE_T.noteLabel(n)} · ${noteAuthor(n)}`, description = noteText(n);
+        out.push({kind:'journal', id:`village-note-${n}`, title, description, text:title+' '+description, villageHint:hint});
+      }
+    }
+  }
   if (journal) {
-    for (const stamp of journal.stamps.all()) out.push(stampEntry(stamp));
+    const visits = new Map(visitedHints(village).map(h => [villageStampId(h),h]));
+    for (const stamp of journal.stamps.all()) {
+      if (stamp.id.startsWith('village-hint-')) {
+        const hint = visits.get(stamp.id);
+        if (hint) out.push({...stampEntry(stamp), villageHint:hint});
+      } else out.push(stampEntry(stamp));
+    }
     for (const vp of journal.pairedIds) {
       const pair = journal.pair(vp); const spot = spots.find(s=>s.id===vp);
       for (const slot of ['low','high'] as const) {

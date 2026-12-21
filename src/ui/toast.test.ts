@@ -58,3 +58,29 @@ describe('알림', () => {
     expect(t.showIfIdle('다음', 2)).toBe(true);
   });
 });
+
+function clockToast(){
+  let now=0;
+  const el=fakeEl();
+  const t=new Toaster(el as unknown as HTMLElement,()=>now);
+  return {el,t,step:(s:number)=>{const dt=s-now;now=s;t.tick(dt);}};
+}
+it('collects for .6s from first, deduplicates and distinguishes hints',()=>{
+  const {el,t,step}=clockToast();
+  t.queue('one','a'); step(.599);expect(t.busy).toBe(false);
+  t.queue('double','a');t.queue('two','b');t.queue('tide','c','neap');
+  step(.601);expect(el.textContent).toContain('2개');expect(el.textContent).toContain('tide');
+  t.queue('later','d');step(4.602);expect(t.busy).toBe(false);step(5.003);expect(el.textContent).toBe('later');
+  step(8.204);expect(t.busy).toBe(false);
+});
+for(const delta of [1.499,1.5]) it('retries interruptions at most once '+delta,()=>{
+  const {t,step}=clockToast(); t.queue('first','a');step(1);step(1+delta);
+  t.show('urgent',.1);expect(t.waiting).toBe(delta<1.5?1:0);
+  step(3);step(3.5);expect(t.busy).toBe(delta<1.5);t.show('urgent');expect(t.waiting).toBe(0);
+});
+it('packs oldest after six and respects expiry during suspension',()=>{
+  const {t,step,el}=clockToast(); t.canShow=()=>false;
+  for(let i=0;i<7;i++){step(i);t.queue(String(i),String(i));expect(t.waiting).toBe(Math.min(i+1,6));}
+  t.canShow=()=>true;step(40);expect(el.textContent).toContain('2개');t.resetQueue();expect(t.busy).toBe(false);
+  t.queue('expired','e');step(80.01);expect(t.busy).toBe(false);
+});

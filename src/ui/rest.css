@@ -1,0 +1,58 @@
+/* Only override visibility during the scene. The HUD retains its own preferences. */
+body.rest-active :is(#labels,#tide .skip,#pierHud,#miniMap,#stick,#helm,#acts,#keys,#perf,#toast,#ijak-context,#ijak-reply) {
+  display:none!important;
+}
+#rest-dialog:not([open]),#rest-strip[hidden],#rest-fade[hidden],#rest-notice:empty {display:none}
+#rest-dialog {
+  position:fixed;inset:auto 0 max(10px,env(safe-area-inset-bottom));margin:0 auto;
+  width:min(466px,calc(100vw - 20px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  max-width:none;max-height:min(82dvh,620px);overflow:auto;overscroll-behavior:contain;
+  color-scheme:light;background:#f5ecd9;color:#203e38;border:1px solid #b49b6e;border-radius:16px;
+  padding:0 14px 14px;font:inherit;font-variant-numeric:tabular-nums;box-shadow:0 10px 34px #03141a66;
+}
+#rest-dialog::backdrop {background:#062a332b}
+#rest-dialog header {
+  display:flex;align-items:center;justify-content:space-between;gap:6px;
+  position:sticky;top:0;background:#f5ecd9;padding:10px 0 4px;
+}
+#rest-title {font-size:1.45em;line-height:1.18;letter-spacing:-.02em}
+#rest-close {
+  flex:none;min-height:44px;padding:4px 12px;border:1px solid #96997b;border-radius:9px;font-weight:600;
+}
+#rest-now,#rest-notice {margin:0 0 10px;font-size:.96em}
+#rest-notice {font-weight:600}
+#rest-options {display:grid;gap:9px}
+#rest-options button {
+  display:grid;gap:2px;min-height:48px;width:100%;text-align:left;
+  background:#fff9eb;border:1px solid #a49e81;border-radius:11px;padding:10px 12px;
+}
+#rest-options strong {font-size:1.1em}
+#rest-options span {font-size:.94em;line-height:1.4}
+#rest-options button[data-rest-kind="board"] {background:#18574f;color:#fff9eb;border-color:#18574f}
+#rest-options button:disabled {background:#e7e1d3;color:#565f57;cursor:default;border-style:dashed}
+#rest-options button:enabled:active {box-shadow:inset 0 0 0 2px currentColor}
+#rest-dialog button:focus-visible {outline-color:#90421f}
+#rest-short {margin:0;padding:4px 3px;font-size:.95em}
+#rest-fade {
+  position:fixed;inset:0;background:#02090b;color:var(--sand);z-index:5;display:grid;place-items:center;
+  font:1.6em "Do Hyeon","IBM Plex Sans KR",sans-serif;pointer-events:none;
+}
+body.rest-active #hud {z-index:6}
+#rest-strip {
+  position:fixed;bottom:max(18px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);
+  z-index:7;display:flex;align-items:center;gap:14px;width:max-content;max-width:calc(100vw - 20px);
+  padding:7px 7px 7px 15px;border:1px solid var(--line);border-radius:15px;
+  color:var(--ink);background:rgba(5,34,42,.92);box-shadow:0 4px 12px #03141a55;
+}
+#rest-caption {font-size:.96em}
+#rest-stop {flex:none;min-height:46px;padding:6px 13px;border-radius:10px;background:var(--sand);color:var(--deep);font-weight:600}
+@media(max-height:480px) {
+  #rest-dialog {max-height:calc(100dvh - 22px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
+  #rest-strip {bottom:max(8px,env(safe-area-inset-bottom))}
+}
+@media(max-width:360px) {
+  #rest-strip {gap:8px;padding-left:10px}
+  #rest-caption {font-size:.88em}
+  #rest-stop {padding-inline:9px}
+  #rest-title {font-size:1.2em}
+}

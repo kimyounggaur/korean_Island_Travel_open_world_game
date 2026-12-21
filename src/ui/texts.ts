@@ -419,6 +419,53 @@ export const INC_T = {
   where: (sigungu: string, eupmyeon: string | null): string => (eupmyeon ? `${sigungu} ${eupmyeon}` : sigungu),
 } as const;
 
+/**
+ * 항구 바로 가기(play/port-travel.ts, ui/port-marks.ts, docs/11_항구바로가기_v1.0.md): 해도의 닻을 누르면 뜨는 항구 카드와 닿은 뒤 알림.
+ * 거리는 10 m 단위로 반올림한 게임 m다(실제 거리가 아니다). 바다 시간은 흐르지 않는다(W-2).
+ */
+export const PORT_T = {
+  /** '장소 목록' 서랍의 묶음 이름(index.html) */
+  listH: '항구',
+  /** '이 바다' 범례의 기호 설명 한 줄(index.html) */
+  symbol: '배로 바로 갈 수 있는 항구',
+  /** 지금 배 자리에서 도착 자리(또는 선착장 끝)까지 */
+  dist: (m: number): string => `지금 배 자리에서 곧게 약 ${m} 게임 m`,
+  beside: '닿으면 선착장 바로 옆에 배를 대요.',
+  off: (m: number): string => `물이 빠져 선착장에서 약 ${m} m 떨어진 곳에 닿아요.`,
+  outside: (m: number): string => `물이 많이 빠져 선착장 앞바다가 지금 배가 있는 물길과 끊겼어요. 선착장에서 약 ${m} m 떨어진 바깥 바다에 닿아요.`,
+  /** 갈 수 있을 때 늘 덧붙이는 말 */
+  same: '바로 옮겨 가므로 바다 시간은 그대로예요.',
+  go: '이 항구로 가기',
+  /** 갈 수 없는 까닭(단추는 눌리지 않는다) */
+  why: {
+    walking: '걷는 동안에는 갈 수 없어요. 배에 오른 뒤 가세요.',
+    grounded: '배가 얹혀 있어요. [밀어내기]로 띄운 뒤 갈 수 있어요.',
+    pushing: '배를 밀어내는 중이에요. 끝난 뒤 갈 수 있어요.',
+    skipping: '시간을 건너뛰는 중이에요. 끝난 뒤 갈 수 있어요.',
+    here: '배가 이미 이 항구 앞에 있어요.',
+    missed: '물때를 놓쳤어요. [배에서 다시 시작]을 누른 뒤 갈 수 있어요.',
+  },
+  /** 배가 끊긴 물길(웅덩이) 안에 있을 때. when은 바다 시간(예: '1시간 20분'), 모르면 null */
+  pool: (when: string | null): string =>
+    `지금 배가 있는 물길이 큰 바다와 끊겨 있어요. ${when ? `물이 차오르면(바다 시간 약 ${when} 뒤) 갈 수 있어요.` : '물이 차오를 때까지 기다리세요.'}`,
+  /** 배는 큰 바다에 있지만 항구 가까이에 배를 댈 곳이 없을 때 */
+  cut: (when: string | null): string =>
+    `물이 많이 빠져 이 항구 가까이에 배를 댈 곳이 없어요. ${when ? `물이 차오르면(바다 시간 약 ${when} 뒤) 갈 수 있어요.` : '물이 차오를 때까지 기다리세요.'}`,
+  /** 기다릴 바다 시간: 5분 단위로 반올림 */
+  wait: (min: number): string => {
+    const m = Math.max(5, Math.round(min / 5) * 5);
+    const h = Math.floor(m / 60);
+    const r = m % 60;
+    return h ? (r ? `${h}시간 ${r}분` : `${h}시간`) : `${r}분`;
+  },
+  /** 닿은 뒤 알림 */
+  arrived: (name: string): string => `${name}에 닿았어요.`,
+  arrivedOff: (name: string, m: number): string => `물이 빠져 ${name}에서 약 ${m} m 떨어진 곳에 닿았어요.`,
+  arrivedOutside: (name: string, m: number): string => `물이 많이 빠져 ${name} 바깥 바다에 닿았어요. 선착장까지 약 ${m} m예요.`,
+  /** 단추를 누른 사이에 배 상태가 바뀌어 옮기지 못했을 때 */
+  failed: '지금은 갈 수 없어요. 해도의 항구 카드를 다시 열어 보세요.',
+} as const;
+
 /** 처음 10분 안내 말풍선(play/guide.ts): 흐름 순서대로 한 번씩 */
 export const GUIDE_T = {
   drive: { msg: '큰풀안 앞바다예요. 물이 높고, 지금 빠지는 중이에요. 배를 몰아 보세요. (컴퓨터 W A S D, 폰은 왼쪽 조이스틱)', sec: 6 },
@@ -1522,6 +1569,164 @@ export const SOYA_T_TEXT = {
   main_008: "[소야도] 그림도감 초기화 실패",
 } as const;
 
+/** Seated rest and shared tide advice. */
+export const REST_T = {
+  open: '쉬어 가기',
+  stop: '그만 쉬기',
+  close: '닫기',
+  title: '언제까지 쉬어 갈까요?',
+  now: (time: string, phase: 'low'|'high'|'ebb'|'flood') => {
+    const text = {low:'썰물 무렵', high:'밀물 무렵', ebb:'물이 빠지는 중', flood:'물이 드는 중'};
+    return `지금은 ${time}, ${text[phase]}이에요.`;
+  },
+  until: (kind: 'low'|'high'|'board', at: string) => {
+    const label = {low:'썰물까지', high:'밀물까지', board:'다음 승선 때까지'};
+    return `${label[kind]} · ${at}쯤`;
+  },
+  level: (v: string) => `물 높이 ${v}`,
+  exposed: '풀등이 드러나요.',
+  submerged: '풀등은 물 밑에 있어요.',
+  boat: {
+    ready: '그때는 배를 탈 수 있어요.',
+    stillReady: '그때도 배를 탈 수 있어요.',
+    grounded: '그때는 배가 바닥에 얹혀 있어요. 물이 들면 다시 탈 수 있어요.',
+    shallow: '그때는 물이 얕아 배를 탈 수 없어요. 물이 더 들어야 해요.',
+    blocked: '그때는 배가 안전하게 나갈 수 없어요.',
+  },
+  span: (minutes: number) => {
+    const h = Math.floor(minutes / 60), m = minutes % 60;
+    return [h && `${h}시간`, m && `${m}분`].filter(Boolean).join(' ') || '잠깐';
+  },
+  board: (duration: string) => `선착장이 열리는 때예요. 바다 시간으로 ${duration}쯤 열려 있어요.`,
+  shortWindow: (at: string, duration: string) => `다음에 선착장이 열리는 건 ${at}쯤이고 ${duration}쯤만 열려요. 사다리 앞에서 [${PIER_T.waitButton}]를 쓰는 편이 좋아요.`,
+  soon: { low:'곧 썰물이에요.', high:'곧 밀물이에요.' },
+  missing: { low:'다음 썰물 때를 알 수 없어요.', high:'다음 밀물 때를 알 수 없어요.' },
+  changed: '물때가 바뀌었어요. 다시 골라 주세요.',
+  ebb: '쉬는 중 · 물이 빠지고 있어요',
+  flood: '쉬는 중 · 물이 들어오고 있어요',
+  cycles: (n: number) => `물이 ${n}번 들고 났어요`,
+  finished: {
+    low:'썰물이에요. 물이 가장 낮은 때예요.',
+    high:'밀물이에요. 물이 가장 높은 때예요.',
+    board:'선착장이 열렸어요. 배를 탈 수 있어요.',
+  },
+  neap: `요즘은 물이 덜 빠지는 조금 무렵이에요. 설정의 [${SET_T.toSpring}]로 큰 물때로 갈 수 있어요.`,
+} as const;
+
+/** 물때 마을 게시판. 번호는 항해록에 저장된 쪽지의 영구 식별자다. */
+export const VILLAGE_T = {
+  show: '게시판 보기',
+  close: '닫기',
+  titles: { daeijak: '대이작 마을 게시판', soijak: '소이작 대합실 게시판', seungbong: '승봉 대합실 게시판' },
+  onMap: '해도에서 보기',
+  onCard: '섬 카드에서 보기',
+  unread: '새 쪽지',
+  read: '읽음',
+  visited: '다녀옴',
+  boardNote: '쪽지는 가 볼 만한 곳을 알려 줄 뿐이에요. 안 가도 괜찮아요.',
+  shelter: '게시판은 언덕 위 마당에 있어요.',
+  traveler: '먼저 다녀간 여행자',
+  names: {
+    'soijak-lookout': '소이작도 풀등전망대',
+    lookout: '부아산 전망대',
+    largeBeach: '큰풀안 조망 쉼터',
+    music: '오형제바위 음악 전망대',
+    'seungbong-beach': '승봉도 부두치 해변',
+    'buoy-keunpulan': '큰풀안 앞 관측 부표',
+  },
+  clues: { lookout: '섬 세 개가 보이는 자리', largeBeach: '하늘이 쌍안경을 드는 쉼터', music: '소리 나는 나무판 다섯 개' },
+  keywords: { 'soijak-lookout': '풀등전망대', lookout: '부아산', largeBeach: '큰풀안', music: '오형제바위', 'seungbong-beach': '부두치' },
+  notes: {
+    1: '건너편 소이작 언덕에 서면 풀등이 한눈에 들어온대요. 물이 빠진 날이면 더 좋고요.',
+    2: '숲길을 끝까지 오르면 섬 세 개가 나란히 보이는 자리가 있어요.',
+    4: '하늘이 큰풀안 쉼터에서 쌍안경을 들고 있으면 물이 많이 빠진 거예요.',
+    6: '선착장에서 언덕을 오르면 밧줄 난간이 나와요. 풀등이 가장 잘 보이는 자리예요.',
+    7: '대이작 바닷가 길에 두드리면 소리가 나는 나무판 다섯 개가 있대요.',
+    8: '부두치 해변에서는 물이 빠지면 작은 섬까지 모랫길이 열린대요.',
+    9: '대이작 큰풀안 앞바다에 부표가 하나 떠 있어요. 그 옆에서 찍으면 풀등이 정면이래요.',
+  },
+  noteLabel: (id: number) => `쪽지 ${id}`,
+  stampName: (name: string) => `쪽지 따라 ${name}`,
+  found: '쪽지에서 본 그 자리예요. 해도의 물음표가 이름으로 바뀌었어요.',
+  checked: '쪽지에서 본 그 자리예요. 항해록에 도장이 찍혔어요.',
+  visitedTitle: '쪽지로 다녀온 곳',
+  saving: '항해록에 남기는 중이에요.',
+  failed: '쪽지를 저장하지 못했어요. 다시 펼쳐 보세요.',
+} as const;
+
+export const CHART_PIN_T = {
+  title: '내 핀',
+  newPin: '핀 꽂기',
+  choose: '새 핀 색',
+  filters: '색별 보기',
+  all: '전체',
+  colors: { red: '빨강', blue: '파랑', green: '초록' },
+  name: (color: string, index: number) => `${color} 핀 ${index}`,
+  placement: (color: string) => `${color} 핀을 꽂을 곳을 눌러요.`,
+  keyboard: '방향키로 해도를 옮기고 Enter를 누르면 가운데에 핀을 꽂아요.',
+  outside: '자료가 있는 곳에 꽂아 주세요.',
+  empty: '이 색으로 꽂은 핀이 없어요.',
+  local: '핀은 이 기기에 남아요. 항해록을 비워도 핀은 따로 지워야 해요.',
+  temporary: '이 핀은 기기에 저장할 수 없어 이번에만 보여요.',
+  cancel: '취소',
+  remove: '이 핀 지우기',
+  confirm: '핀 지우기 확인',
+  failed: '이 핀을 지우지 못했어요. 다시 시도해 주세요.',
+  pins: '내가 꽂은 것',
+  hints: '쪽지가 알려 준 곳',
+  explain: '가까이 가면 이름이 드러나요. 해도에서 골라도 배나 사람은 옮겨 가지 않아요.',
+} as const;
+
+export const TIDE_RESIDENT_T = {
+  yeonok: {
+    ebb: '물이 빠지고 있어요. 풀등 보러 가기 좋은 때예요.',
+    low: '지금이 썰물 무렵이에요. 하늘은 벌써 쉼터에 가 있을걸요.',
+    flood: '물이 돌아오고 있어요. 바다가 금세 넓어질 거예요.',
+    high: '물이 가득 찼네요. 이런 날은 차양 아래가 제일이에요.',
+    extra: '안개가 걷히면 바다가 더 가까워 보여요.',
+  },
+  doyun: {
+    flood: '물 들어온다, 배 줄 좀 봐야겠네.',
+    high: '물이 높을 땐 배 대기가 한결 편해요.',
+    ebb: '물이 빠질 땐 줄을 넉넉히 풀어 줘야 해요.',
+    low: '물이 다 빠졌네요. 선착장 기둥을 보면 얼마나 빠졌는지 알 수 있어요.',
+    extra: '해가 지면 방파제 끝에 초록 불이 켜져요.',
+  },
+  haneul: {
+    low: '풀등이 다 드러났어요. 쌍안경으로 보면 끝에서 끝까지 다 보여요.',
+    ebb: '물이 빠지는 중이에요. 조금 있으면 모래가 보일 거예요.',
+    flood: '물이 차오르면 풀등은 금세 사라져요.',
+    high: '지금은 풀등이 물 밑에 있어요.',
+    extra: '숲에서는 바람 소리로 날씨를 짐작해요.',
+  },
+  chorong: {
+    low: '바다가 저 멀리 물러났어요. 이럴 땐 여기서 보는 게 제일 좋아요.',
+    ebb: '하나, 둘, 셋. 바위를 세는 동안에도 물이 조금 빠졌어요.',
+    flood: '어, 물이 오고 있어요!',
+    high: '물이 가득 찼어요. 바다가 가까워졌어요.',
+    extra: '자전거 타고 마을 한 바퀴 돌고 왔어요.',
+  },
+} as const;
+
+export const JOURNAL_TABS_T = {
+  order: [
+    ['diary', '항해 일기'], ['found', '찾은 것'], ['photos', '사진과 그림'],
+    ['people', '사람들'], ['notebook', '바다 수첩'], ['boat', '내 배'],
+  ],
+  label: '항해록 책갈피',
+  visited: '쪽지로 다녀온 곳',
+  stampPrefix: '쪽지 따라 ',
+} as const;
+
+export const LOOP_ACTION_T = {
+  more:'더 보기', rest:'쉬어 가기',
+  stamps:(count:number)=>'항해록에 도장 '+count+'개를 남겼어요.',
+  guide:'마당과 큰풀안에서 바다를 바라본 뒤 쉬어 가기를 누르세요. 쉬는 동안 이동 키나 그만 쉬기를 누르면 그 시각에 멈춰요.',
+  notes:'대이작도·소이작도·승봉도 게시판에서 쪽지를 읽어 보세요. 큰 해도에 찍힌 물음표를 찾아 직접 걸어가면 항해록에 도장이 남아요.',
+  tide:'물때가 바뀌면 주민이 쉬거나 일하는 자리도 달라져요. 가까이 다가가 잠시 멈춰 보세요.',
+  tabs:'항해록의 두 책갈피로 지난 여행과 섬에서 만난 사람들을 찾아보세요.',
+  init:'섬 산책의 일부 기능을 준비하지 못했어요.',
+};
 
 /** Fictional Gimpo practice scenario status and actions. */
 export const GIMPO_TRAINING_T = {

@@ -1,3 +1,4 @@
+import { PORT } from './port-travel';
 /**
  * 놀이의 상태 기계: 배를 몰다가 내리고, 걷고, 물이 돌아온다는 경고를 받고, 물때를 놓치거나 배로 돌아오는 흐름.
  * 화면(DOM, three)을 모른다. 바깥과는 PlayEvents로만 이야기한다(알림, 소리, 경고 띠, 놓침 화면).
@@ -10,7 +11,7 @@ import { BOAT, DRAFT, DRY_DEPTH, MSG as BOAT_MSG, findDeep, findDry, isGrounded,
 import { MSG as WALK_MSG, WALK, isMissed, moveVector, rampRun, skipBlocked, stepWalk, warnHtml, warnInfo, type Walker } from './walk';
 import { ACT_T, HUD_T, STAMP_T, PIER_T } from '../ui/texts';
 import { FORM, advanceForm, canStart, formMix, newForm, probeAhead, type FormBeat, type FormDecision, type FormGuards, type FormReason, type FormSample, type FormState } from './form';
-import { type Berth, type PierSite, type Pose, PIER, boatPoints, pierContains, segmentPierBlocked } from '../world/pier-plan';
+import { type Berth, type PierSite, type Pose, PIER, boatPoints, harborHullBlocked, maxBoatBottom, pierBoatCollision, pierContains, segmentPierBlocked } from '../world/pier-plan';
 import { type Support, walkSupport as resolveWalkSupport, supportAt } from '../world/pier-surface';
 import { promenadeContains, type PromenadePlan } from '../world/promenade';
 import { approachBerth, assessBerth, assessReturn, berthReady, nextBerthWindow, sweptBoat, type Assessment } from './berthing';
@@ -135,6 +136,7 @@ export class PlaySession {
   missedOpen = false;
   /** 사진기·항해록 같은 다른 화면이 열려 있으면 true: 행동 버튼이 잠긴다 */
   uiLock = false;
+  restActive = false;
   /** 마지막으로 계산한 물 높이와 변화율 */
   lv = 0;
   rt = 0;
@@ -216,12 +218,12 @@ export class PlaySession {
    * ②가 없으면 방파제 바로 옆에 뜬 배에서 내릴 때 윗길 건너편에 내려설 수 있다(항구 설계서 F-2-2 보강).
    * 길 검사는 마른 후보에만 한다. 막는 함수(pathBlocked)가 없으면 예전과 같다.
    */
-  private landDepthFrom(fx: number, fz: number): DepthFn {
+  private landDepthFrom(fx: number, fz: number, lv = this.lv): DepthFn {
     const blocked = this.cfg.pathBlocked;
     return (x, z) => {
-      const d = this.depthAt(x, z);
+      const d = lv - this.cfg.heightAt(x, z);
       if (d >= DRY_DEPTH) return d;
-      return this.cfg.noLanding?.(x, z) || this.onPier(x, z) || promenadeContains(this.cfg.pier?.promenade, x, z) || blocked?.(fx, fz, x, z, this.lv) ||
+      return this.cfg.noLanding?.(x, z) || this.onPier(x, z) || promenadeContains(this.cfg.pier?.promenade, x, z) || blocked?.(fx, fz, x, z, lv) ||
         this.pierSegmentBlocked(fx, fz, x, z) ? 99 : d;
     };
   }
@@ -462,7 +464,7 @@ export class PlaySession {
     this.walkedNow = false;
     this.tideNoticeT -= dt;
     this.refresh();
-    const active = !this.cfg.clock.skipping && !this.missedOpen;
+    const active = !this.restActive && !this.cfg.clock.skipping && !this.missedOpen;
     if (Number.isNaN(this.lastRt)) this.lastRt = this.rt;
     if (this.lastRt < 0 && this.rt >= 0 && active && (this.mode === 'walk' || this.barDist() < this.cfg.size * 0.32)) {
       ev.toast(WALK_MSG.tideTurned);
@@ -472,7 +474,7 @@ export class PlaySession {
     this.shallowT -= dt;
     this.slowT -= dt;
     this.transferT = Math.max(0, this.transferT - dt);
-    if (this.transferT > 0 || this.cfg.clock.skipping) inp = { x: 0, y: 0 };
+    if (this.restActive || this.transferT > 0 || this.cfg.clock.skipping) inp = { x: 0, y: 0 };
 
     this.lastApproachSpeed = null;
     if (this.mode === 'boat') {
@@ -617,11 +619,8 @@ export class PlaySession {
     if (!p) return null;
     let a: Assessment | null;
     if (this.mode === 'boat') {
-      a = assessBerth(p.sites, this.boat, this.lv, this.cfg.heightAt, {
-        ...this.hullOptions(), preferred: this.preferredBerth ?? undefined,
-      });
+      a = this.assessBoatBerth(this.boat, this.lv, this.cfg.clock.t, this.preferredBerth ?? undefined);
       this.preferredBerth = a?.berth ?? null;
-      if (a?.action === 'land' && !this.fiveMinuteReady(a.berth)) a = { ...a, action: null, reason: 'wait' };
     } else if (this.mooring) {
       const site = p.sites.find(s => s.id === this.mooring!.berth.pierId);
       a = site ? assessReturn(site, this.mooring.berth, this.pl, this.walkSupport, this.lv) : null;
@@ -632,6 +631,14 @@ export class PlaySession {
     return a;
   }
 
+  /** 실제 접안과 항구 이동 후보에 공통으로 쓰는 판정. 후보 검사에서는 이전 접안 선호를 쓰지 않는다. */
+  private assessBoatBerth(boat: Pose & { v: number }, water: number, t: number, preferred?: Berth): Assessment | null {
+    const p = this.cfg.pier;
+    if (!p) return null;
+    const a = assessBerth(p.sites, boat, water, this.cfg.heightAt, { ...this.hullOptions(), preferred });
+    return a?.action === 'land' && !this.fiveMinuteReady(a.berth, t) ? { ...a, action: null, reason: 'wait' } : a;
+  }
+
   /** 잔교에서 55m 안으로 들어오면 안내만 띄우며 65m에서 해제한다. 행동 범위와 독립적이다. */
   approachAssessment(): Assessment | null {
     if (!this.cfg.pier || this.mode !== 'boat') return null;
@@ -640,13 +647,13 @@ export class PlaySession {
     return a;
   }
 
-  private fiveMinuteReady(berth: Berth): boolean {
-    const { model, clock } = this.cfg;
+  private fiveMinuteReady(berth: Berth, t = this.cfg.clock.t): boolean {
+    const { model } = this.cfg;
     // 30초 간격. 수위 변화율의 상계로 두 검사 시각 사이에서도 여유를 확보한다.
     const step = 1 / 120;
     const pad = model.terms.reduce((v, c) => v + Math.abs(c.amp * c.speed) * Math.PI / 180, 0) * step / 2;
     for (let i = 0; i <= 10; i++) {
-      const w = level(model, clock.t + i * step);
+      const w = level(model, t + i * step);
       if (!berthReady(berth, w - pad) || !berthReady(berth, w + pad)) return false;
     }
     return true;
@@ -806,7 +813,7 @@ export class PlaySession {
     return k;
   }
 
-  private clearDeparture(berth: Berth, water: number): boolean {
+  clearDeparture(berth: Berth, water: number): boolean {
     const p = this.cfg.pier;
     const end = berth.exit[berth.exit.length - 1];
     return !!p && !!end && !sweptBoat(p.sites, berth.boat, end, water, this.cfg.heightAt,
@@ -894,6 +901,60 @@ export class PlaySession {
     this.reset(pose);
     this.home = home;
     events.toast(PIER_T.recovered, 4);
+    return true;
+  }
+
+  /** 항구 바로 가기: 출발 상태와 관계없이 도착 자세만 검사한다. 실시간 세션·시계·캐시는 바꾸지 않는다.
+   * 미리보기와 미래 물때 예측에 사용하며, 실제 이동은 아래 relocate에서 지금 시각으로 다시 검사한다.
+   * 권역 안 선체 전체의 부유·충돌, 실제 하선 조건을 확인한다. */
+  canRelocateTo(x: number, z: number, h: number, lv = level(this.cfg.model, this.cfg.clock.t),
+    lvLater = level(this.cfg.model, this.cfg.clock.t + PORT.laterH), t = this.cfg.clock.t): boolean {
+    if (![x, z, h, lv, lvLater, t].every(Number.isFinite) || Math.abs(x) > this.limit() || Math.abs(z) > this.limit()) return false;
+    const { heightAt, pier } = this.cfg;
+    const bottom = heightAt(x, z);
+    if (!Number.isFinite(bottom) || lv - bottom < PORT.needNow || lvLater - bottom < PORT.needLater) return false;
+    const pose = { x, z, h };
+    const sites = pier?.sites ?? [];
+    // 실제 잔교 접안 자리를 정할 때와 같은 조밀한 선체 표본으로 두 시각의 안전을 검사한다.
+    // 움직이지 않는 도착 자세이므로 선체 바닥 최고 높이는 한 번만 잰다.
+    if (pierBoatCollision(sites, pose) || harborHullBlocked(pose, pose, lv, this.cfg.pathBlocked) ||
+        harborHullBlocked(pose, pose, lvLater, this.cfg.pathBlocked)) return false;
+    const hullBottom = maxBoatBottom(pose, heightAt, this.limit(), true);
+    if (!Number.isFinite(hullBottom) || Math.min(lv, lvLater) - hullBottom < DRAFT - 1e-6) return false;
+    const approach = this.assessBoatBerth({ ...pose, v: 0 }, lv, t);
+    if (approach) {
+      // 접안 영역에서는 기존 행동 단추와 같은 접안 판정을 쓰며 해변 규칙으로 우회하지 않는다.
+      if (approach.action !== 'land' || !pier || !this.clearDeparture(approach.berth, lv)) return false;
+      const foot = supportAt(pier.sites, pier.terrainSurface, approach.berth.foot.x, approach.berth.foot.z,
+        { kind: 'deck', pierId: approach.berth.pierId, y: PIER.DECK_Y });
+      return foot.kind === 'deck' && foot.pierId === approach.berth.pierId;
+    }
+    return findDry(this.landDepthFrom(x, z, lv), x, z, WALK.landRange) !== null;
+  }
+
+  /** 최신 PortTravel 계획으로 물길을 확인한 호출자가 확정하는 한 번의 이동. 지도 쪽 일시 잠금 중에도 실행할 수 있으나
+   * 사람이 걷거나 승하선/밀기/시간 건너뛰기 중이면 거부한다. 실패 시 어떤 상태도 바꾸지 않는다. */
+  relocate(x: number, z: number, h: number): boolean {
+    const { model, clock, heightAt } = this.cfg;
+    if (this.mode !== 'boat' || this.missedOpen || this.boat.grounded || this.boat.push || clock.skipping || this.transferT > 0 ||
+        ![this.boat.x, this.boat.z, this.boat.h, clock.t].every(Number.isFinite) ||
+        Math.abs(this.boat.x) > this.limit() || Math.abs(this.boat.z) > this.limit()) return false;
+    const lv = level(model, clock.t);
+    const sourceDepth = lv - heightAt(this.boat.x, this.boat.z);
+    if (!Number.isFinite(sourceDepth) || isGrounded(sourceDepth) ||
+        !this.canRelocateTo(x, z, h, lv, level(model, clock.t + PORT.laterH), clock.t)) return false;
+
+    // 움직이기 전에 모든 유효성 검사를 끝냈다. 보유 기록과 시계, 시작 지점은 그대로 둔다.
+    this.resetForm();
+    this.clearPierState();
+    this.lastApproachSpeed = null;
+    Object.assign(this.boat, newBoat(x, z, h));
+    Object.assign(this.pl, { x, z, yaw: h });
+    this.plAngle = h;
+    this.shallowT = this.slowT = this.warnT = 0;
+    this.refresh();
+    this.lastRt = this.rt;
+    this.clearWarn();
     return true;
   }
 

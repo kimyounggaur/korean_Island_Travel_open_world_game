@@ -10,6 +10,9 @@ import { loadHeightfield } from './world/heightfield';
 import { loadHorizon } from './world/horizon-data';
 import { PROTOTYPE_MODEL, level, maxOver, nextExtreme, nextSpringNeap, type TideModel } from './tide';
 import { GameClock } from './play/clock';
+import { PortTravel, portsOf, type PortPlan, type TripState } from './play/port-travel';
+import { PortTransition } from './play/port-transition';
+import { portArrivalText } from './ui/port-card-text';
 import { TideCard, compText } from './ui/tide-card';
 import type { TideFile } from './tide/tide-file';
 import { layoutMsgs, watchMsgsLayout } from './ui/layout';
@@ -64,12 +67,20 @@ import { MINI } from './ui/mini-map-view';
 import { GameAudio, onFirstGesture } from './audio/audio';
 import { shoreDistance, waveGain } from './audio/synth';
 import { SettingsStore, deviceStore, effectiveCalm, watchReducedMotion } from './settings/settings';
-import { FORM_T, HELM_T, HUD_T, INC_T, SET_T, SYS_T, PIER_T, NEIGHBOR_UNAVAILABLE_T } from './ui/texts';
+import { FORM_T, HELM_T, HUD_T, INC_T, SET_T, SYS_T, PIER_T, NEIGHBOR_UNAVAILABLE_T, PORT_T } from './ui/texts';
 import { FpsMeter } from './ui/perf-meter';
 import { Rollbook } from './ui/rollbook';
 import { UnifiedSearch } from './ui/search';
 import { puldeungSlowZone } from './play/slow-zone';
 import type { FormReason } from './play/form';
+import {loopFlags} from './ijak/loop-flags';
+import type {LoopSpots} from './ijak/spots';
+import type {RestController} from './ijak/rest-controller';
+import type {TideVillage} from './ijak/tide-village';
+import type {VillageController} from './village/board';
+import {TideReader,forecastAt} from './tide/reading';
+import {noteText,hintName} from './village/notes';
+import {VILLAGE_T, REST_T, LOOP_ACTION_T} from './ui/texts';
 import type { IjakController, IjakFeatures } from './ijak/controller';
 import type { IjakLayout } from './ijak/layout';
 import type { SoijakLayout } from './soijak/layout';
@@ -133,6 +144,15 @@ const ijakFeatures: IjakFeatures = {
   exhibit: import.meta.env.VITE_IJAK_EXHIBIT !== '0',
   ambience: import.meta.env.VITE_IJAK_AMBIENCE !== '0',
 };
+const loop=loopFlags(import.meta.env,location.search,IJAK_ENABLED,ijakFeatures.walks,ijakFeatures.residents);
+let spots:LoopSpots|undefined;
+let village:VillageController|undefined;
+let tideVillage:TideVillage|undefined;
+let tideReader:TideReader|undefined;
+let rest:RestController|undefined;
+let loopEpoch=0;
+let restFrame=false;
+let suppressArrival=false;
 let ijak: IjakController | undefined;
 let deokjeok: DeokjeokController | undefined;
 let boatDecoration: BoatDecoration | undefined;
@@ -183,7 +203,7 @@ if (MUNGAP_ENABLED) {
   $('stMungap').hidden=true;
 }
 // 롤북은 3D 렌더러 초기화 전에도 열 수 있는 독립적인 도움말이다.
-const rollbook = new Rollbook();
+const rollbook = new Rollbook({mungap:MUNGAP_ENABLED},loop);
 const search = new UnifiedSearch();
 // 그래픽 장치가 없어도 롤북과 섬 명부를 검색할 수 있다.
 search.getData = () => ({ registry: loadRegistry(), chart: loadChart(), islands: loadIslands(), journal: null, spots: [], neighbors });
@@ -250,6 +270,27 @@ let barCrest: number | null = null;
 let mapSheet: MapSheet | null = null;
 let incheon: IncheonChart | null = null;
 let mapTabs: MapTabs | null = null;
+let portTravel: PortTravel | null = null;
+const portLevelAt = (t: number): number => level(model, t);
+const portTransition = new PortTransition({
+  syncLocks: () => { syncLocks(); syncButtons(); },
+  setCurtain: (phase) => {
+    const fade = $('portFade');
+    if (phase === 'hidden') {
+      fade.classList.remove('on', 'out');
+      fade.hidden = true;
+    } else if (phase === 'cover') {
+      fade.hidden = false;
+      fade.classList.remove('on', 'out');
+      void fade.offsetWidth;
+      fade.classList.add('on');
+    } else {
+      fade.classList.add('out');
+      fade.classList.remove('on');
+    }
+  },
+});
+
 // 검색으로 지역 해도에서 들어온 경우에만 정상적인 뒤로 동작에서 탭을 복원한다.
 let neighborReturnToSea = false;
 
@@ -336,8 +377,36 @@ function closeSheets(): void {
   sheetOpener = null;
   chartReturnFocus = null;
 }
+function restBusy():boolean { return !!rest?.isOpen || !!rest?.active; }
+function loopLocked():boolean {return restBusy() || !!village?.isOpen || !!ijak?.panel.menuOpen;}
+function closeLoop():void {
+  rest?.cancel();
+  village?.close();
+  ijak?.panel.closeMenu(false);
+}
+function resetLoop():void {
+  loopEpoch++;
+  closeLoop();
+  village?.reset();
+  tideVillage?.reset();
+  tideReader?.reset();
+  toaster.resetQueue();
+}
+function loopSync():void {
+  input.quarantineMovement();
+  input.resetRun();
+  input.releaseAll();
+  syncLocks();
+  syncButtons();
+}
+function loopBlocked():boolean {
+  return !started || document.hidden || !!play?.warnOn || !!play?.missedOpen || travelBusy || portTransition.busy ||
+    !!photo?.isOpen || !!photo?.fullAsking || !!soijak?.isOpen || !!soijak?.isTelescope || !!soijak?.isResting ||
+    rollbook.isOpen || search.isOpen || !!document.querySelector('.sheet.open');
+}
 function openSheet(id: string): void {
-  ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel();
+  if (portTransition.busy) return;
+  closeLoop(); ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel();
   photo?.cancelPendingJournal();
   const active = document.activeElement as HTMLElement | null;
   const fromChart = $('seaMap').classList.contains('open');
@@ -416,13 +485,12 @@ function applySettings(syncComp = false): void {
 }
 
 /** 항해록을 연다. 열면 새 기록 표시가 사라진다 */
-function openJournal(): void {
+function openJournal(target?: {recordId:string}|{spotId:string}): void {
   if (!journal || !journalUi) return;
   journalUi.exitNeighbor();
   photo?.close();
   // 열기 전에 먼저 '본 것'으로 하면(시트가 아직 닫혀 있어 다시 그리지 않는다) 화면을 한 번만 그린다
-  journal.markSeen();
-  journalUi.render();
+  journalUi.open(target);
   openSheet('journal');
 }
 
@@ -443,7 +511,7 @@ function openChartCard(id: string): void {
 }
 
 function openChartJournal(spotId: string): void {
-  openJournal();
+  openJournal({spotId});
   if (!journalUi?.focusSpot(spotId)) toaster.show(JT.recordMissing);
 }
 
@@ -535,6 +603,83 @@ function toggleMap(): void {
   openSheet('seaMap');
   incheon?.reopen(); // '인천 전체'를 확대해 둔 채 닫았다면 열 때 내 자리를 가운데로 맞춘다(전체 보기면 그대로)
   refreshMap();
+  const travel = portTravel;
+  if (travel) {
+    const warm = () => { if (portTravel === travel) travel.grid.warm(); };
+    if ('requestIdleCallback' in window) window.requestIdleCallback(warm);
+    else setTimeout(warm, 400);
+  }
+}
+
+/** 현재 바다와 배에 대한 항구 이동 판정 입력. */
+function tripState(): TripState | null {
+  const p = play;
+  if (!p) return null;
+  return {
+    mode: p.mode, grounded: p.boat.grounded, pushing: !!p.boat.push,
+    missedOpen: p.missedOpen, skipping: clock.skipping,
+    boat: { x: p.boat.x, z: p.boat.z }, t: clock.t, levelAt: portLevelAt,
+  };
+}
+
+/** 선택한 항구의 최신 판정을 확인한 뒤 정지된 전환 중 한 번만 이동한다. */
+function goPort(id: string): void {
+  const p = play;
+  const travel = portTravel;
+  const sheet = mapSheet;
+  if (!p || !travel || !sheet || travelBusy || portTransition.busy || !started ||
+      !$('seaMap').classList.contains('open') || mapTabs?.current !== 'sea' ||
+      sheet.selected?.kind !== 'port' || sheet.selected.id !== id ||
+      p.warnOn || p.missedOpen || clock.skipping) return;
+  const initial = tripState();
+  const shown = initial && travel.plan(id, initial);
+  const port = travel.port(id);
+  if (!shown?.ok || !port) { refreshMap(); return; }
+  let plan: PortPlan | null = null;
+  const current = () => !travelBusy && play === p && portTravel === travel && mapSheet === sheet &&
+    travel.port(id) === port && started;
+  const recheck = () => {
+    if (!current() || p.warnOn || p.missedOpen || clock.skipping) return false;
+    const s = tripState();
+    plan = s ? travel.plan(id, s, true) : null;
+    return !!plan?.ok && plan.kind === shown.kind;
+  };
+  void portTransition.start({
+    reducedMotion: effectiveCalm(settings.value, osReduceMotion),
+    isCurrent: current,
+    canDepart: () => recheck(),
+    onStart: () => {
+      input.releaseAll();
+      neutralLeverIfNeeded();
+      closeSheets();
+    },
+    canArrive: recheck,
+    relocate: () => !!plan?.ok && p.relocate(plan.x, plan.z, plan.h),
+    onArrive: () => {
+      if (!plan?.ok) return;
+      track.cut();
+      trails.clear();
+      activePierTarget = null;
+      pierHud.render(null);
+      input.releaseAll();
+      neutralLeverIfNeeded();
+      input.camYaw = 0;
+      lookSeen = input.lookMoves;
+      camFollow.reset(p.pl.yaw);
+      rig.snap();
+      updatePlay(0, level(model, clock.t));
+      coast?.update(sea.camera.position, true);
+      sea.render(0, true);
+      labels.update(sea.camera, innerWidth, innerHeight);
+      toaster.show(portArrivalText(port.name, plan), 5);
+    },
+  }).then((result) => {
+    if (!current()) return;
+    if (result.status === 'refused' || result.status === 'error') {
+      if ($('seaMap').classList.contains('open')) refreshMap();
+      else toaster.show(PORT_T.failed, 4);
+    }
+  });
 }
 
 /** 처음 10분 안내를 처음부터. 이미 도장이 있는 사람(다시 온 사람)에게는 조종·점선 안내를 건너뛴다 */
@@ -560,7 +705,7 @@ function syncGuide(): void {
   }
   const spot = obsSpots[0]?.id;
   const pr = spot ? journal.pair(spot) : { low: null, high: null };
-  const busy = photo.isOpen || p.missedOpen || p.warnOn || clock.skipping || !!document.querySelector('.sheet.open') || $('start').classList.contains('on');
+  const busy = loopLocked() || photo.isOpen || p.missedOpen || p.warnOn || clock.skipping || !!document.querySelector('.sheet.open') || $('start').classList.contains('on');
   const canTrySpeedboat = p.formEnabled && !p.formUsed && guide.has('next') && !guide.has('speedboat') && p.canTransform().ok;
   const id = guide.next({
     elapsed: guideT,
@@ -599,7 +744,7 @@ function syncCard(): void {
   // 대합실 안내(8-3): 걷는 중에 12 m 안으로 처음 왔고 섬 카드 단추가 떠 있을 때만, 대합실마다 한 번. 다른 알림이 떠 있으면 다음 프레임에 다시 시도한다.
   if (play?.mode === 'walk') {
     const sh = shelterNearFn(at!.x, at!.z, HARBOR.SHELTER_NOTICE_R);
-    if (sh && !noticedShelters.has(sh.id) && toaster.showIfIdle(CT.shelter(name), 5)) noticedShelters.add(sh.id);
+    if (sh && !noticedShelters.has(sh.id) && toaster.showIfIdle(CT.shelter(name)+(sh.id==='daeijak-sh'&&village?.hasBoard('daeijak')?' '+VILLAGE_T.shelter:''), 5)) noticedShelters.add(sh.id);
   }
 }
 
@@ -617,10 +762,11 @@ function tone(freqs: number[], dur?: number, type?: 'sine' | 'square' | 'triangl
 
 /** 처음 자리(또는 다시 시작)에서 놀이를 되돌린다 */
 function resetPlay(): void {
+  portTransition.cancel();
   if (!play) return;
   clearNeighborReading();
   mungap?.forceClose();
-  ijak?.reset(); deokjeok?.reset(); soijak?.reset(); soya?.reset();
+  resetLoop(); ijak?.reset(); deokjeok?.reset(); soijak?.reset(); soya?.reset();
   leverNotice.reset();
   input.resetRun();
   if (settings.value.lever) input.releaseAll();
@@ -657,9 +803,9 @@ function syncLocks(): void {
   input.sheetOpen = !!document.querySelector('.sheet.open');
   if (!play) return;
   const full = !!photo?.fullAsking;
-  play.uiLock = travelBusy || full || !!photo?.isOpen || input.sheetOpen || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!deokjeok?.isOpen || !!soijak?.isOpen || !!mungap?.isOpen || !!soya?.isOpen;
+  play.uiLock = loopLocked() || portTransition.busy || travelBusy || full || !!photo?.isOpen || input.sheetOpen || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!deokjeok?.isOpen || !!soijak?.isOpen || !!mungap?.isOpen || !!soya?.isOpen;
   if (play.uiLock) { activePierTarget = null; pierHud.render(null); }
-  input.locked = travelBusy || play.missedOpen || full || !started || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!deokjeok?.isOpen || !!soijak?.isOpen || !!mungap?.isOpen || !!soya?.isOpen;
+  input.locked = loopLocked() || portTransition.busy || travelBusy || play.missedOpen || full || !started || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!deokjeok?.isOpen || !!soijak?.isOpen || !!mungap?.isOpen || !!soya?.isOpen;
   if (soya?.isOpen) {
     input.resetRun();
     input.releaseAll();
@@ -846,11 +992,13 @@ function canOpenSoijakCabin():boolean{
     p.lv>=berth.minWater&&p.lv<=berth.maxWater;
 }
 function doPhoto():void {
+  if(loopLocked()) return;
   if(soijak?.isOpen || mungap?.isOpen)return;
   if(soijak?.isTelescope||soijak?.isResting){soijak.leaveView();setGameFov(55);rig.snap();if(play)updatePlay(0,play.lv,0);}
   photo?.doShot();
 }
 function toggleView(): void {
+  if (portTransition.busy) return;
   if (!started || photo?.isOpen || neighborReading() || soijak?.isOpen || mungap?.isOpen || soya?.isOpen) return;
   soijak?.leaveView();
   high = !high;
@@ -858,6 +1006,7 @@ function toggleView(): void {
 }
 
 function skipTo(kind: 'low' | 'high'): void {
+  if(loopLocked()) return;
   if (neighborReading() || mungap?.isOpen || soijak?.isOpen || soya?.isOpen) return;
   mungap?.discontinuity();
   soijak?.cancel();
@@ -931,8 +1080,29 @@ function wireUi(): void {
       SOYA_T_TEXT.main_004;
   }
   $('keys').textContent = FORM_ENABLED ? `${HUD_T.keys} · ${FORM_T.key}` : HUD_T.keys;
+  if(loop.rest) {
+    const swallowed=new Set<string>();
+    window.addEventListener('keydown',e=>{
+      if(e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if(swallowed.has(e.code) && !e.repeat) swallowed.delete(e.code);
+      if(rest?.active && ['KeyJ','KeyC','KeyM'].includes(e.code)) {rest.cancel();return;}
+      if(rest?.active && /^(Arrow(Up|Down|Left|Right)|Key[WASD])$/.test(e.code)) {
+        swallowed.add(e.code);
+        rest.cancel();
+      }
+      if(swallowed.has(e.code)){e.preventDefault();e.stopImmediatePropagation();}
+    },true);
+    window.addEventListener('keyup',e=>swallowed.delete(e.code),true);
+    window.addEventListener('blur',()=>swallowed.clear());
+    document.addEventListener('click',e=>{
+      if(rest?.active && e.target instanceof Element &&
+        e.target.closest('#bSettings,#bCard,#bSearch,#bMap,#bJournal,#bRollbook')) rest.cancel();
+    },true);
+  }
+  search.getVillageContext=()=>village?.context;
+  search.onVillageHint=id=>village?.openHint(id);
   search.beforeOpen = () => {
-    ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel();
+    closeLoop(); ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel();
     photo?.cancelPendingJournal(); photo?.close();
     // 지도에서 연 검색은 기존 지도 탭과 시야를 보존한다. dialog가 게임 입력을 차단하고 취소 시 포커스를 되돌린다.
     if (!$('seaMap').classList.contains('open') && !journalUi?.neighborActive) closeSheets();
@@ -980,7 +1150,7 @@ function wireUi(): void {
       cardUi.render(item.id);
       openSheet('islandCard');
     } else if (item.kind === 'journal') {
-      openJournal();
+      openJournal({recordId:item.id});
       if (!journalUi?.focusRecord(item.id)) toaster.show(JT.recordMissing);
     } else if (item.kind === 'pier' && mapTabs) {
       openSheet('seaMap');
@@ -1003,7 +1173,7 @@ function wireUi(): void {
     if (play?.recoverPier()) {
       input.resetRun();
       syncLocks();
-      ijak?.reset(); deokjeok?.reset(); soijak?.reset(); soya?.reset();
+      resetLoop(); ijak?.reset(); deokjeok?.reset(); soijak?.reset(); soya?.reset();
       trails.clear(); track.cut(); input.camYaw = 0;
       lookSeen = input.lookMoves;
       camFollow.reset(play.pl.yaw);
@@ -1017,7 +1187,7 @@ function wireUi(): void {
     openSheet('seaMap'); mapTabs.show('sea'); refreshMap();
     mapSheet.select('pier', id, true);
   };
-  rollbook.beforeOpen = () => { ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel(); photo?.cancelPendingJournal(); closeSheets(); };
+  rollbook.beforeOpen = () => { closeLoop(); ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel(); photo?.cancelPendingJournal(); closeSheets(); };
   rollbook.onChange = () => { mungap?.pauseReading(); syncLocks(); };
   $('go').addEventListener('click', () => {
     started = true;
@@ -1077,6 +1247,7 @@ function wireUi(): void {
     if (play && !play.trySkip(t, true)) return;
     play?.resetForm();
     clock.t = t;
+    tideReader?.reset();
     if (leverMode()) input.releaseAll();
     play?.refresh();
     card.update(clock);
@@ -1091,7 +1262,7 @@ function wireUi(): void {
   onFirstGesture(window, () => audio.unlock(), () => audio.settled);
   document.addEventListener('visibilitychange', () => {
     audio.setHidden(document.hidden);
-    if (document.hidden) { ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel(); mungap?.discontinuity(); }
+    if (document.hidden) { tideVillage?.silence(); ijak?.cancel(restBusy()); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel(); mungap?.discontinuity(); }
     else void journal?.refreshDeokjeok();
     if (document.hidden) input.releaseAll();
     syncRun();
@@ -1126,7 +1297,7 @@ function wireUi(): void {
     mungap?.discontinuity();
     if (settings.value.lever) input.releaseAll();
     neutralLeverIfNeeded();
-    ijak?.reset(); deokjeok?.reset(); soijak?.reset(); soya?.reset();
+    resetLoop(); ijak?.reset(); deokjeok?.reset(); soijak?.reset(); soya?.reset();
     play?.restartFromBoat();
     if (play?.mode === 'boat') input.resetRun();
     syncLocks();
@@ -1166,7 +1337,8 @@ function wireUi(): void {
 function updatePlay(dt: number, lv: number, rawDt=dt): void {
   const p = play;
   if (!p) return;
-  const held = Boolean(photo?.isOpen || photo?.fullAsking || clock.skipping || soya?.isOpen);
+  p.restActive=restFrame || !!rest?.active;
+  const held = Boolean(loopLocked() || p.restActive || photo?.isOpen || photo?.fullAsking || clock.skipping || soya?.isOpen);
   input.runBlocked = p.uiLock || clock.skipping || neighborReading();
   const raw = held ? { x: 0, y: 0 } : input.read();
   const useLever = leverMode();
@@ -1207,7 +1379,22 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
     track.record(p.at.x, p.at.z);
     const moved = Math.hypot(p.at.x-at0.x,p.at.z-at0.z)>1e-5;
     const manual = Math.hypot(command.x,command.y)>1e-5;
+    const inScene=!!rest?.active;
+    const phase=tideReader?.update(clock.t,inScene||clock.skipping);
+    if(phase?.neapCrossed && !suppressArrival && !restFrame && p.mode==='walk' && journal) {
+      const day=Math.floor((clock.t+clock.clockOffset)/24);
+      const epoch=loopEpoch;
+      const jr=journal;
+      void jr.updateVillage({type:'markNeapDay',day}).then(r=>{
+        if(epoch===loopEpoch && r.changed && r.ok && r.memory.generation===jr.villageMemory.generation)
+          toaster.queue(REST_T.neap,'day-'+day,'neap');
+      });
+    }
+    village?.tick(p,restFrame || suppressArrival || rawDt>.25?0:dt,loopBlocked() || clock.skipping ||
+      restBusy() || !!ijak?.isOpen || !!ijak?.state().playing);
     ijak?.tick(p, dt, moved, manual);
+    if(phase) tideVillage?.tick(p,rawDt,actors.calm,inScene,phase.phase);
+    suppressArrival=false;
     deokjeok?.tick(p,dt,moved,manual);
     mungap?.tick(dt,moved,manual);
     soijak?.tick(p, dt, rawDt, moved, manual);
@@ -1227,7 +1414,7 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
   mungap?.followBoat();
   pierVisual?.update({ target: activePierTarget, mooring: p.mooring?.berth ?? null, boatY: by,
     hidden: !started || p.uiLock || p.missedOpen || !!photo?.isOpen, water: lv });
-  actors.setPersonVisible(p.mode === 'walk');
+  actors.setPersonVisible(p.mode === 'walk' && !rest?.active);
   const py = actors.placePerson(p.pl.x, p.pl.z, p.plAngle, lv, p.walkSupport.kind === 'ground' ? surfaceAt(p.pl.x, p.pl.z) : p.walkSupport.y);
   actors.floatMarkers(lv, simT);
   if (!started) {
@@ -1263,7 +1450,7 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
     return;
   }
   restoreSoyaCamera();
-  if (photo?.applyCamera(sea.camera, lv)) {
+  if (photo?.applyCamera(sea.camera, lv) || rest?.applyCamera(sea.camera,actors.calm)) {
     sea.setShadowFocus(null);
     return;
   }
@@ -1316,15 +1503,20 @@ function syncDepartureWait():void {
 function advancePlayFrame(dt: number,rawDt=dt): { t: number; lv: number } | null {
   // 읽는 사이에 물때가 바뀌거나 배가 표류하지 않도록 게임 전체를 잠시 멈춘다.
   if (discardMungapFrame) { discardMungapFrame = false; return null; }
-  if (travelBusy || rollbook.isOpen || search.isOpen || neighborReading() || deokjeok?.isOpen || mungap?.isOpen || soijak?.paused || soya?.freezeClock) {
-    deokjeok?.pause(); soijak?.pause();
+  if (portTransition.busy || travelBusy || rollbook.isOpen || search.isOpen || neighborReading() || deokjeok?.isOpen || mungap?.isOpen || soijak?.paused || soya?.freezeClock) {
+    deokjeok?.pause(); soijak?.pause(); tideVillage?.silence();
     if (FORM_ENABLED) audio.setSpeedboat(0, 0);
     // 정지 중에도 화면 회전과 카드 크기 변경은 반영한다. 해도 draw는 dirty일 때만 실행된다.
     if (incheon?.neighborActive) refreshMap();
     return null;
   }
   if (started) {
-    clock.advance(dt);
+    restFrame=!!rest?.active;
+    if(restFrame) rest?.advance(rawDt);
+    else {
+      if(clock.skipping) tideReader?.update(clock.t,true);
+      clock.advance(dt);
+    }
     guideT += dt;
   }
   simT += dt;
@@ -1344,7 +1536,7 @@ function frame(dt: number,rawDt=dt): void {
   }
   if (started && play && chartVisits && (play.mode === 'boat' || play.walkSupport.kind === 'ground')) {
     const at = play.at;
-    chartVisits.update({ mode: play.mode, x: at.x, z: at.z, lv: play.lv, clock: clock.clockText(), blocked: clock.skipping || play.missedOpen });
+    chartVisits.update({ mode: play.mode, x: at.x, z: at.z, lv: play.lv, clock: clock.clockText(), blocked: restFrame || !!rest?.active || clock.skipping || play.missedOpen });
   }
   toaster.tick(dt);
   sea.setTide(lv, maxOver(model, t));
@@ -1617,6 +1809,7 @@ async function init(): Promise<void> {
   });
   cardZones = (gp?.cards ?? []).filter((c) => isCardId(c.id));
   cardUi = new IslandCardUi(islands, $('cardT'), $('cardBody'), { registry, portal }, {
+    village:()=>village?.context, openHint:id=>village?.openHint(id),
     soijakExhibited:()=>journal?.soijakExhibited,
     openSoijakGuide:()=>rollbook.openChapter($('bRollbook'),'soijak-remaster','soijak-yard'),
   });
@@ -1631,6 +1824,7 @@ async function init(): Promise<void> {
     buildMapSpec(verifiedLookout&&harborPlaces?{...harborPlaces,viewpoints:harborPlaces.viewpoints?.map(sp=>sp.id==='soijak-lookout'?{...sp,x:verifiedLookout.x,z:verifiedLookout.z}:sp)}:harborPlaces, hf.meta.sandbars ?? [], hf.size, pierSites),
     hAt,
   );
+  mapSheet.setPinRegion(terrainName);
   mapSheet.onOpenCard = openChartCard;
   mapSheet.onOpenJournal = openChartJournal;
   mapSheet.onBackToGame = closeSheets;
@@ -1658,6 +1852,12 @@ async function init(): Promise<void> {
     buildItems(registry, loadChart(registry)),
     { areaHalf: hf.size / 2, asOf: registry.asOf, origin: region?.chart ? [region.chart.x, region.chart.z] : null, terrain: { heightAt: hAt },
       onCard: openChartCard, onLocalMap: () => { mapTabs?.show('sea'); refreshMap(); },
+      onPortPick: id => {
+        if (!mapSheet?.spec.ports?.some(port => port.id === id)) return;
+        mapTabs?.show('sea');
+        mapSheet.select('port', id, true);
+        refreshMap();
+      },
       travelLabel: id => TRAVEL_IDS[id]
         ? TRAVEL_IDS[id]===region?.id ? DEOKJEOK_COPY.main_16
           : TRAVEL_IDS[id]==='deokjeok' ? DEOKJEOK_COPY.main_17 : DEOKJEOK_COPY.main_18
@@ -1672,6 +1872,7 @@ async function init(): Promise<void> {
         }
       } },
   );
+  incheon.setPorts(mapSheet.spec.ports);
   mapTabs = new MapTabs({ tabSea: $('mapTabSea'), tabAll: $('mapTabAll'), paneSea: $('mapSeaPane'), paneAll: $('mapAllPane') }, (tab) => {
     if (tab === 'sea') {
       neighborReturnToSea = false;
@@ -1702,6 +1903,7 @@ async function init(): Promise<void> {
     () => toaster.show(JT.cleared),
     neighborActivityChanged, canOpenNeighbor,
   );
+  journalUi.configureLoop({...loop,noteText,hintName});
   mapSheet.setJournal(jr, bar?.crest);
   const syncChartRecords = () => {
     const state = chartRecordState(jr, region, obsSpots);
@@ -1710,6 +1912,16 @@ async function init(): Promise<void> {
   };
   jr.onChange(() => { syncBadge(); syncChartRecords(); });
   await jr.init();
+  if(loop.board||loop.rest||loop.tides) {
+    let generation=jr.villageMemory.generation;
+    jr.onChange(()=>{
+      if(generation!==jr.villageMemory.generation) {
+        generation=jr.villageMemory.generation;
+        resetLoop();
+      }
+    });
+    toaster.canShow=()=>!loopBlocked() && !loopLocked() && !clock.skipping && !ijak?.isOpen && !ijak?.state().playing;
+  }
   syncBadge();
   syncChartRecords();
   chartVisits = new ChartVisits(region, gp, playH, stamps);
@@ -1746,7 +1958,7 @@ async function init(): Promise<void> {
       warn: (html) => {
         hud.showWarn(html);
         if (html) {
-          ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel();
+          closeLoop(); ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel();
           mungap?.forceClose();
           photo?.close(); // 물이 돌아온다는 경고가 뜨면 사진기를 닫는다
           if ($('seaMap').classList.contains('open')) closeSheets();
@@ -1755,7 +1967,7 @@ async function init(): Promise<void> {
       missed: (open) => {
         hud.showMissed(open);
         if (open) {
-          ijak?.reset(); deokjeok?.reset(); soijak?.reset(); soya?.reset();
+          resetLoop(); ijak?.reset(); deokjeok?.reset(); soijak?.reset(); soya?.reset();
           mungap?.forceClose();
           photo?.close();
           if ($('seaMap').classList.contains('open')) closeSheets();
@@ -1765,6 +1977,18 @@ async function init(): Promise<void> {
     },
   });
   const pl = play;
+  const portSpecs = portsOf(harborPlaces);
+  if (portSpecs.length) {
+    const travel = new PortTravel(portSpecs, playH, hf.size * BOAT_LIMIT_FRAC,
+      harbor.empty ? undefined : (x0, z0, x1, z1, lv) => harbor.boatPathBlocked(x0, z0, x1, z1, lv),
+      (x, z, h, lv, lvLater, t) => pl.canRelocateTo(x, z, h, lv, lvLater, t));
+    portTravel = travel;
+    mapSheet.portPlan = (id) => {
+      const state = tripState();
+      return state ? travel.plan(id, state) : null;
+    };
+    mapSheet.onGoPort = goPort;
+  }
   photo = new PhotoFlow({
     camera: sea.camera,
     capture: (cam) => {
@@ -1786,7 +2010,7 @@ async function init(): Promise<void> {
       const v=soijakLayout?.zones.lookout;
       return !!v&&!!soijak&&Math.hypot(sp.x-v.x,sp.z-v.z)<.05&&pl.mode==='walk'&&pl.walkSupport.kind==='ground'&&Math.hypot(pl.at.x-v.x,pl.at.z-v.z)<3;
     },
-    canShoot: () => started && !mungap?.isOpen && !neighborReading() && !clock.skipping && !pl.missedOpen && !pl.warnOn && !soijak?.isOpen && !soya?.isOpen,
+    canShoot: () => started && !loopLocked() && !restFrame && !mungap?.isOpen && !neighborReading() && !clock.skipping && !pl.missedOpen && !pl.warnOn && !soijak?.isOpen && !soya?.isOpen,
     toast: (msg, sec) => toaster.show(msg, sec),
     tone,
     shutter: () => {
@@ -1794,7 +2018,7 @@ async function init(): Promise<void> {
       audio.shutter();
     },
     beforeOpen: () => {
-      ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel();
+      closeLoop(); ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel();
       mungap?.discontinuity();
       pl.resetForm();
       setGameFov(55);
@@ -1818,13 +2042,24 @@ async function init(): Promise<void> {
       const [{IjakScene},{IjakController}] = await Promise.all([import('./render/ijak-scene'),import('./ijak/controller')]);
       const islandScene = new IjakScene(ijakLayout,surfaceAt,harborPlan.shelters.find(s=>s.id==='daeijak-sh'),ijakFeatures);
       sea.scene.add(islandScene.group);
+      if(loop.board || loop.tides || loop.rest) {
+        try {
+          const {buildLoopSpots}=await import('./ijak/spots');
+          spots=buildLoopSpots(ijakLayout,pierSites,surfaceAt,model.z0+model.terms.reduce((sum,c)=>sum+Math.abs(c.amp),0),
+            (x,z)=>isNoLanding(gp?.noLanding,x,z)||harbor.keepOut(x,z),playH);
+        } catch(e) { console.warn(LOOP_ACTION_T.init,e); }
+      }
       try {
         ijak = new IjakController({
           layout: ijakLayout, scene: islandScene, journal: jr, audio, features: ijakFeatures,
+          loop:!!spots && (loop.board || loop.rest),
+          boardAction:()=>village?.action??null, openBoard:()=>village?.openBoard(),
+          restEnabled:seat=>!!rest && !!spots?.seats[seat].valid && !!spots.eyes[seat].valid,
+          openRest:()=>rest?.open(),restBusy,
           playing: ()=> started,
-          blocked: ()=> !started || !!play?.warnOn || !!play?.missedOpen || clock.skipping || document.hidden ||
+          blocked: ()=> !!village?.isOpen || !!soijak?.isOpen || !started || !!play?.warnOn || !!play?.missedOpen || clock.skipping || document.hidden ||
             !!photo?.isOpen || !!photo?.fullAsking || rollbook.isOpen || search.isOpen || !!document.querySelector('.sheet.open'),
-          syncLocks: ()=>{syncLocks();syncButtons();},
+          syncLocks: loopSync,
           toast: msg=>toaster.show(msg,4),
           map: buoy=>{
             if(!mapSheet || !mapTabs) return;
@@ -1834,6 +2069,43 @@ async function init(): Promise<void> {
           motionReduced: ()=>actors.calm,
         });
       } catch(e) { islandScene.group.removeFromParent(); islandScene.dispose(); throw e; }
+      const local=spots;
+      const crest=barCrest??-2;
+      if(local && loop.board) {
+        try {
+          const {VillageController}=await import('./village/board');
+          village=new VillageController({
+            journal:jr,scene:sea.scene,layout:ijakLayout,viewpoints:obsSpots,boards:local.boards,tides:loop.tides,
+            syncLocks:loopSync,walkGate:(x,z,tx,tz)=>harbor.walkGate(x,z,tx,tz),
+            neap:()=>forecastAt(model,clock.t,crest).neapHint,label:()=>clock.clockText(),
+            map:id=>{openSheet('seaMap');mapTabs?.show('sea');refreshMap();mapSheet?.select('hint',id,true);},
+            card:openChartCard,notify:(message,id)=>toaster.queue(message,id),
+            onChange:()=>{mapSheet?.setHints(village?.hints??[]);search.refreshVillage();cardUi?.refreshVillage();},
+          });
+          mapSheet.setHints(village.hints);
+        } catch(e) { console.warn(LOOP_ACTION_T.init,e); }
+      }
+      if(local && (loop.tides||loop.rest)) tideReader=new TideReader(model,crest);
+      if(local && loop.rest) {
+        try {
+          const {RestController}=await import('./ijak/rest-controller');
+          const previews=new URLSearchParams(location.search).getAll('preview');
+          rest=new RestController({spots:local,clock,model,crest,previewFov:previews.length===1 && ['rest','loop1'].includes(previews[0]),play:()=>play??undefined,seat:()=>ijak?.seat??null,
+            distance:local.distance,ground:surfaceAt,syncLocks:loopSync,toast:m=>toaster.show(m,4),
+            tone:()=>tone([523],.22),release:()=>input.releaseAll(),
+            onEnd:()=>{rig.snap();suppressArrival=true;card.update(clock);syncButtons();},
+          });
+        } catch(e) { console.warn(LOOP_ACTION_T.init,e); }
+      }
+      if(local && loop.tides) {
+        try {
+          const {TideVillage}=await import('./ijak/tide-village');
+          tideVillage=new TideVillage({spots:local,layout:ijakLayout,scene:islandScene,ground:surfaceAt,
+            journal:jr,clock,model,crest,camera:sea.camera,
+            blocked:()=>suppressArrival||loopBlocked()||!!ijak?.isOpen||!!ijak?.panel.menuOpen||!!ijak?.state().playing||!!rest?.isOpen||!!village?.isOpen,
+          });
+        } catch(e) { console.warn(LOOP_ACTION_T.init,e); }
+      }
     } catch(e) { console.warn(IJAK_CORE_T.sceneError,e); }
   }
   if(djLayout&&djPier){
@@ -1904,7 +2176,7 @@ async function init(): Promise<void> {
       const {SoijakController}=await import('./soijak/controller');
         soijak=new SoijakController({layout:soijakLayout,scene,journal:jr,audio,features:SOIJAK_FEATURES,camera:sea.camera,
           playing:()=>started,blocked:()=>!started||!!play?.warnOn||!!play?.missedOpen||clock.skipping||document.hidden||
-            !!photo?.isOpen||!!photo?.fullAsking||rollbook.isOpen||search.isOpen||!!document.querySelector('.sheet.open')||!!ijak?.isOpen,
+            !!photo?.isOpen||!!photo?.fullAsking||rollbook.isOpen||search.isOpen||!!document.querySelector('.sheet.open')||!!ijak?.isOpen||loopLocked(),
           otherMusic:()=>!!ijak?.state().playing,canOpenCabin:canOpenSoijakCabin,weather:()=>islandWeather(clock.hourOfDay(),clock.t),viewpointLabel:id=>obsSpots.find(sp=>sp.id===id)?.name,quarantine:()=>{input.quarantineMovement();input.resetRun();},
           syncLocks:()=>{syncLocks();syncButtons();},toast:msg=>toaster.show(msg,4),motionReduced:()=>actors.calm,
           map:vp=>{openSheet('seaMap');mapTabs?.show('sea');refreshMap();if(vp==='soijak')mapSheet?.select('pier','soijak-pier',true);else mapSheet?.selectSpot(vp);},
@@ -2012,6 +2284,7 @@ async function init(): Promise<void> {
   watchMsgsLayout();
   document.fonts?.ready.then(layoutMsgs).catch(() => undefined);
   let last = performance.now();
+  document.addEventListener('visibilitychange',()=>{last=performance.now();});
   sea.renderer.setAnimationLoop(() => {
     const now = performance.now();
     const raw = (now - last) / 1000;
@@ -2038,7 +2311,9 @@ async function init(): Promise<void> {
         coast?.update(sea.camera.position,true);
         sea.render(0,true);
       },
-      ijak: ijak ? { layout: ijak.layout, state: ()=>ijak?.state() } : null,
+      ijak: ijak ? { layout: ijak.layout, spots, state: ()=>ijak?.state() } : null,
+      village:village??null, loop,
+      tideVillage:tideVillage?{state:()=>tideVillage?.state()}:null,
       deokjeok: deokjeok ? { layout:deokjeok.layout,state:()=>deokjeok?.state() } : null,
       mungap: mungap ? {state:()=>mungap?.state,open:()=>mungap?.isOpen} : null,
       soijak:soijak?{layout:soijak.layout,state:()=>soijak?.state()}:null,
@@ -2050,6 +2325,7 @@ async function init(): Promise<void> {
       nextExtreme: (tt: number, k: 'low' | 'high') => nextExtreme(model, tt, k),
       setT: (tt: number) => {
         clock.t = tt;
+        tideReader?.reset();
         card.update(clock);
       },
       info: () => sea.info(),
@@ -2089,6 +2365,7 @@ async function init(): Promise<void> {
       },
       incheon,
       mapTabs,
+      portTravel, tripState, goPort, portTransition,
       journalUi,
       neighborReading,
       audio,
