@@ -1,4 +1,4 @@
-import { ROLLBOOK_SECTIONS } from './rollbook-content';
+import { getRollbookSections } from './rollbook-content';
 import { CARD_IDS, FACTS, GRADE, NOTES, tideNote } from './island-facts';
 import { isUnnamed, type RegistryFile } from './island-registry';
 import type { IslandsFile } from './islands';
@@ -22,9 +22,18 @@ export interface SearchEntry {
   section?: string;
   /** 지도 좌표 여부. 공식·제안 점 모두 포함 */
   hasPoint?: boolean;
+  /** 읽기 전용 문갑도 답례 기록. 다른 섬의 항해록 도장/사진이 아니다. */
+  mungapReply?: true;
 }
 export const normalizeSearch = (s: string): string => s.normalize('NFKC').toLocaleLowerCase('ko').replace(/\s+/g, ' ').trim();
 const compact = (s: string) => normalizeSearch(s).replace(/\s/g, '');
+
+export interface MungapSearchContext {
+  readonly enabled: boolean;
+  readonly land?: boolean;
+  /** 실제 받은 답례를 확인한 상태에서만 색인한다. */
+  readonly benchReplySeen?: boolean;
+}
 
 /** 최신 게임 내 자료를 읽어 메모리에만 색인한다. 검색어, 사진, 도장은 서버로 전송하지 않는다. */
 export function buildSearchIndex(
@@ -36,9 +45,10 @@ export function buildSearchIndex(
   portal: PortalFile | null = null,
   piers: readonly MapPier[] = [],
   neighbors: readonly NeighborItem[] = [],
+  mungap?: MungapSearchContext,
 ): SearchEntry[] {
   const out: SearchEntry[] = [];
-  for (const s of ROLLBOOK_SECTIONS) for (const c of s.cards) {
+  for (const s of getRollbookSections({ mungap: mungap?.enabled, land: mungap?.land })) for (const c of s.cards) {
     out.push({kind:'rollbook',id:c.id,section:s.id,title:c.title,description:s.title,text:[s.title,s.summary,c.title,c.caption,c.body,c.alt].join(' ')});
   }
   const chartIds = new Set(chart.islands.map(x => x.id));
@@ -104,6 +114,13 @@ export function buildSearchIndex(
     }
     for (const p of journal.album) out.push({kind:'journal',id:p.id,title:'앨범 사진',description:`항해록 · 게임 시각 ${p.clock}`,text:`앨범 사진 항해록 ${p.clock}`});
   }
+  if (mungap?.enabled && mungap.benchReplySeen) {
+    out.push({
+      kind:'journal', id:'mungap-bench-reply', mungapReply:true,
+      title:'빈 의자', description:'문갑도 · 받은 답례 기록',
+      text:'문갑도 바다 벤치 빈 의자 여울 흰 꽃 모종 내 선물 답례 기록',
+    });
+  }
   return out;
 }
 function stampEntry(s: Stamp): SearchEntry { return {kind:'journal',id:s.id,title:s.title,description:`발견 도장 · 게임 시각 ${s.clock}`,text:`${s.title} 항해록 발견 도장 ${s.clock}`}; }
@@ -113,10 +130,15 @@ export function searchEntries(entries: readonly SearchEntry[], query: string, ki
   const q=normalizeSearch(query); if (!q) return [];
   const words=q.split(' ').filter(Boolean);
   const cq=compact(q);
-  return entries.map((entry, order) => {
-    const text=normalizeSearch(entry.text), title=normalizeSearch(entry.title);
-    const matches=words.every(w=>text.includes(w)) || compact(text).includes(cq);
-    const score=title===q?3:compact(title).includes(cq)?2:1;
-    return {entry,order,matches,score};
-  }).filter(x=>x.matches && (kind==='all'||x.entry.kind===kind)).sort((a,b)=>b.score-a.score||a.order-b.order).map(x=>x.entry);
+  // 먼저 카테고리를 거른 뒤 한 번만 정규화한다. 제목 우선·원래 순서 규칙은 동일하다.
+  const matches: { entry: SearchEntry; order: number; score: number }[] = [];
+  entries.forEach((entry, order) => {
+    if (kind !== 'all' && entry.kind !== kind) return;
+    const text=normalizeSearch(entry.text);
+    if (!words.every(w=>text.includes(w)) && !text.replace(/\s/g,'').includes(cq)) return;
+    const title=normalizeSearch(entry.title);
+    const score=title===q?3:title.replace(/\s/g,'').includes(cq)?2:1;
+    matches.push({entry,order,score});
+  });
+  return matches.sort((a,b)=>b.score-a.score||a.order-b.order).map(x=>x.entry);
 }

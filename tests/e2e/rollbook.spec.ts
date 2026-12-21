@@ -235,3 +235,41 @@ test('WebGL을 사용할 수 없어도 출항 전 그림 롤북은 열린다', a
   await page.locator('#rbClose').click();
   await expectClosed(page, '#stRollbook');
 });
+
+test('문갑도 옵트인 선상 도움말은 기존 목차 뒤에 추가되고 육상 도움말은 닫혀 있다', async ({ page }) => {
+  // 출항 전에 읽는 도움말과 검색은 그래픽 장치에 의존하지 않아야 한다.
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, id: string, options?: unknown) {
+      if (/^(webgl2?|experimental-webgl)$/.test(id)) return null;
+      return Reflect.apply(getContext, this, [id, options]);
+    } as typeof getContext;
+  });
+  await page.goto('/?terrain=deokjeok&mungap=1');
+  await openBook(page, '#stRollbook');
+  await expect(chapters(page)).toHaveCount(12);
+  await expect(chapters(page).nth(9)).toContainText('김포');
+  await chapters(page).nth(11).click();
+  await expect(chapters(page).nth(11)).toContainText('문갑도');
+  await expect(illustrations(page)).toHaveCount(3);
+  await expect(page.locator('#rbContent')).toContainText('배에서 첫 화분 만들기');
+  await expect(page.locator('#rbContent')).not.toContainText('정원에서 다시 배로');
+  await expect.poll(() => illustrations(page).evaluateAll(images =>
+    images.every(img => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth === 512)
+  )).toBe(true);
+  await page.locator('#rbClose').click();
+  await expectClosed(page, '#stRollbook');
+
+  await page.locator('#stSearch').click();
+  await page.locator('#searchInput').fill('모종');
+  await expect(page.locator('#searchResults button[data-id="mungap-share-bud"]')).toBeVisible();
+  await page.locator('#searchResults button[data-id="mungap-share-bud"]').click();
+  await expect(dialog(page)).toBeVisible();
+  await expect(chapters(page).nth(11)).toHaveAttribute('aria-current', 'true');
+  await expect(page.locator('img[data-filename="mungap-share-bud.webp"]').locator('..')).toBeInViewport({ratio:0.01});
+  await page.locator('#rbClose').click();
+  await expectClosed(page, '#stRollbook');
+  await page.goto('/?mungap=1');
+  await openBook(page, '#stRollbook');
+  await expect(chapters(page)).toHaveCount(13);
+});

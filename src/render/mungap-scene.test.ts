@@ -1,0 +1,119 @@
+import * as THREE from 'three';
+import { readFileSync } from 'node:fs';
+import { Heightfield, decodeU16, type HeightfieldMeta } from '../world/heightfield';
+import { surfaceHeight } from './coastal-grid';
+import { describe, expect, it, vi } from 'vitest';
+import { createMungapViewCamera, illustrativeMungapGround, MungapScene, MungapBoatStand, projectMungapTargets } from './mungap-scene';
+import { defaultPotteryDesign } from '../mungap/pottery';
+
+const names = ['fork', 'bench'] as const;
+function memory(slot:'fork'|'bench', state:string, previousReply?:string) {
+  return {gifts:[{slot,state,previousReply,snapshot:{species:'rugosa',color:'pink',seed:17,design:defaultPotteryDesign()}}]};
+}
+
+describe('Mungap scene MG-2 visual-only layers',()=>{
+  it('gives fixed view: fork right, bench left at all design tides',()=>{
+    for(const water of [-4.03,0,4.03]) {
+      const camera=createMungapViewCamera(water),p=projectMungapTargets(camera,960,720);
+      expect(camera.fov).toBe(6);expect(camera.position.toArray()).toEqual([-499,water+5,1018]);
+      expect(p.fork.visible&&p.bench.visible).toBe(true);
+      expect(p.fork.x).toBeCloseTo(766,-1);expect(p.bench.x).toBeCloseTo(194,-1);
+      expect(p.fork.y).toBeCloseTo(355,-1);expect(p.bench.y).toBeCloseTo(344,-1);
+    }
+  });
+  it('keeps the upper outlines clear of actual terrain at all three design water levels',()=>{
+    const meta=JSON.parse(readFileSync('public/terrain/deokjeok.json','utf8')) as HeightfieldMeta;
+    const file=readFileSync('public/terrain/deokjeok.u16');
+    const values=new Uint16Array(meta.n*meta.n);for(let i=0;i<values.length;i++)values[i]=file.readUInt16LE(i*2);
+    const hm=new Heightfield(meta,decodeU16(values,meta.hmin,meta.hmax));
+    const sample=(x:number,z:number)=>surfaceHeight((x,z)=>hm.heightAt(x,z),hm.size,hm.size/(hm.n-1),x,z);
+    const targets=[[-507.3,1209.78,.70],[-489.32,1209.78,.70],[-508.12,1209.82,.70],[-509.17,1210.28,.70],[-492.05,1209.90,1],[-493,1209.80,.70]];
+    // Test only terrain occlusion, not browser pixels, weather, or user QA.
+    for(const water of [-4.03,0,4.03]) {
+      const view=createMungapViewCamera(water);
+      for(const [x,z,h] of targets){
+        const y=sample(x,z)+h;
+        let min=Infinity;
+        for(let i=0;i<=2000;i++){
+          const u=i/2000, px=THREE.MathUtils.lerp(view.position.x,x,u), pz=THREE.MathUtils.lerp(view.position.z,z,u), py=THREE.MathUtils.lerp(view.position.y,y,u);
+          min=Math.min(min,py-sample(px,pz));
+        }
+        expect(min).toBeGreaterThan(0);
+      }
+    }
+  },30_000);
+  it('changes only the chosen location when sent/replied and hides without deleting',()=>{
+    const scene=new MungapScene(illustrativeMungapGround);
+    const node=(name:string)=>scene.group.getObjectByName(name)!;
+    for(const target of names) {
+      expect(node(`mungap-${target}-gift`).visible).toBe(false);
+      expect(node(`mungap-${target}-reply`).visible).toBe(false);
+      expect(node(`mungap-${target}-base`).visible).toBe(true);
+    }
+    for(const slot of names){
+      const other=slot==='fork'?'bench':'fork';
+      const sent=memory(slot,'sent');scene.setMemory(sent);
+      expect(node(`mungap-${slot}-gift`).visible).toBe(true);
+      expect(node(`mungap-${slot}-reply`).visible).toBe(false);
+      expect(node(`mungap-${other}-gift`).visible).toBe(false);
+      expect(node(`mungap-${other}-reply`).visible).toBe(false);
+      scene.setMemory(memory(slot,'away'));expect(node(`mungap-${slot}-reply`).visible).toBe(false);
+      scene.setMemory(memory(slot,'replied'));expect(node(`mungap-${slot}-reply`).visible).toBe(true);
+      scene.setMemory(memory(slot,'seen'));expect(node(`mungap-${slot}-reply`).visible).toBe(true);
+      scene.setMemory({...memory(slot,'seen'),hiddenSlots:[slot]});expect(node(`mungap-${slot}-gift`).visible).toBe(false);
+      scene.setMemory({...memory(slot,'seen'),decorLevel:'reduced'});expect(node(`mungap-${slot}-reply`).visible).toBe(true);
+      expect(node('mungap-village-decor').visible).toBe(false);
+    }
+    scene.dispose();
+  },30_000);
+  it('preview never alters the saved memory or reveals another slot and returns to live',()=>{
+    const state=memory('bench','sent'),frozen=JSON.stringify(state);
+    const scene=new MungapScene(illustrativeMungapGround);scene.setMemory(state);
+    const visible=(name:string)=>scene.group.getObjectByName(name)!.visible;
+    scene.setPreview('base');expect(visible('mungap-bench-gift')).toBe(false);
+    scene.setPreview('reply','fork');expect(visible('mungap-fork-gift')).toBe(true);expect(visible('mungap-fork-reply')).toBe(true);expect(visible('mungap-bench-gift')).toBe(false);
+    scene.setPreview('live');expect(visible('mungap-bench-gift')).toBe(true);expect(visible('mungap-bench-reply')).toBe(false);
+    expect(JSON.stringify(state)).toBe(frozen);
+    scene.setMemory(memory('bench','sent','old-reply'));expect(visible('mungap-bench-reply')).toBe(true);
+    // Replacement proposal uses the current saved aboard profile, without
+    // changing the prior reply or overwriting its actual snapshot.
+    const replacing={...memory('bench','seen'),pots:[{id:'new',location:'boatStand' as const,revision:2,plantId:'p',design:defaultPotteryDesign('square','teal')}],plants:[{id:'p',species:'rugosa' as const,seed:17,color:'pink'}]};
+    scene.setMemory(replacing);scene.setPreview('proposal','bench');
+    expect(scene.group.getObjectByName('mungap-bench-gift-copy')?.getObjectByName('Pottery-square')).toBeDefined();expect(visible('mungap-bench-reply')).toBe(true);
+    scene.setPreview('live');expect(scene.group.getObjectByName('mungap-bench-gift-copy')?.getObjectByName('Pottery-round')).toBeDefined();
+    scene.dispose();
+  },30_000);
+  it('reuses immutable snapshots, releases generated resources and keeps the visual-only draw-call budget',()=>{
+    const root=new THREE.Group(),scene=new MungapScene(illustrativeMungapGround);root.add(scene.group);
+    const state=memory('fork','replied');scene.setMemory(state);
+    const copy=scene.group.getObjectByName('mungap-fork-gift-copy')!;
+    scene.setMemory(memory('fork','seen'));expect(scene.group.getObjectByName('mungap-fork-gift-copy')).toBe(copy);
+    const meshes:THREE.Mesh[]=[];copy.traverse(o=>{if(o instanceof THREE.Mesh)meshes.push(o);});
+    const geometryDispose=vi.spyOn(meshes[0].geometry,'dispose');
+    scene.setMemory({...state,gifts:[{...state.gifts[0],snapshot:{...state.gifts[0].snapshot,design:defaultPotteryDesign('square','teal')}}]});
+    expect(geometryDispose).toHaveBeenCalledOnce();expect(scene.group.getObjectByName('mungap-fork-gift-copy')).not.toBe(copy);
+    scene.setMemory({gifts:[...memory('fork','replied').gifts,...memory('bench','replied').gifts]});
+    const stats=MungapScene.visibleStats(scene.group);
+    expect(stats.calls).toBeLessThanOrEqual(65);expect(stats.triangles).toBeLessThan(120_000);
+    scene.dispose();scene.dispose();expect(root.children).toHaveLength(0);expect(scene.group.children).toHaveLength(0);
+  },30_000);
+  it('keeps a saved pot outside actor children, tracks its transform and hides on storage or transformed hull',()=>{
+    const boat=new THREE.Group(),world=new THREE.Group(),stand=new MungapBoatStand(); world.add(boat,stand.group);
+    boat.position.set(7,2,20);boat.rotation.y=.7;
+    stand.follow(boat,true);expect(stand.group.visible).toBe(false);
+    const pot={id:'pot',revision:1,location:'boatStand' as const,plantId:'p',design:defaultPotteryDesign()};
+    const plant={id:'p',species:'rugosa' as const,color:'pink',seed:17,watered:true,growthMs:120_000,firstMatured:true,budSerial:1,availableBudId:'bud',pendingGiftId:null};
+    stand.setMemory({pots:[pot],plants:[plant]});stand.follow(boat,true);
+    expect(stand.group.visible).toBe(true);expect(stand.group.position.toArray()).toEqual([7,2,20]);
+    const oldWork=stand.group.getObjectByName('mungap-deck-work')!.children[0];
+    boat.clear();stand.follow(boat,false);expect(stand.group.visible).toBe(false);
+    stand.follow(boat,true);expect(stand.group.visible).toBe(true);expect(stand.group.getObjectByName('mungap-deck-work')!.children[0]).toBe(oldWork);
+    expect(stand.group.getObjectByName('OffsetBud')?.visible).toBe(true);
+    stand.setMemory({pots:[pot],plants:[{...plant,availableBudId:null,pendingGiftId:'gift'}]});
+    expect(stand.group.getObjectByName('OffsetBud')?.visible).toBe(false);
+    stand.setMemory({pots:[pot],plants:[{...plant,availableBudId:'bud2'}]});
+    expect(stand.group.getObjectByName('OffsetBud')?.visible).toBe(true);
+    stand.setMemory({pots:[{...pot,location:'storage'}],plants:[plant]});stand.follow(boat,true);expect(stand.group.visible).toBe(false);
+    stand.dispose();expect(world.children).toEqual([boat]);
+  },30_000);
+});

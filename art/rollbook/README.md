@@ -102,3 +102,14 @@ Right panel: beautiful flat-lay coastal travel essentials: brimmed hat, orange l
 Use case: scientific-educational illustration. Asset type: original creative Korean West Sea game field-guide illustration of conceptual large versus small tidal range. Create ONE tall narrow portrait image with two stacked distinct vignettes, each vignette showing the exact same background of a calm rocky Korean west coast island with pine trees, same view and sunlit sky, identical weathered vertical pier piling as anchor in the foreground. Top vignette: depict LARGE water level change with upper high-water mark and low exposed-water line very far apart on the old timber pier pile; pale broad wet rocky beach exposed. Bottom vignette: SMALLER water level change with upper high-water mark and low-water line only close together near middle of exact same pier piling, deeper shallow turquoise waters. Make the vertical interval intuitive using a simple thin amber bracket with two short horizontal ends beside each wooden piling, top bracket visibly three times taller than bottom bracket. The marks are just conceptual, NOT a calibrated diagram. Both illustrations perfectly same angle, background and scale. No moon, no astronomy or sky cues, daytime blue sky, no sun disk, no text, no numbers, no letters, no logo, no people. Style: consistent highly detailed painterly hand-crafted semi-realistic watercolor gouache coastal game field guide, textured natural rock tide lines and pine foliage, warm gold wet shore, ocean teal. Make top and bottom compositions each fit, divided by a subtle thin straight horizontal ivory border. Clear readable instructional concept. Tall portrait overall, 1:2 or 2:3.
 ```
 
+
+## 문갑도 선상 체험판 그림
+
+문갑도 정원 설계서 MG-14의 네 설명을 위해 추가한 원본 창작 개념 삽화다. 실제 문갑도 시설·지형, 실측 해도, 게임 현장 촬영물이 아니다. 기존 30장과 별도로 보관하고, 문갑도 기능을 명시적으로 켠 선상 시험판에는 첫 세 장만 표시한다. 마지막 귀환 그림은 검증된 육상 경로가 있을 때만 노출하도록 분리했다.
+
+- `mungap/mungap-first-pot.svg` — 첫 화분, 선상에서 심기와 물 주기
+- `mungap/mungap-share-bud.svg` — 화분 보존과 모종을 보낼 두 자리
+- `mungap/mungap-return.svg` — 갈림길의 흰 꽃과 옹기, 바다 벤치의 새 의자와 흰 꽃
+- `mungap/mungap-back-to-boat.svg` — 정원에서 같은 선석으로 돌아가는 개념
+
+`node tools/art/mungap-rollbook.mjs` (Inkscape·ImageMagick 필요)로 편집용 SVG와 512×1024 WebP를 재생성한다. 글자와 실제 조작 안내는 롤북 본문에 두었으며 삽화 안에는 문자를 굽지 않았다.

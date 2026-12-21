@@ -1,5 +1,5 @@
 import { SEARCH_T as T } from './texts';
-import { buildSearchIndex, searchEntries, type SearchEntry, type SearchKind } from '../data/search-index';
+import { buildSearchIndex, searchEntries, type SearchEntry, type SearchKind, type MungapSearchContext } from '../data/search-index';
 import type { RegistryFile } from '../data/island-registry';
 import type { ChartFile } from '../data/incheon-chart';
 import type { IslandsFile } from '../data/islands';
@@ -7,6 +7,7 @@ import type { Journal } from '../journal/journal';
 import type { ObsSpot } from '../photo/flow';
 import type { PortalFile } from '../data/island-portal';
 import type { MapPier } from './sea-map';
+import { isMungapOptIn } from '../data/rollbook-content';
 import type { NeighborItem } from '../data/neighbors';
 import './search.css';
 
@@ -45,6 +46,10 @@ export class UnifiedSearch {
   beforeOpen = () => {};
   onChange = () => {};
   onSelect: (entry: SearchEntry) => void = () => {};
+  /** 실제 저장 상태 제공. 기본값은 명시적 선상 체험판의 설명만 허용한다. */
+  getMungapContext: () => MungapSearchContext = () => ({enabled: isMungapOptIn(location.search)});
+  /** 검색에서 받은 답례를 읽기만 한다. 항해/발송/확인 이벤트를 만들지 않는다. */
+  onMungapReply: ((entry: SearchEntry) => void) | null = null;
   getData: () => {
     registry: RegistryFile;
     chart: ChartFile;
@@ -80,7 +85,7 @@ export class UnifiedSearch {
     this.beforeOpen();
     this.opener=trigger;
     const data=this.getData();
-    this.entries=buildSearchIndex(data.registry,data.chart,data.islands,data.journal,data.spots,data.portal,data.piers,data.neighbors);
+    this.entries=buildSearchIndex(data.registry,data.chart,data.islands,data.journal,data.spots,data.portal,data.piers,data.neighbors,this.getMungapContext());
     const hasNeighbors = this.entries.some(entry => entry.kind === 'neighbor');
     this.buttons.get('neighbor')!.hidden = !hasNeighbors;
     if (!hasNeighbors && this.kind === 'neighbor') {
@@ -122,9 +127,23 @@ export class UnifiedSearch {
       }
       const button=node('button','gs-action');
       button.type='button'; button.dataset.kind=entry.kind;button.dataset.id=entry.id;
-      const ready=this.canSelect(entry);
+      const ready=this.canSelect(entry) && (!entry.mungapReply || !!this.onMungapReply);
       button.textContent=ready?actionLabel(entry):T.beforeStart;button.disabled=!ready;
-      button.addEventListener('click',()=>{if(!this.canSelect(entry))return;this.close(false);this.onSelect(entry)});
+      button.addEventListener('click', () => {
+        if (!this.canSelect(entry)) return;
+        if (entry.mungapReply) {
+          // 검색을 연 뒤 다른 탭에서 삭제되었을 때 낡은 답례를 열지 않는다.
+          const context = this.getMungapContext();
+          if (!this.onMungapReply || !context.enabled || !context.benchReplySeen) {
+            this.entries = this.entries.filter(item => item.id !== entry.id || !item.mungapReply);
+            this.render();
+            return;
+          }
+          this.close(false); this.onMungapReply(entry);
+          return;
+        }
+        this.close(false); this.onSelect(entry);
+      });
       card.append(button);this.results.append(card);
     }
   }
