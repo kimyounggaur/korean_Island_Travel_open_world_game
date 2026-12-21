@@ -89,8 +89,10 @@ describe('그림 롤북의 교육 내용과 삽화', () => {
 });
 
 describe('문갑도 롤북 검증 범위', () => {
-  it('옵트인 조건·공개 빌드 제한을 모두 요구한다', () => {
+  it('운영에서도 명시적인 선상 체험 주소만 연다', () => {
     expect(isMungapOptIn('?terrain=deokjeok&mungap=1', true)).toBe(true);
+    expect(isMungapOptIn('?terrain=deokjeok&mungap=1')).toBe(true);
+    expect(isDeokjeokTestEnabled('?terrain=deokjeok&mungap=1', true)).toBe(false);
     for (const query of ['', '?mungap=1', '?terrain=ijak&mungap=1', '?terrain=deokjeok&mungap=10']) {
       expect(isMungapOptIn(query, true)).toBe(false);
     }

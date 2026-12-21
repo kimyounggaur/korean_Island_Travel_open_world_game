@@ -82,6 +82,9 @@ body:not(.playing) .hud,body:not(.playing) #labels{visibility:hidden}
 #go:active{transform:translateY(1px)}
 #go:hover svg{transform:translateX(3px)}
 #start .link{min-height:44px;padding:0 2px;color:var(--ink);font-size:14px;text-decoration:underline;text-decoration-color:#fffa;text-underline-offset:4px}
+#stMungap{display:inline-flex;align-items:center;min-height:44px;margin:0 0 16px;padding:0 15px;border:1px solid #fff7;border-radius:10px;color:var(--ink);font-size:14px;font-weight:600;text-decoration:none;background:#ffffff14}
+#stMungap:hover{background:#ffffff27}
+#stMungap[hidden]{display:none}
 @media (aspect-ratio < 1.18){
  #start.on{align-items:center;padding:20px max(6vw,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(6vw,env(safe-area-inset-left));
   background:linear-gradient(180deg,transparent 33%,rgba(5,40,50,.65) 53%,rgba(3,35,44,.98) 72%)}

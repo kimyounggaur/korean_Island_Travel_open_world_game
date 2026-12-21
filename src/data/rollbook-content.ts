@@ -483,12 +483,11 @@ export interface MungapRollbookOptions {
   readonly land?: boolean;
 }
 
-/** 명시적 진입만 허용하며 위치 해시 또는 겉보기 비슷한 값은 허용하지 않는다. */
-/** The two unverified island prototypes must not share a landing environment. */
+/** The unverified island prototypes must not share a landing environment. */
 export function isDeokjeokTestEnabled(
   search: string,
   enabled = import.meta.env.DEV || import.meta.env.VITE_DEOKJEOK_TEST === '1',
-  mungapAvailable = import.meta.env.DEV || import.meta.env.VITE_MUNGAP_WORKSHOP === '1',
+  mungapAvailable = true,
   soyaAvailable = import.meta.env.DEV && import.meta.env.VITE_SOYA_CORE !== '0',
 ): boolean {
   const params = new URLSearchParams(search);
@@ -496,9 +495,10 @@ export function isDeokjeokTestEnabled(
   return enabled && params.get('deokjeok') !== '0' && !isMungapOptIn(search, mungapAvailable) && !soyaTrial;
 }
 
+/** 운영에서도 지정된 체험 주소로 선상 작업을 연다. 육상 하선은 별도 안전 규칙을 따른다. */
 export function isMungapOptIn(
   search: string,
-  buildEnabled = import.meta.env.DEV || import.meta.env.VITE_MUNGAP_WORKSHOP === '1',
+  buildEnabled = true,
 ): boolean {
   const params = new URLSearchParams(search);
   return buildEnabled && params.get('terrain') === 'deokjeok' && params.get('mungap') === '1';

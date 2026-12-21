@@ -118,7 +118,9 @@ const DEOKJEOK_TEST_ENABLED = isDeokjeokTestEnabled(location.search);
 let mungap: MungapAboard | undefined;
 let discardMungapFrame = false;
 let travelState: TravelState | null = null;
-try { travelState = decodeTravelState(sessionStorage.getItem(TRAVEL_STORAGE), terrainName); } catch { /* private browser */ }
+if (!MUNGAP_ENABLED) {
+  try { travelState = decodeTravelState(sessionStorage.getItem(TRAVEL_STORAGE), terrainName); } catch { /* private browser */ }
+}
 let travelBusy = false;
 let travelSerial = 0;
 // Island activities are scoped to this region; the old world remains available by build switch.
@@ -903,7 +905,7 @@ async function travelTo(target:TravelRegion):Promise<void> {
       if(serial!==travelSerial)return;
       const handoff:TravelState={schema:1,target,source,sourcePose,sourceTime:departure,pose:checked.pose,t:departure+.5,comp:clock.comp,clockOffset:clock.clockOffset,test:DEOKJEOK_TEST_ENABLED,formWasSpeedboat:play.form.p===1};
       sessionStorage.setItem(TRAVEL_STORAGE,JSON.stringify(handoff));
-      const url=new URL(location.href);url.searchParams.set('terrain',target);
+      const url=new URL(location.href);url.searchParams.delete('mungap');url.searchParams.set('terrain',target);
       location.replace(url.href);
     }catch(e){
       if(serial!==travelSerial)return;
@@ -917,6 +919,11 @@ async function travelTo(target:TravelRegion):Promise<void> {
 }
 
 function wireUi(): void {
+  if (MUNGAP_ENABLED) {
+    const intro=$('start').querySelector('p');
+    if(intro) intro.textContent=MUNGAP_ABOARD_T.intro;
+    $('stMungap').hidden=true;
+  }
   if (terrainName === 'deokjeok' && !MUNGAP_ENABLED) {
     const intro=$('start').querySelector('p');
     if(intro)intro.textContent=SOYA_TRIAL ? SOYA_T_TEXT.main_003 :
