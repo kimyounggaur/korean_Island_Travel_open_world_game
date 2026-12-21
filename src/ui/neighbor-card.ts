@@ -3,6 +3,7 @@ import { NEIGHBOR_TOPICS, neighborSources, type NeighborItem, type NeighborId } 
 import { esc } from './html';
 import { neighborArt, neighborArtLabels } from './neighbor-art';
 import { NEIGHBOR_CARD_T as T } from './texts';
+import { canEnterGimpoTraining } from '../gimpo/entry';
 
 type Layer = 'base' | 'record';
 
@@ -32,6 +33,7 @@ function sourceRows(item: NeighborItem): string {
 export function neighborCardMarkup(item: NeighborItem, externalClose = false, suffix = '1', art = neighborArt(item.artKey)): string {
   const close = externalClose ? '' : `<button type="button" class="neighbor-close" aria-label="${T.close}">×</button>`;
   const sourceId = `neighbor-sources-${esc(suffix)}`;
+  const training = canEnterGimpoTraining(item.id) ? `<button class="neighbor-training" type="button">${T.training}</button><p class="neighbor-notice">${T.trainingNotice}</p>` : `<p class="neighbor-notice">${T.observeOnly}</p>`;
   return `<section class="neighbor-card" data-neighbor-id="${esc(item.id)}" data-layer="base">
       ${close}
       <p class="neighbor-meta">${esc(item.regionLabel)} · ${esc(NEIGHBOR_TOPICS[item.topic])}</p>
@@ -54,6 +56,7 @@ export function neighborCardMarkup(item: NeighborItem, externalClose = false, su
       <p class="neighbor-live" role="status" aria-live="polite" aria-atomic="true"></p>
       <button class="neighbor-sources-toggle" type="button" aria-expanded="false" aria-controls="${sourceId}">${T.sources}</button>
       <ul class="neighbor-sources" id="${sourceId}" hidden>${sourceRows(item)}</ul>
+      ${training}
       <p class="neighbor-notice">${T.notice}</p>
     </section>`;
 }
@@ -100,6 +103,28 @@ export class NeighborCard {
     if (!find('.neighbor-art')) find('.neighbor-figure')?.classList.add('art-missing');
     find<HTMLButtonElement>('.neighbor-toggle')?.addEventListener('click', () => this.toggle());
     find<HTMLButtonElement>('.neighbor-sources-toggle')?.addEventListener('click', () => this.setSources(!this.openedSources));
+    const training = find<HTMLButtonElement>('.neighbor-training');
+    if (training && canEnterGimpoTraining(item.id)) {
+      const id = item.id;
+      training.addEventListener('click', async () => {
+        training.disabled = true;
+        training.textContent = T.trainingLoading;
+        try {
+          const { openGimpoTraining } = await import('../gimpo/training-ui');
+          // A later card selection/close invalidates this pending load.
+          if (this.item?.id === id && this.card?.contains(training) && training.isConnected) {
+            training.disabled = false;
+            training.textContent = T.training;
+            openGimpoTraining(id, training);
+          }
+        } catch {
+          if (training.isConnected) training.textContent = T.trainingRetry;
+        } finally {
+          training.disabled = false;
+          if (training.textContent === T.trainingLoading) training.textContent = T.training;
+        }
+      });
+    }
     find<HTMLButtonElement>('.neighbor-close')?.addEventListener('click', () => this.actions.onClose());
   }
 
