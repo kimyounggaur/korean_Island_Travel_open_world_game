@@ -8,6 +8,7 @@ import { applyMungapOperation, decodeMungap, MUNGAP_CHANNEL, MUNGAP_MEMORY_KEY, 
 import { letterTemplate } from '../soijak/letters';
 import { emptySoijak, cloneSoijak, decodeSoijak, mergeSoijak, normalizeSoijakPhotos, sameSoijak, SOIJAK_MEMORY_KEY, type SoijakMemory } from '../soijak/memory';
 import { clearedIjak, cloneIjak, decodeIjak, IJAK_MEMORY_KEY, mergeIjak, type IjakChanges, type IjakMemory } from '../ijak/memory';
+import { applySoya, decodeSoya, SOYA_MEMORY_KEY, type DecodedSoya, type SoyaMemory, type SoyaMutation, type SoyaChangeResult } from '../soya/book';
 
 import { DEOKJEOK_MEMORY_KEY, cloneDeokjeok, decodeDeokjeok, mergeDeokjeok, sameDeokjeokValue, type DeokjeokMemory, type DeokjeokAction, type DeokjeokReason } from '../deokjeok/memory';
 import { invalidCabinLinks } from '../deokjeok/links';
@@ -46,6 +47,7 @@ export interface Saved {
   ijak?: unknown;
   deokjeok?: unknown;
   soijak?: unknown;
+  soya?: unknown;
 }
 
 export interface JournalStore {
@@ -61,6 +63,8 @@ export interface JournalStore {
   saveMungap(expected: MungapMemory, operation: MungapOperation): Promise<MungapResult>;
   saveSoijak(expected: SoijakMemory, desired: SoijakMemory, pins: readonly PinCheck[], repair?: boolean): Promise<StoreSoijakResult>;
   writePhotoAtomic(input: PhotoWriteInput, plan: PhotoPlan, tag: string): Promise<StorePhotoResult>;
+  loadSoya(): Promise<DecodedSoya>;
+  saveSoya(expected: SoyaMemory, mutation: SoyaMutation): Promise<StoreSoyaResult>;
   clear(): Promise<IjakMemory>;
 }
 
@@ -92,6 +96,7 @@ export interface StorePhotoResult {
   pairCompleted?: boolean;
 }
 export interface StoreSoijakResult { ok: boolean; memory: SoijakMemory; writable: boolean }
+export interface StoreSoyaResult extends SoyaChangeResult { writable: boolean }
 export interface StoreIjakResult { ok: boolean; memory: IjakMemory; writable: boolean }
 export interface StoreDeokjeokResult { ok:boolean; memory:DeokjeokMemory; writable:boolean; changed?:boolean; reason?:DeokjeokReason }
 function updateDeokjeokRecord(raw:unknown, ijak:unknown, photos:PhotoRecord[], expected:DeokjeokMemory, action:DeokjeokAction):StoreDeokjeokResult {
@@ -275,9 +280,10 @@ export class MemoryStore implements JournalStore {
   private deokjeok: unknown;
   private mungap: unknown;
   private soijak: unknown;
+  private soya: unknown;
 
   async load(): Promise<Saved> {
-    return { stamps: [...this.stamps.values()], photos: [...this.photos.values()], quiz: this.quiz, ijak: this.ijak ? structuredClone(this.ijak) : undefined, deokjeok: this.deokjeok ? structuredClone(this.deokjeok) : undefined, soijak: this.soijak ? structuredClone(this.soijak) : undefined };
+    return { stamps: [...this.stamps.values()], photos: [...this.photos.values()], quiz: this.quiz, ijak: this.ijak ? structuredClone(this.ijak) : undefined, deokjeok: this.deokjeok ? structuredClone(this.deokjeok) : undefined, soijak: this.soijak ? structuredClone(this.soijak) : undefined, soya: this.soya ? structuredClone(this.soya) : undefined };
   }
   async putStamp(s: Stamp, generation?: number): Promise<void> {
     checkGeneration(this.ijak, generation);
@@ -338,8 +344,20 @@ export class MemoryStore implements JournalStore {
     }
     return result;
   }
+  async loadSoya(): Promise<DecodedSoya> {
+    return decodeSoya(this.soya, decodeIjak(this.ijak).memory.generation);
+  }
+  async saveSoya(expected: SoyaMemory, mutation: SoyaMutation): Promise<StoreSoyaResult> {
+    // 메모리 모드도 DB와 동일한 세대·버전 규칙을 쓴다(이 동기 구간에는 await가 없다).
+    const decoded = decodeSoya(this.soya, decodeIjak(this.ijak).memory.generation);
+    const change = decoded.writable ? applySoya(decoded.memory, expected, mutation) :
+      { status: 'readonly' as const, memory: decoded.memory, changed: false };
+    if(change.changed) this.soya = structuredClone(change.memory);
+    return { ...change, writable: decoded.writable };
+  }
   async clear(): Promise<IjakMemory> {
     this.deokjeok=undefined;
+    this.soya = undefined;
     this.stamps.clear();
     this.photos.clear();
     this.quiz = null;
@@ -432,15 +450,16 @@ class IdbStore implements JournalStore {
 
   async load(): Promise<Saved> {
     const tx = this.db.transaction([S_STAMPS, S_PHOTOS, S_META], 'readonly');
-    const [stamps, photos, quiz, ijak, deokjeok, soijak] = await Promise.all([
+    const [stamps, photos, quiz, ijak, deokjeok, soijak, soya] = await Promise.all([
       asPromise(tx.objectStore(S_STAMPS).getAll() as IDBRequest<Stamp[]>),
       asPromise(tx.objectStore(S_PHOTOS).getAll() as IDBRequest<PhotoRecord[]>),
       asPromise(tx.objectStore(S_META).get('quiz') as IDBRequest<{ key: string; ok: boolean; pick: string } | undefined>),
       asPromise(tx.objectStore(S_META).get(IJAK_MEMORY_KEY)),
       asPromise(tx.objectStore(S_META).get(DEOKJEOK_MEMORY_KEY)),
       asPromise(tx.objectStore(S_META).get(SOIJAK_MEMORY_KEY)),
+      asPromise(tx.objectStore(S_META).get(SOYA_MEMORY_KEY)),
     ]);
-    return { stamps, photos, quiz: quiz ? { ok: quiz.ok, pick: quiz.pick } : null, ijak, deokjeok, soijak };
+    return { stamps, photos, quiz: quiz ? { ok: quiz.ok, pick: quiz.pick } : null, ijak, deokjeok, soijak, soya };
   }
   putStamp(s: Stamp, generation?: number): Promise<void> {
     return this.write(S_STAMPS, (st) => void st.put(s), generation);
@@ -522,6 +541,35 @@ class IdbStore implements JournalStore {
       return result;
     } catch (e) {
       try {tx.abort();} catch { /* 이미 종료 */ }
+      await done.catch(() => {});
+      throw e;
+    }
+  }
+  async loadSoya(): Promise<DecodedSoya> {
+    const tx = this.db.transaction(S_META, 'readonly');
+    const [raw, ijak] = await Promise.all([
+      asPromise(tx.objectStore(S_META).get(SOYA_MEMORY_KEY)),
+      asPromise(tx.objectStore(S_META).get(IJAK_MEMORY_KEY)),
+    ]);
+    return decodeSoya(raw, decodeIjak(ijak).memory.generation);
+  }
+  async saveSoya(expected: SoyaMemory, mutation: SoyaMutation): Promise<StoreSoyaResult> {
+    // 공통 삭제 세대와 소야도 최신판을 같은 meta readwrite 트랜잭션에서 확인한다.
+    const tx = this.db.transaction(S_META, 'readwrite');
+    const done = txDone(tx), meta = tx.objectStore(S_META);
+    try {
+      const [raw, ijak] = await Promise.all([
+        asPromise(meta.get(SOYA_MEMORY_KEY)),
+        asPromise(meta.get(IJAK_MEMORY_KEY)),
+      ]);
+      const decoded = decodeSoya(raw, decodeIjak(ijak).memory.generation);
+      const change = decoded.writable ? applySoya(decoded.memory, expected, mutation) :
+        { status: 'readonly' as const, memory: decoded.memory, changed: false };
+      if(change.changed) meta.put(change.memory);
+      await done;
+      return { ...change, writable: decoded.writable };
+    } catch (e) {
+      try { tx.abort(); } catch { /* 이미 종료 */ }
       await done.catch(() => {});
       throw e;
     }

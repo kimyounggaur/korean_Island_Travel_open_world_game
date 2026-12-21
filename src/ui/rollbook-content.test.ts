@@ -101,6 +101,8 @@ describe('문갑도 롤북 검증 범위', () => {
     expect(isDeokjeokTestEnabled('', true, true)).toBe(true);
     expect(isDeokjeokTestEnabled('?terrain=deokjeok&mungap=1', true, true)).toBe(false);
     expect(isDeokjeokTestEnabled('?terrain=ijak&mungap=1', true, true)).toBe(true);
+    expect(isDeokjeokTestEnabled('?terrain=deokjeok&soya=1', true, true, true)).toBe(false);
+    expect(isDeokjeokTestEnabled('?terrain=deokjeok&soya=1', true, true, false)).toBe(true);
     expect(isDeokjeokTestEnabled('?terrain=deokjeok&deokjeok=0', true, true)).toBe(false);
     expect(isDeokjeokTestEnabled('', false, true)).toBe(false);
   });

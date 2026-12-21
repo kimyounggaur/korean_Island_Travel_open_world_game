@@ -489,9 +489,11 @@ export function isDeokjeokTestEnabled(
   search: string,
   enabled = import.meta.env.DEV || import.meta.env.VITE_DEOKJEOK_TEST === '1',
   mungapAvailable = import.meta.env.DEV || import.meta.env.VITE_MUNGAP_WORKSHOP === '1',
+  soyaAvailable = import.meta.env.DEV && import.meta.env.VITE_SOYA_CORE !== '0',
 ): boolean {
   const params = new URLSearchParams(search);
-  return enabled && params.get('deokjeok') !== '0' && !isMungapOptIn(search, mungapAvailable);
+  const soyaTrial = soyaAvailable && params.get('terrain') === 'deokjeok' && params.get('soya') === '1';
+  return enabled && params.get('deokjeok') !== '0' && !isMungapOptIn(search, mungapAvailable) && !soyaTrial;
 }
 
 export function isMungapOptIn(
