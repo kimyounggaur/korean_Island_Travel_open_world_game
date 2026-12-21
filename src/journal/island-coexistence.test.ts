@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest';
+import { Journal } from './journal';
+import { MemoryStore } from './store';
+import { StampBook } from './stamps';
+import { blankCard, emptySoijak } from '../soijak/memory';
+import { defaultPotteryDesign } from '../mungap/pottery';
+
+describe('island memories share the journal without overwriting each other', () => {
+  it('keeps each island through alternating writes and rejects stale writes after a shared reset', async () => {
+    const store = new MemoryStore();
+    const journal = new Journal(store, new StampBook(), () => {});
+    await journal.init();
+    const card = blankCard('s1');
+    card.caption = 'Sea';
+    expect(await journal.updateSoijak(journal.soijakMemory, draft => {
+      draft.cards.push(card);
+      draft.nextCard++;
+    })).toBe(true);
+    const first = await store.saveMungap((await store.loadMungap()).memory, {
+      id: 'coexist-first', action: 'firstWork', design: defaultPotteryDesign(), seed: 17,
+    });
+    expect(first.ok).toBe(true);
+    expect(await journal.updateSoijak(journal.soijakMemory, draft => {
+      draft.cards[0].caption = 'Island';
+      draft.cards[0].revision++;
+    })).toBe(true);
+    expect((await store.loadMungap()).memory).toEqual(first.memory);
+    const second = new Journal(store, new StampBook(), () => {});
+    await second.init();
+    expect(second.soijakMemory.cards[0].caption).toBe('Island');
+    const oldSoijak = second.soijakMemory;
+    await store.clear();
+    expect((await store.loadMungap()).memory).toMatchObject({ generation: 1, firstWorkDone: false, pots: [] });
+    expect((await store.saveMungap(first.memory, { id: 'stale', action: 'leave' })).reason).toBe('conflict');
+    expect((await store.saveSoijak(oldSoijak, oldSoijak, [])).ok).toBe(false);
+    const reloaded = new Journal(store, new StampBook(), () => {});
+    await reloaded.init();
+    expect(reloaded.soijakMemory).toEqual(emptySoijak(1));
+  });
+});

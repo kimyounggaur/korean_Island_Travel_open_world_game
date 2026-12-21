@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ROLLBOOK_SECTIONS, rollbookSections } from '../data/rollbook-content';
+import { ROLLBOOK_SECTIONS, rollbookSections, MUNGAP_ROLLBOOK_SECTION, getRollbookSections, isMungapOptIn } from '../data/rollbook-content';
 import { soijakFeatures } from '../data/soijak-content';
 import { enableGimpoObservation } from '../data/neighbors';
 import { SOIJAK_FEATURES } from '../data/soijak-content';
@@ -66,8 +66,8 @@ describe('그림 롤북의 교육 내용과 삽화', () => {
   });
 
   it('모든 설명에 실제 WebP 삽화가 하나씩 있고 다른 그림 파일은 없다', () => {
-    // 비활성 빌드에서도 정적 배포 파일은 남을 수 있으므로, 켠 모든 장의 자산 목록을 검증한다.
-    const expected = rollbookSections(true, soijakFeatures({})).flatMap(section => section.cards).map((card) => card.image).sort();
+    // 비활성 빌드의 소이작도와 문갑도 삽화까지 포함한다.
+    const expected = [...rollbookSections(true, soijakFeatures({})).flatMap(section => section.cards), ...MUNGAP_ROLLBOOK_SECTION.cards].map(card => card.image).sort();
     const actual = readdirSync(imageDir).filter((path) => path.endsWith('.webp')).sort();
     expect(actual).toEqual(expected);
     for (const name of expected) {
@@ -85,5 +85,32 @@ describe('그림 롤북의 교육 내용과 삽화', () => {
     expect(content).toContain('출입금지 구역');
     expect(content).toContain('해양보호구역');
     expect(content).toContain('현실의 통행 여부를 판단하는 데 쓰면 안 됩니다');
+  });
+});
+
+describe('문갑도 롤북 검증 범위', () => {
+  it('옵트인 조건·공개 빌드 제한을 모두 요구한다', () => {
+    expect(isMungapOptIn('?terrain=deokjeok&mungap=1', true)).toBe(true);
+    for (const query of ['', '?mungap=1', '?terrain=ijak&mungap=1', '?terrain=deokjeok&mungap=10']) {
+      expect(isMungapOptIn(query, true)).toBe(false);
+    }
+    expect(isMungapOptIn('?terrain=deokjeok&mungap=1', false)).toBe(false);
+  });
+
+  it('기존 장 순서를 보존하고 선상 세 장, 검증된 육상판만 네 장을 제공한다', () => {
+    expect(getRollbookSections()).toBe(ROLLBOOK_SECTIONS);
+    expect(getRollbookSections({land:true})).toBe(ROLLBOOK_SECTIONS);
+    const trial = getRollbookSections({mungap:true});
+    expect(trial.slice(0,-1)).toEqual(ROLLBOOK_SECTIONS);
+    expect(trial.at(-1)?.id).toBe('mungap-garden');
+    expect(trial.at(-1)?.cards.map(card=>card.id)).toEqual(['mungap-first-pot','mungap-share-bud','mungap-return']);
+    expect(getRollbookSections({mungap:true,land:true}).at(-1)?.cards).toEqual(MUNGAP_ROLLBOOK_SECTION.cards);
+    for (const card of MUNGAP_ROLLBOOK_SECTION.cards) {
+      expect(card.image).toBe(`${card.id}.webp`);
+      expect(card.alt.trim().length).toBeGreaterThan(9);
+      expect(card.body.trim().length).toBeGreaterThan(25);
+      expect(card.title.trim()).not.toBe('');
+    }
+    expect(new Set([...ROLLBOOK_SECTIONS, MUNGAP_ROLLBOOK_SECTION].flatMap(s=>s.cards.map(c=>c.id))).size).toBe(ROLLBOOK_SECTIONS.flatMap(s=>s.cards).length + MUNGAP_ROLLBOOK_SECTION.cards.length);
   });
 });

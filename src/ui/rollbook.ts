@@ -1,4 +1,4 @@
-import { ROLLBOOK_SECTIONS } from '../data/rollbook-content';
+import { getRollbookSections, isMungapOptIn, type MungapRollbookOptions, type RollbookSection, type RollbookCard } from '../data/rollbook-content';
 import { ROLLBOOK_T } from './texts';
 import { pierDiagram } from './pier-diagrams';
 import './rollbook.css';
@@ -32,7 +32,10 @@ export class Rollbook {
   beforeOpen = () => {};
   onChange = () => {};
 
-  constructor() {
+  private readonly sections: readonly RollbookSection[];
+
+  constructor(options: MungapRollbookOptions = { mungap: isMungapOptIn(location.search) }) {
+    this.sections = getRollbookSections(options);
     for (const id of ['bRollbook', 'stRollbook']) {
       const trigger = byId<HTMLButtonElement>(id);
       trigger.addEventListener('click', () => this.open(trigger));
@@ -49,7 +52,7 @@ export class Rollbook {
     });
     // 다이얼로그 바깥의 게임 단축키로 이벤트가 전달되지 않도록 한다.
     this.dialog.addEventListener('keydown', (e) => e.stopPropagation());
-    ROLLBOOK_SECTIONS.forEach((section, i) => {
+    this.sections.forEach((section, i) => {
       const b = el('button', 'rb-toc-item');
       b.type = 'button';
       b.append(el('span', 'rb-toc-index', String(i + 1).padStart(2, '0')), el('span', '', section.title));
@@ -80,10 +83,12 @@ export class Rollbook {
   }
 
   openChapter(trigger: HTMLElement, sectionId: string, cardId: string): void {
-    const i = ROLLBOOK_SECTIONS.findIndex(section => section.id === sectionId);
-    if (i >= 0) this.chapter = i;
+    const i = this.sections.findIndex(section => section.id === sectionId);
+    if (i < 0 || !this.sections[i].cards.some(card => card.id === cardId)) return;
+    this.chapter = i;
     this.input.value = '';
-    this.open(trigger);
+    if (this.isOpen) this.render();
+    else this.open(trigger);
     const card = this.content.querySelector<HTMLElement>(`img[data-filename="${cardId}.webp"]`)?.closest('article');
     card?.scrollIntoView({ block: 'nearest' });
     card?.focus({ preventScroll: true });
@@ -97,7 +102,7 @@ export class Rollbook {
   }
 
   private select(i: number): void {
-    if (i < 0 || i >= ROLLBOOK_SECTIONS.length) return;
+    if (i < 0 || i >= this.sections.length) return;
     this.chapter = i;
     this.input.value = '';
     this.render();
@@ -122,7 +127,7 @@ export class Rollbook {
     return pending;
   }
 
-  private renderCard(card: (typeof ROLLBOOK_SECTIONS)[number]['cards'][number]): HTMLElement {
+  private renderCard(card: RollbookCard): HTMLElement {
     const item = el('article', 'rb-card');
     item.tabIndex = 0;  // 키보드로 모든 설명 카드를 순회하며 읽는다.
     const fig = el('figure', 'rb-figure');
@@ -157,22 +162,22 @@ export class Rollbook {
     });
     this.content.replaceChildren();
     this.scroll.scrollTop = 0;
-    const chapter = ROLLBOOK_SECTIONS[this.chapter]!;
+    const chapter = this.sections[this.chapter]!;
     this.prev.disabled = !!q || this.chapter === 0;
-    this.next.disabled = !!q || this.chapter === ROLLBOOK_SECTIONS.length - 1;
+    this.next.disabled = !!q || this.chapter === this.sections.length - 1;
     if (!q) {
       const heading = el('div', 'rb-section-heading');
       heading.append(el('h3', '', chapter.title), el('p', '', chapter.summary));
       const grid = el('div', 'rb-grid');
       chapter.cards.forEach((card) => grid.append(this.renderCard(card)));
       this.content.append(heading, grid);
-      this.status.textContent = ROLLBOOK_T.chapter(this.chapter + 1, ROLLBOOK_SECTIONS.length);
+      this.status.textContent = ROLLBOOK_T.chapter(this.chapter + 1, this.sections.length);
       return;
     }
     let total = 0;
     const title = el('h3', 'rb-results-title', ROLLBOOK_T.results);
     this.content.append(title);
-    for (const section of ROLLBOOK_SECTIONS) {
+    for (const section of this.sections) {
       const matches = section.cards.filter((card) => {
         const hay = normalized([section.title, section.summary, card.title, card.caption, card.body, card.alt].join(' '));
         return terms.every((term) => hay.includes(term));
