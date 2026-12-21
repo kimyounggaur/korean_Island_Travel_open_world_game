@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ROLLBOOK_SECTIONS } from './rollbook-content';
 import { CARD_IDS, FACTS } from './island-facts';
 import { loadRegistry } from './island-registry';
@@ -8,6 +8,8 @@ import { loadNeighbors } from './neighbors';
 import neighborChart from '../../tests/fixtures/gimpo/chart.json';
 import { buildSearchIndex, normalizeSearch, searchEntries } from './search-index';
 import type { Journal } from '../journal/journal';
+import type { ObsSpot } from '../photo/flow';
+import { soijakFeatures, soijakCardAliases, soijakSpotAliases } from './soijak-content';
 
 const registry = loadRegistry();
 const chart = loadChart();
@@ -68,6 +70,45 @@ describe('통합 검색 색인', () => {
       }));
     }
     expect(searchEntries(index, '대이작', 'rollbook').some((entry) => entry.section === 'ijak-remaster')).toBe(true);
+  });
+
+  it('소이작 새 안내를 기존 카드, 두 관측점, 롤북 네 카드로 색인하며 관측점 수를 늘리지 않는다', () => {
+    const spots: ObsSpot[] = [
+      { id: 'soijak-lookout', name: '소이작도 풀등전망대', type: 'post', x: 1, z: 2, lookX: 3, lookZ: 4 },
+      { id: 'buoy-keunpulan', name: '큰풀안 앞 관측 부표', type: 'buoy', x: 1, z: 2, lookX: 3, lookZ: 4 },
+    ];
+    const entries = buildSearchIndex(registry, chart, islands, null, spots);
+    for (const query of ['화실', '민서']) expect(searchEntries(entries, query, 'card').map(r => r.id)).toEqual(['soijak']);
+    expect(searchEntries(entries, '두 물때', 'observation')[0]?.id).toBe('soijak-lookout');
+    expect(searchEntries(entries, '두 시선', 'observation').map(r => r.id)).toEqual(['buoy-keunpulan']);
+    expect(searchEntries(entries, '큰풀안', 'observation').map(r => r.id)).toEqual(['buoy-keunpulan']);
+    expect(searchEntries(entries, '책갈피', 'rollbook')).toContainEqual(expect.objectContaining({ id: 'soijak-yard', section: 'soijak-remaster' }));
+    expect(searchEntries(entries, '우체통', 'rollbook')).toContainEqual(expect.objectContaining({ id: 'soijak-mail', section: 'soijak-remaster' }));
+    expect(entries.filter(r => r.kind === 'observation')).toHaveLength(2);
+    expect(entries.filter(r => r.kind === 'island')).toHaveLength(197);
+    expect(entries.filter(r => r.kind === 'card')).toHaveLength(CARD_IDS.length);
+    expect(buildSearchIndex(registry, chart, islands, null).filter(r => r.kind === 'observation')).toHaveLength(0);
+  });
+
+  it('전체 비활성 시 새 장·별칭을 색인하지 않고 하위 비활성 시 조작별 별칭이 사라진다', async () => {
+    const off = soijakFeatures({ VITE_SOIJAK_REMASTER: '0' });
+    expect(soijakCardAliases(off)).toEqual([]);
+    expect(soijakSpotAliases('soijak-lookout', off)).toEqual([]);
+    expect(soijakSpotAliases('buoy-keunpulan', off)).toEqual([]);
+    const partial = soijakCardAliases(soijakFeatures({ VITE_SOIJAK_EDITOR: '0', VITE_SOIJAK_MAIL: '0' })).join(' ');
+    expect(partial).toContain('민서');
+    expect(partial).not.toContain('책갈피');
+    expect(partial).not.toContain('우체통');
+    vi.stubEnv('VITE_SOIJAK_REMASTER', '0');
+    vi.resetModules();
+    try {
+      const disabled = await import('./search-index');
+      const rows = disabled.buildSearchIndex(registry, chart, islands, null);
+      expect(rows.some(r => r.section === 'soijak-remaster')).toBe(false);
+      expect(disabled.searchEntries(rows, '민서', 'card')).toHaveLength(0);
+      expect(rows.filter(r => r.kind === 'island')).toHaveLength(197);
+      expect(rows.some(r => r.kind === 'card' && r.id === 'soijak')).toBe(true);
+    } finally { vi.unstubAllEnvs(); vi.resetModules(); }
   });
 
   it('새로 획득한 로컬 도장·사진만 색인하며 검색 결과에 Blob 또는 사진 원본을 넣지 않는다', () => {

@@ -565,3 +565,5 @@ body:has(.sheet.open) #pierHud,body:has(#finder.on) #pierHud,body:has(#missed.on
     transform:none;overflow:auto;overscroll-behavior:contain
   }
 }
+
+#soijakCabin[hidden]{display:none!important}

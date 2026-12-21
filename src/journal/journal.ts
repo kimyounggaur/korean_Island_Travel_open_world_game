@@ -4,12 +4,15 @@
  */
 import type { StampBook } from './stamps';
 import { JOURNAL_T } from '../ui/texts';
-import { MEMORY_NOTICE, StaleJournalError, type JournalStore, type PhotoRecord, type PhotoSlot, type QuizAnswer, type PinCheck } from './store';
+import { MEMORY_NOTICE, StaleJournalError, type JournalStore, type PhotoRecord, type PhotoSlot, type QuizAnswer, type PinCheck, planPhotoWrite, type PhotoPlan } from './store';
 import { clearedIjak, cloneIjak, decodeIjak, defaultIjak, mergeIjak, type IjakChanges, type IjakMemory, type IjakWriteResult } from '../ijak/memory';
+import { cloneSoijak, decodeSoijak, emptySoijak, mergeSoijak, normalizeSoijakPhotos, sameSoijak, type SoijakMemory } from '../soijak/memory';
 import { availablePhotos, newDisplayTag, normalizeDisplay, proposedTagMatches } from '../ijak/exhibit';
+import { SOIJAK_JOURNAL_T } from '../ui/texts';
+
 
 /** 사진은 모두 합쳐 이 장수까지 저장한다 */
-export const MAX_PHOTOS = 60;
+export { MAX_PHOTOS } from './store';
 
 export interface PhotoView extends PhotoRecord {
   /** 화면에 보이는 데 쓰는 주소(blob:) */
@@ -23,6 +26,7 @@ export interface PhotoInput {
   clock: string;
   level: number;
   t: number;
+  poseVersion?: 'soijak-v1';
 }
 
 export type AddResult = { status: 'added'; replaced: boolean; pairCompleted: boolean; photo: PhotoView } | { status: 'full' } | { status: 'cancelled' };
@@ -34,17 +38,20 @@ export interface Pair {
 
 export class Journal {
   private readonly pairMap = new Map<string, Pair>();
+  /** Raw records include any legacy duplicate slots; plans must compare the same set as IndexedDB. */
+  private photoRecords: PhotoRecord[] = [];
   /** 앨범 사진: 가장 최근 것이 앞 */
   album: PhotoView[] = [];
   quiz: QuizAnswer | null = null;
   /** 항해록을 열어 보지 않은 새 기록 수(배지) */
   unseen = 0;
-  private seq = 0;
   private warned = false;
   private writeChain: Promise<void> = Promise.resolve();
   private readonly listeners: Array<() => void> = [];
   private memory: IjakMemory = defaultIjak();
   private memoryWritable = true;
+  private soijak = emptySoijak();
+  private soijakCanWrite = true;
   private temporary = false;
   private life = 0;
   private clearing = false;
@@ -56,6 +63,7 @@ export class Journal {
     readonly stamps: StampBook,
     private readonly notice: (msg: string) => void,
     private readonly ijakEnabled = true,
+    private readonly soijakEnabled = true,
   ) {
     stamps.onAdd((s) => {
       if (this.clearing) return;
@@ -65,7 +73,9 @@ export class Journal {
       void this.enqueue(() => this.store.putStamp(s, generation));
       this.emit();
     });
-    if (ijakEnabled && store.kind === 'idb' && typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
+    if ((ijakEnabled || soijakEnabled) && store.kind === 'idb' && typeof window !== 'undefined') {
+      window.addEventListener('focus', () => void this.refreshIjak());
+      if (typeof BroadcastChannel === 'undefined') return;
       try {
         this.channel = new BroadcastChannel('iiv-journal:ijak');
         this.channel.onmessage = e => {
@@ -85,10 +95,16 @@ export class Journal {
   }
   get isClearing(): boolean { return this.clearing; }
   get ijakMemory(): IjakMemory { return cloneIjak(this.memory); }
+  get soijakMemory(): SoijakMemory { return cloneSoijak(this.soijak); }
+  get soijakExhibited(): boolean { return !!this.soijak.placements.rack; }
+  get soijakWritable(): boolean { return this.soijakEnabled && this.soijakCanWrite; }
+  get soijakReadonly(): boolean { return !this.soijakWritable; }
+  get soijakPersistent(): boolean { return !this.temporary && this.store.kind === 'idb'; }
+  get photos(): PhotoView[] { return availablePhotos(this); }
   get ijakWritable(): boolean { return this.ijakEnabled && this.memoryWritable; }
   get ijakPersistent(): boolean { return !this.temporary && this.store.kind === 'idb'; }
   /** 다른 탭의 저장/삭제를 확인해 오래된 답례를 재생하지 않는다. */
-  private async refreshIjak(): Promise<void> {
+  async refreshIjak(): Promise<void> {
     if (this.temporary || this.clearing) return;
     try {
       await this.writeChain;
@@ -97,10 +113,14 @@ export class Journal {
       const saved = await this.store.load();
       if (life !== this.life || mutation !== this.mutation || this.clearing) return;
       const { memory, writable } = decodeIjak(saved.ijak);
-      if (memory.generation < this.memory.generation || (memory.generation === this.memory.generation && memory.version < this.memory.version)) return;
+      const so = decodeSoijak(saved.soijak,memory.generation);
+      if (memory.generation < this.memory.generation || (memory.generation === this.memory.generation && memory.version < this.memory.version) ||
+        (so.memory.generation===this.soijak.generation && so.memory.version<this.soijak.version && so.writable)) return;
       const newGeneration = memory.generation !== this.memory.generation;
       this.memory = memory;
       this.memoryWritable = writable;
+      this.soijak = so.memory;
+      this.soijakCanWrite = so.writable;
       if (newGeneration) this.life++;
       // 같은 사진 인스턴스의 주소를 계속 쓰고, 지워지거나 교체된 기록만 새로 만든다.
       this.reconcilePhotos(saved.photos);
@@ -109,9 +129,11 @@ export class Journal {
       if (newGeneration) this.unseen = 0;
       this.emit();
       await this.normalizeIjak();
+      await this.repairSoijak();
     } catch { /* 읽기 오류는 다음 쓰기 때 다시 확인한다. */ }
   }
   private reconcilePhotos(records: readonly PhotoRecord[]): void {
+    this.photoRecords=records.map(p=>({...p}));
     const old = new Map(availablePhotos(this).map(p => [p.id, p]));
     const kept: PhotoRecord[] = [];
     const slots = new Map<string, PhotoRecord>();
@@ -123,11 +145,10 @@ export class Journal {
     this.album = [];
     this.pairMap.clear();
     for (const p of kept.sort((a, b) => a.seq - b.seq)) {
-      this.seq = Math.max(this.seq, p.seq);
       const prior = old.get(p.id);
-      const same = prior && (prior.displayTag === p.displayTag || !prior.displayTag) &&
+      const same = prior && (prior.displayTag === p.displayTag || (!prior.displayTag && !!p.displayTag && proposedTagMatches(prior,p.displayTag))) &&
         prior.seq === p.seq && prior.vp === p.vp && prior.slot === p.slot && prior.t === p.t &&
-        prior.clock === p.clock && prior.level === p.level && prior.blob.size === p.blob.size && prior.blob.type === p.blob.type;
+        prior.clock === p.clock && prior.level === p.level && prior.poseVersion === p.poseVersion && prior.blob.size === p.blob.size && prior.blob.type === p.blob.type;
       const v = same ? prior : { ...p, url: URL.createObjectURL(p.blob) };
       if (same) { v.displayTag = p.displayTag; old.delete(p.id); }
       if (p.slot === 'free') this.album.unshift(v);
@@ -180,6 +201,7 @@ export class Journal {
               this.life++;
               this.clearViews();
               this.memory = stored.memory;
+              this.soijak = emptySoijak(this.memory.generation);
             } else this.memory = stored.memory;
             this.emit();
             void this.refreshIjak();
@@ -196,7 +218,10 @@ export class Journal {
       if (life !== this.life || this.clearing) return rejected();
       for (const pin of pins) {
         const view = availablePhotos(this).find(p => p.id === pin.expected.id && proposedTagMatches(p, pin.tag));
-        if (view) view.displayTag = pin.tag;
+        if (view) {
+          view.displayTag = pin.tag;
+          const raw=this.photoRecords.find(p=>p.id===view.id); if(raw) raw.displayTag=pin.tag;
+        }
       }
       this.memory = next;
       this.emit();
@@ -204,6 +229,89 @@ export class Journal {
     });
     this.writeChain = task.then(() => {}, () => {});
     return task;
+  }
+
+  /** A draft captures its baseline. Only changed components are merged against the current durable state. */
+  async updateSoijak(expected: SoijakMemory, mutate:(draft:SoijakMemory)=>void|false): Promise<boolean> {
+    if (this.clearing || !this.soijakWritable) return false;
+    const baseline = cloneSoijak(expected);
+    let desired = cloneSoijak(expected);
+    try {
+      if(mutate(desired)===false) return false;
+      desired=cloneSoijak(desired);
+    } catch { return false; }
+    const life = this.life;
+    this.mutation++;
+    const task = this.writeChain.then(async () => {
+      if (life!==this.life || this.clearing || !this.soijakWritable || !mergeSoijak(this.soijak,baseline,desired)) return false;
+      const pins: PinCheck[] = [];
+      for (const card of desired.cards) for (const f of ['A','B'] as const) {
+        const ref = card[f].source;
+        if (ref.kind!=='pinned') continue;
+        const prior = baseline.cards.find(c=>c.id===card.id)?.[f].source;
+        if (sameSoijak(prior,ref)) continue;
+        const view = availablePhotos(this).find(p=>p.id===ref.id && proposedTagMatches(p,ref.tag));
+        if (!view) return false;
+        if (!pins.some(p=>p.expected.id===view.id)) {
+          const { url:_url,...record } = view;
+          pins.push({expected:record,tag:ref.tag});
+        }
+      }
+      try {
+        const result = await this.store.saveSoijak(baseline,desired,pins);
+        if (life!==this.life || this.clearing) return false;
+        this.soijakCanWrite = result.writable;
+        if (!result.ok) {
+          if (this.soijak.generation!==result.memory.generation) {
+            this.life++; this.clearViews();
+            this.memory = defaultIjak(0,result.memory.generation);
+          }
+          this.soijak = result.memory;
+          this.emit();
+          void this.refreshIjak();
+          return false;
+        }
+        for(const p of pins) {
+          const view=availablePhotos(this).find(x=>x.id===p.expected.id && proposedTagMatches(x,p.tag));
+          if(view) {
+            view.displayTag=p.tag;
+            const raw=this.photoRecords.find(record=>record.id===view.id);if(raw)raw.displayTag=p.tag;
+          }
+        }
+        this.soijak = result.memory;
+        this.emit();
+        this.announce();
+        return true;
+      } catch {
+        if(life===this.life && !this.clearing) {
+          this.notice(SOIJAK_JOURNAL_T.updateSoijak_task);
+          void this.refreshIjak();
+        }
+        return false;
+      }
+    });
+    this.writeChain = task.then(()=>{},()=>{});
+    return task;
+  }
+
+  /** Store-side check distinguishes a deleted photo from a transient image decoding error. */
+  private async repairSoijak(): Promise<void> {
+    if (!this.soijakWritable || this.clearing) return;
+    const baseline=this.soijakMemory;
+    if (normalizeSoijakPhotos(baseline,this.photoRecords)===baseline) return;
+    const life=this.life;
+    this.mutation++;
+    const task=this.writeChain.then(async()=>{
+      if(life!==this.life || this.clearing) return;
+      try {
+        const result=await this.store.saveSoijak(baseline,baseline,[],true);
+        if(life!==this.life || this.clearing) return;
+        if(result.ok) { this.soijak=result.memory; this.emit(); this.announce(); }
+        else void this.refreshIjak();
+      } catch { /* retain reference until storage is reachable; renderer may show a sketch meanwhile */ }
+    });
+    this.writeChain=task.then(()=>{},()=>{});
+    await task;
   }
 
   private async normalizeIjak(): Promise<void> {
@@ -235,6 +343,7 @@ export class Journal {
             this.life++;
             this.clearViews();
             this.memory = defaultIjak(this.memory.version, this.memory.generation);
+            this.soijak = emptySoijak(this.memory.generation);
             this.emit();
             void this.refreshIjak();
           }
@@ -263,31 +372,19 @@ export class Journal {
     const decoded = decodeIjak(saved.ijak);
     this.memory = decoded.memory;
     this.memoryWritable = decoded.writable;
+    const so=decodeSoijak(saved.soijak,this.memory.generation);
+    this.soijak=so.memory; this.soijakCanWrite=so.writable;
     const earned = this.stamps.all().filter((s) => !saved.stamps.some((x) => x.id === s.id));
     this.stamps.load([...saved.stamps, ...earned]);
     for (const s of earned) {
       const generation = this.memory.generation;
       void this.enqueue(() => this.store.putStamp(s, generation));
     }
-    this.restorePhotos(saved.photos);
+    this.reconcilePhotos(saved.photos);
     this.quiz = saved.quiz;
     await this.normalizeIjak();
+    await this.repairSoijak();
     this.emit();
-  }
-
-  private restorePhotos(records: readonly PhotoRecord[]): void {
-    const photos = [...records].sort((a, b) => a.seq - b.seq);
-    for (const p of photos) {
-      this.seq = Math.max(this.seq, p.seq);
-      const v: PhotoView = { ...p, url: URL.createObjectURL(p.blob) };
-      if (p.slot === 'free') this.album.unshift(v);
-      else {
-        const pair = this.pair(p.vp);
-        const old = pair[p.slot];
-        pair[p.slot] = v; // 같은 칸에 여럿이면 나중 것만 남긴다
-        if (old) this.discard(old);
-      }
-    }
   }
 
   pair(vp: string): Pair {
@@ -311,48 +408,48 @@ export class Journal {
     return n;
   }
 
-  /** 사진 하나를 넣는다. 가득 찼으면 'full'. dropOldest가 참이면 앨범의 오래된 사진부터 지우고 넣는다. */
-  async addPhoto(inp: PhotoInput, opts: { dropOldest?: boolean } = {}): Promise<AddResult> {
-    if (this.clearing) return { status: 'cancelled' };
-    const life = this.life;
-    const generation = this.memory.generation;
-    const pair = inp.slot === 'free' ? null : this.pair(inp.vp);
-    const old = pair && inp.slot !== 'free' ? pair[inp.slot] : null;
-    if (!old && this.count() >= MAX_PHOTOS) {
-      if (!opts.dropOldest) return { status: 'full' };
-      while (this.count() >= MAX_PHOTOS && this.album.length > 0) {
-        const last = this.album.pop()!;
-        this.discard(last);
-      }
-      if (this.count() >= MAX_PHOTOS) return { status: 'full' };
-    }
-    this.mutation++;
-    const had = !!(pair && pair.low && pair.high);
-    const rec: PhotoRecord = { id: `p${++this.seq}`, vp: inp.vp, slot: inp.slot, seq: this.seq, clock: inp.clock, level: inp.level, t: inp.t, blob: inp.blob, displayTag: newDisplayTag() };
-    const view: PhotoView = { ...rec, url: URL.createObjectURL(inp.blob) };
-    if (pair && inp.slot !== 'free') {
-      pair[inp.slot] = view;
-      if (old) this.discard(old);
-    } else {
-      this.album.unshift(view);
-    }
-    this.unseen++;
-    this.emit(); // 이전 사진의 주소가 폐기되면 전시도 즉시 바뀐다.
-    // 기존 저장소(사진·도장)는 동일한 직렬 큐를 사용한다.
-    const accepted = await this.enqueue(() => this.store.putPhoto(rec, generation));
-    if (!accepted || life !== this.life) return { status: 'cancelled' };
-    await this.normalizeIjak();
-    if (life !== this.life) return { status: 'cancelled' };
-    this.emit();
-    if (this.ijakPersistent) this.announce();
-    return { status: 'added', replaced: !!old, pairCompleted: !!(pair && pair.low && pair.high) && !had, photo: view };
+  /** Preview uses the same plan calculation as the atomic store transaction. */
+  photoPlan(inp: PhotoInput): PhotoPlan {
+    return planPhotoWrite(inp, this.photoRecords, this.memory,this.soijak,this.memoryWritable&&this.soijakCanWrite);
   }
-
-  /** 지워진 사진: 저장소에서 빼고 화면용 주소를 돌려준다 */
-  private discard(v: PhotoView): void {
-    URL.revokeObjectURL(v.url);
-    const generation = this.memory.generation;
-    void this.enqueue(() => this.store.deletePhoto(v.id, generation));
+  async addPhoto(inp: PhotoInput, opts: { dropOldest?: boolean; plan?: PhotoPlan } = {}): Promise<AddResult> {
+    if (this.clearing) return {status:'cancelled'};
+    const input={...inp};
+    const plan=structuredClone(opts.plan ?? this.photoPlan(input));
+    if(plan.mode==='blocked' || (plan.mode==='evict' && !opts.dropOldest)) return {status:'full'};
+    const life=this.life;
+    this.mutation++;
+    const task=this.writeChain.then(async ():Promise<AddResult>=>{
+      if(life!==this.life||this.clearing) return {status:'cancelled'};
+      try {
+        const saved=await this.store.writePhotoAtomic(input,plan,newDisplayTag());
+        if(life!==this.life||this.clearing) return {status:'cancelled'};
+        const generationChanged=saved.ijak.generation!==this.memory.generation;
+        if(generationChanged) { this.life++; this.clearViews(); }
+        this.memory=saved.ijak; this.soijak=saved.soijak;
+        this.memoryWritable=saved.ijakWritable; this.soijakCanWrite=saved.soijakWritable;
+        this.reconcilePhotos(saved.photos);
+        if(!saved.ok||!saved.photo) {
+          this.emit();
+          void this.refreshIjak();
+          this.notice(SOIJAK_JOURNAL_T.addPhoto_task);
+          return {status:'cancelled'};
+        }
+        const view=availablePhotos(this).find(p=>p.id===saved.photo!.id && p.displayTag===saved.photo!.displayTag);
+        if(!view) return {status:'cancelled'};
+        this.unseen++;
+        this.emit(); this.announce();
+        return {status:'added',replaced:!!saved.replaced,pairCompleted:!!saved.pairCompleted,photo:view};
+      } catch {
+        if(life===this.life && !this.clearing) {
+          this.notice(SOIJAK_JOURNAL_T.addPhoto_task_2);
+          void this.refreshIjak();
+        }
+        return {status:'cancelled'};
+      }
+    });
+    this.writeChain=task.then(()=>{},()=>{});
+    return task;
   }
 
   async answerQuiz(q: QuizAnswer): Promise<void> {
@@ -379,6 +476,7 @@ export class Journal {
     for (const a of this.album) URL.revokeObjectURL(a.url);
     this.pairMap.clear();
     this.album = [];
+    this.photoRecords=[];
     this.quiz = null;
     this.unseen = 0;
     this.stamps.clear();
@@ -392,17 +490,30 @@ export class Journal {
     this.life++;
     this.clearViews();
     this.memory = clearedIjak(this.memory);
+    this.soijak = emptySoijak(this.memory.generation);
     this.emit();
     const task = this.writeChain.then(async () => {
       try {
         const next = await this.store.clear();
         this.memory = next;
         this.memoryWritable = true;
+        this.soijak = emptySoijak(next.generation); this.soijakCanWrite=true;
         this.temporary = false;
         this.announce();
         return true;
       } catch {
-        this.temporary = true; // 실패한 삭제 이전의 기록을 현재 화면에 다시 가져오지 않는다.
+        // The transaction failed: restore the actual durable snapshot if accessible.
+        try {
+          const saved = await this.store.load();
+          const a=decodeIjak(saved.ijak), b=decodeSoijak(saved.soijak,a.memory.generation);
+          this.memory=a.memory; this.memoryWritable=a.writable;
+          this.soijak=b.memory; this.soijakCanWrite=b.writable;
+          this.reconcilePhotos(saved.photos); this.stamps.load(saved.stamps); this.quiz=saved.quiz;
+          this.temporary=false;
+        } catch {
+          this.temporary=true; this.memoryWritable=false; this.soijakCanWrite=false;
+          this.notice(SOIJAK_JOURNAL_T.clearAll_task);
+        }
         this.notice(JOURNAL_T.clearFailed);
         return false;
       }
@@ -411,7 +522,6 @@ export class Journal {
     try { return await task; }
     finally {
       this.clearing = false;
-      this.clearViews();
       this.emit();
     }
   }

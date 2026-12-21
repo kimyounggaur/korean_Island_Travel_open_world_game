@@ -455,3 +455,48 @@ describe('대이작도 음판 소리', () => {
     expect(warning.stops.at(-1)).toBeGreaterThan(ctx.currentTime);
   });
 });
+
+describe('소이작도 네 음과 짧은 종이 효과', () => {
+  it('사용자 활성화 이전·무음·숨김에서 예약 없고 답장은 네 시작점, 피아노 배경 두 시작점', () => {
+    const {ctx, log} = fakeCtx();
+    const a = new GameAudio(true,()=>ctx);
+    expect(a.playSoijakPhrase('reply')).toBe(false);
+    a.unlock();
+    expect(a.playSoijakPhrase('reply')).toBe(true);
+    expect([...new Set(log.oscs.map(o=>o.start))]).toEqual([1,1.75,4,4.75]);
+    expect(Math.max(...log.oscs.flatMap(o=>o.stops as number[]))).toBe(6.25);
+    a.cancelSoijak();
+    expect(log.oscs.every(o=>o.stops.at(-1)===1)).toBe(true);
+    log.oscs.length=0;
+    expect(a.playSoijakPhrase('background')).toBe(true);
+    expect([...new Set(log.oscs.map(o=>o.start))]).toEqual([1,1.75]);
+    a.setEnabled(false);
+    expect(log.oscs.every(o=>o.stops.at(-1)===1)).toBe(true);
+    expect(a.playSoijakPhrase('reply')).toBe(false);
+    a.setEnabled(true); a.setHidden(true);
+    expect(a.playSoijakPhrase('reply')).toBe(false);
+    const count = log.oscs.length; a.setHidden(false);
+    expect(log.oscs.length).toBe(count);
+  });
+  it('대이작도 답례에서 소이작도 미래 예약만 정리, 기존 경고음 별도 유지', () => {
+    const {ctx,log}=fakeCtx(); const a=new GameAudio(true,()=>ctx); a.unlock();
+    a.tone([880,880]); const warning=log.oscs.slice();
+    a.playSoijakPhrase('reply'); const local=log.oscs.slice(warning.length);
+    a.playGreeting(greetingEvents({keys:[1],gapsMs:[0]},'wood'),'wood');
+    expect(local.every(o=>o.stops.at(-1)===1)).toBe(true);
+    expect(warning.every(o=>o.stops.length===1)).toBe(true);
+    expect(a.playSoijakPhrase('background')).toBe(false);
+  });
+  it('연필은 1초 동안 4회, 다른 짧은 효과와 종료 예약', () => {
+    const {ctx,log}=fakeCtx(); const a=new GameAudio(true,()=>ctx); a.unlock();
+    for(let i=0;i<4;i++) expect(a.playSoijakEffect('pencil')).toBe(true);
+    expect(a.playSoijakEffect('pencil')).toBe(false);
+    expect(log.oscs.every(o=>o.stops[0]===1.09)).toBe(true);
+    Object.assign(ctx,{currentTime:2});
+    expect(a.playSoijakEffect('pencil')).toBe(true);
+    for(const key of ['fold','clip','mailbox'] as const) expect(a.playSoijakEffect(key)).toBe(true);
+    expect(log.oscs.slice(-3).map(o=>+(o.stops[0]!-o.start!).toFixed(2))).toEqual([.22,.08,.2]);
+    a.setHidden(true);
+    expect(log.oscs.slice(-4).every(o=>o.stops.at(-1)===2)).toBe(true);
+  });
+});

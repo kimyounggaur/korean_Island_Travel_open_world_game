@@ -5,7 +5,7 @@
 #rollbook{--rb-paper:#f9f2df;--rb-text:#193e43;--rb-muted:#496168;--rb-line:#d9d8c7;--rb-accent:#d26843;color-scheme:light;width:min(1120px,calc(100vw - 32px));height:min(840px,calc(100dvh - 32px));max-width:none;max-height:none;margin:auto;padding:0;border:1px solid #c6c9b8;border-radius:23px;background:var(--rb-paper);color:var(--rb-text);box-shadow:0 24px 100px #021d25a0;overflow:hidden}
 #rollbook::backdrop{background:rgba(3,25,32,.77)}
 #rollbook[open]{display:block}
-#rollbook :is(button,input):focus-visible{outline:3px solid #a7492c;outline-offset:2px}
+#rollbook :is(button,input,.rb-card):focus-visible{outline:3px solid #a7492c;outline-offset:2px}
 .rb-shell{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100%;overflow:hidden;user-select:text;-webkit-user-select:text}
 .rb-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:22px 26px 16px;background:#103b44;color:#fff6e5;border-bottom:1px solid #355960}
 .rb-heading{min-width:0}

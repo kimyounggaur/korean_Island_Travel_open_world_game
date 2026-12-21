@@ -84,7 +84,9 @@ export class Rollbook {
     if (i >= 0) this.chapter = i;
     this.input.value = '';
     this.open(trigger);
-    this.content.querySelector<HTMLElement>(`img[data-filename="${cardId}.webp"]`)?.closest('article')?.scrollIntoView({ block: 'nearest' });
+    const card = this.content.querySelector<HTMLElement>(`img[data-filename="${cardId}.webp"]`)?.closest('article');
+    card?.scrollIntoView({ block: 'nearest' });
+    card?.focus({ preventScroll: true });
   }
 
   close(): void {
@@ -122,6 +124,7 @@ export class Rollbook {
 
   private renderCard(card: (typeof ROLLBOOK_SECTIONS)[number]['cards'][number]): HTMLElement {
     const item = el('article', 'rb-card');
+    item.tabIndex = 0;  // 키보드로 모든 설명 카드를 순회하며 읽는다.
     const fig = el('figure', 'rb-figure');
     const img = el('img');
     img.alt = card.alt;

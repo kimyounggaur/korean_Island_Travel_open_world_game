@@ -5,6 +5,7 @@
  * 실측 지도·관광지 실제 사진·현실의 조위 예측으로 쓰지 않는다.
  */
 import { enableGimpoObservation } from './neighbors';
+import { SOIJAK_FEATURES, type SoijakFeatures } from './soijak-content';
 
 export interface RollbookCard {
   readonly id: string;
@@ -27,7 +28,64 @@ const speedboatHelp = import.meta.env.DEV || import.meta.env.VITE_SPEEDBOAT !== 
   ? ' 배에 탄 채 깊은 바다를 향하면 T 또는 [쾌속정]으로 바꿀 수 있습니다. 얕은 곳이나 방파제에 가까워지면 탐사선으로 돌아옵니다. 내리기 전에는 탐사선으로 완전히 돌아와야 합니다.'
   : '';
 
-export const ROLLBOOK_SECTIONS: readonly RollbookSection[] = [
+/** 원래 네 활동을 그린 창작 삽화는 하위 스위치에 관계없이 유지하되, 안내는 켜진 조작만 약속한다. */
+export function soijakRollbookSection(features: SoijakFeatures): RollbookSection {
+  return {
+    id: 'soijak-remaster',
+    title: '소이작도 · 흰 종이에 남긴 바다',
+    summary: '민서의 화실에서 바다를 두 번 바라보고 느긋하게 돌아오세요. 게임 안의 창작 공간이며 실제 시설이나 통행을 안내하는 자료가 아닙니다.',
+    cards: [
+      {
+        id: 'soijak-yard',
+        title: '흰 종이를 따라가요',
+        caption: '민트 지붕 화실과 주황 귀항 표식',
+        body: '소이작 선착장에서 안전하게 하선한 뒤 흰 종이 표식을 따라 민서의 민트 지붕 화실과 그림대를 찾아요. 살펴본 길이 안전할 때 같은 사다리로 배에 돌아가세요. '
+          + (features.editor ? '첫 엽서는 사진 없이도 만들 수 있습니다. A·B면에 마음에 드는 밑그림과 획을 남겨 접고 표지와 책갈피를 고른 뒤 저장하세요. ' : '새 엽서 만들기는 현재 열려 있지 않습니다. ')
+          + (features.promenade ? '전망대 길은 현장 안내로 열림을 확인하고, 닫혀 있으면 항구 마당에서 쉬세요.' : '전망대 연결길은 현재 열리지 않아 항구 마당을 살펴보고 돌아오세요.')
+          + ' 그림 속 화실과 인물은 창작 설정입니다.',
+        image: 'soijak-yard.webp',
+        alt: '배에서 보이는 민트 지붕 화실과 흰 종이 표식, 주황 귀항 표식이 같은 사다리와 내 배를 가리키는 그림',
+      },
+      {
+        id: 'soijak-tides',
+        title: '같은 자리의 두 물때',
+        caption: '같은 전망에서 밀물과 썰물 사이의 모래톱 선을 찾아요',
+        body: '소이작도 풀등전망대에서 같은 관측 지점의 밀물·썰물 사진을 각각 남겨요. '
+          + (features.editor ? '엽서에서 같은 자리의 두 사진만 겹쳐 보며 얇은 종이를 열고 닫아 바닷물과 모래톱 선의 차이를 찾으세요. 민서의 연필선은 사진이 없는 칸의 스케치이며 실제 사진이나 지금의 물때가 아닙니다. ' : '그림의 얇은 종이와 민서의 연필선은 관측 원리를 소개하는 스케치입니다. 새 엽서 편집은 현재 열리지 않습니다. ')
+          + '현실에서 모래톱으로 들어가도 되는지는 실제 물때표와 출입 안내를 따로 확인해야 합니다.',
+        image: 'soijak-tides.webp',
+        alt: '같은 전망대 물결 사진 위에서 한 손이 얇은 종이를 넘기자 낮은 물때의 모래톱 선이 드러나는 그림',
+      },
+      {
+        id: 'soijak-views',
+        title: '배와 전망대의 두 시선',
+        caption: '큰풀안 앞 부표와 풀등전망대는 서로 다른 자리예요',
+        body: '큰풀안 앞 관측 부표는 배로 찾아가요. 소이작도 풀등전망대 사진은 높은 곳에서 본 바다예요. 서로 다른 지점의 한 장씩은 같은 자리의 두 물때가 될 수 없어요. '
+          + (features.editor ? '이 두 시선은 엽서 두 면에 나란히 펼쳐 비교할 수 있습니다. 사진이 없는 칸은 그림으로 둘 수 있어요. ' : '두 그림을 나란히 놓고 관측 위치가 다른 점을 살펴보세요. ')
+          + '새 선착장은 없어요. 게임의 관측 위치와 그림은 실제 바다 통행을 보장하지 않습니다.',
+        image: 'soijak-views.webp',
+        alt: '왼쪽 큰풀안 앞 부표에서 배로 보는 낮은 시선과 오른쪽 풀등전망대의 높은 시선, 아래 두 위치 표시를 비교한 그림',
+      },
+      {
+        id: 'soijak-mail',
+        title: features.mail ? '돌아오면 편지가 와요' : '그림대와 선실에 남긴 기록',
+        caption: features.mail ? '우체통 깃발과 그림대 집게, 배 안의 액자' : '창작 삽화의 그림대 집게, 배 안의 액자',
+        body: (features.editor && features.mail
+          ? '엽서를 저장하고 소이작항에서 정상 출항하여 항구 밖으로 항해한 뒤 재하선해 마당을 방문하면 같은 작품 버전에 한 번 답례 편지가 옵니다. 올라간 우체통 깃발을 확인하고 편지 본문을 읽은 뒤 읽음으로 남겨요. '
+          : features.mail ? '새 엽서를 만드는 기능은 현재 열려 있지 않습니다. 받은 편지는 보관함에서 읽을 수 있습니다. '
+          : '새 답례 편지를 받는 기능은 현재 열려 있지 않습니다. 우체통 깃발은 그림 속 창작 안내예요. ')
+          + (features.mail && features.music ? '음악은 소리 설정에 따라 들을 수 있고 편지는 무음으로도 읽을 수 있습니다. ' : '')
+          + (features.editor ? '저장한 작품을 그림대에 꽂거나 선실에 둘 수 있습니다. ' : '')
+          + '전시 해제는 원본 삭제가 아니며, 작품을 지워도 이미 받은 편지는 남습니다. 항해록 전체 삭제는 소이작도 작품과 편지도 지웁니다. 개인 기록은 내 기기 안에 남습니다.',
+        image: 'soijak-mail.webp',
+        alt: '올라간 빨간 우체통 깃발, 집게로 걸린 내 엽서, 배 안의 작은 액자와 편지 확인을 구별한 그림',
+      },
+    ],
+  };
+}
+
+export function rollbookSections(gimpo: boolean, features: SoijakFeatures): readonly RollbookSection[] {
+  return [
   {
     id: 'start',
     title: '첫 항해와 조작',
@@ -307,7 +365,7 @@ export const ROLLBOOK_SECTIONS: readonly RollbookSection[] = [
       },
     ],
   },
-  ...(enableGimpoObservation ? [{
+  ...(gimpo ? [{
     id: 'gimpo-observation',
     title: '이웃 김포의 섬 관찰',
     summary: '섬의 이야기와 그림을 겹쳐 보며 물길·새·이름·상상의 풍경을 발견해요.',
@@ -338,4 +396,7 @@ export const ROLLBOOK_SECTIONS: readonly RollbookSection[] = [
       },
     ],
   } as const] : []),
-] as const;
+  ...(features.remaster ? [soijakRollbookSection(features)] : []),
+  ] as const;
+}
+export const ROLLBOOK_SECTIONS = rollbookSections(enableGimpoObservation, SOIJAK_FEATURES);

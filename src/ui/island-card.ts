@@ -10,6 +10,9 @@ import { portalFor, type PortalFacts, type PortalFile } from '../data/island-por
 import { EMPTY_REGISTRY, registryFor, type RegistryFile, type RegistryIsland } from '../data/island-registry';
 import { esc } from './html';
 import { CARD_T } from './texts';
+import { SOIJAK_FEATURES, type SoijakFeatures } from '../data/soijak-content';
+import { SOIJAK_CARD_T } from './texts';
+
 
 export const CT = CARD_T;
 
@@ -49,8 +52,29 @@ export function infoLines(id: CardId, reg: RegistryIsland | null, portal: Portal
   return lines;
 }
 
+export interface IslandCardOptions {
+  soijakExhibited?: () => boolean | undefined;
+  openSoijakGuide?: () => void;
+}
+
+/** 게임 창작 항목이며 관광공사 원천 자료에 섞지 않는다. 저장 여부만 읽고 기록을 변경하지 않는다. */
+export function soijakActivityHtml(features: SoijakFeatures, exhibited?: boolean, hasGuide = false): string {
+  if (!features.remaster) return '';
+  const access = features.promenade
+    ? SOIJAK_CARD_T.soijakActivityHtml_access
+    : SOIJAK_CARD_T.soijakActivityHtml_access_2;
+  return SOIJAK_CARD_T.soijakActivityHtml
+    + SOIJAK_CARD_T.soijakActivityHtml_2
+    + SOIJAK_CARD_T.soijakActivityHtml_3(esc(access))
+    + (features.editor ? SOIJAK_CARD_T.soijakActivityHtml_4 : '')
+    + SOIJAK_CARD_T.soijakActivityHtml_8(exhibited === undefined ? SOIJAK_CARD_T.soijakActivityHtml_5 : exhibited ? SOIJAK_CARD_T.soijakActivityHtml_6 : SOIJAK_CARD_T.soijakActivityHtml_7)
+    + (features.mail ? SOIJAK_CARD_T.soijakActivityHtml_9 : '')
+    + (hasGuide ? SOIJAK_CARD_T.soijakActivityHtml_10 : '')
+    + '</section>';
+}
+
 /** 카드 본문 HTML */
-export function cardHtml(id: CardId, file: IslandsFile, info: CardInfo = NO_INFO): string {
+export function cardHtml(id: CardId, file: IslandsFile, info: CardInfo = NO_INFO, options: IslandCardOptions = {}): string {
   const f = FACTS[id];
   const g = GRADE[f.grade];
   const d = file.islands[id];
@@ -72,6 +96,8 @@ export function cardHtml(id: CardId, file: IslandsFile, info: CardInfo = NO_INFO
   if (d.sights.length) {
     h += `<h3>${CT.sightsH}</h3><ul class="sights">${d.sights.map((s) => `<li>${esc(s.name)} <span class="small">${esc(SIGHT_TYPE[s.type] ?? '')}</span></li>`).join('')}</ul>`;
   }
+
+  if (id === 'soijak') h += soijakActivityHtml(SOIJAK_FEATURES, options.soijakExhibited?.(), !!options.openSoijakGuide);
 
   h += `<h3>${CT.safetyH}</h3>`;
   for (const n of f.notes) {
@@ -97,7 +123,11 @@ export class IslandCardUi {
     private readonly title: HTMLElement,
     private readonly body: HTMLElement,
     private readonly info: CardInfo = NO_INFO,
+    private readonly options: IslandCardOptions = {},
   ) {
+    body.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement | null)?.closest('[data-soijak-guide]')) this.options.openSoijakGuide?.();
+    });
     // 사진 주소가 막히거나 사라졌을 때(오류 이벤트는 거품이 일지 않아 잡기 단계에서 듣는다)
     body.addEventListener(
       'error',
@@ -111,6 +141,6 @@ export class IslandCardUi {
 
   render(id: CardId): void {
     this.title.textContent = cardTitle(id);
-    this.body.innerHTML = cardHtml(id, this.file, this.info);
+    this.body.innerHTML = cardHtml(id, this.file, this.info, this.options);
   }
 }

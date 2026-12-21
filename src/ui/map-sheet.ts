@@ -12,6 +12,9 @@ import { photoKind, thresholds } from '../photo/kind';
 import { esc } from './html';
 import { CELL, SeaMapUi, cellCss, mapBounds, type Cell, type MapNow, type MapPierSide, type MapSpec, type SeaSelection, type XZ } from './sea-map';
 import { MAP_T, PIER_T as PT } from './texts';
+import { SOIJAK_FEATURES } from '../data/soijak-content';
+import { SOIJAK_MAP_T } from './texts';
+
 
 export const MAPT = {
   now: (lv: number, rt: number): string => MAP_T.now(fmtLevel(lv), rt),
@@ -383,7 +386,10 @@ export class MapSheet {
     const state = this.records.spots.get(item.id);
     const status = pair?.low && pair.high ? D.complete : this.recordText(item);
     const delta = pair?.low && pair.high ? `<p>${D.delta(Math.abs(pair.high.level - pair.low.level).toFixed(1))}</p>` : '';
-    return `<h3>${n}. ${esc(item.name)}</h3><p class="chart-record">${esc(status)}</p><div class="chart-photo-pair">${this.photoSlot(pair?.low ?? null, 'low', state)}${this.photoSlot(pair?.high ?? null, 'high', state)}</div>${delta}<p id="mapSpotTide"></p><p>${D.visit}</p><div class="chart-card-actions"><button type="button" class="btn" data-map-action="journal" data-map-id="${esc(item.id)}">${D.journal}</button> <button type="button" class="btn" data-map-action="game">${D.game}</button></div>`;
+    const access = !SOIJAK_FEATURES.remaster ? '' : item.id === 'buoy-keunpulan'
+      ? SOIJAK_MAP_T.spotCard_access
+      : item.id === 'soijak-lookout' ? SOIJAK_MAP_T.spotCard_access_2 : '';
+    return `<h3>${n}. ${esc(item.name)}</h3>${access}<p class="chart-record">${esc(status)}</p><div class="chart-photo-pair">${this.photoSlot(pair?.low ?? null, 'low', state)}${this.photoSlot(pair?.high ?? null, 'high', state)}</div>${delta}<p id="mapSpotTide"></p><p>${D.visit}</p><div class="chart-card-actions"><button type="button" class="btn" data-map-action="journal" data-map-id="${esc(item.id)}">${D.journal}</button> <button type="button" class="btn" data-map-action="game">${D.game}</button></div>`;
   }
   private placeCard(item: PlaceItem): string {
     const fact = isCardId(item.id) ? FACTS[item.id] : null;

@@ -12,6 +12,7 @@ import { ACT_T, HUD_T, STAMP_T, PIER_T } from '../ui/texts';
 import { FORM, advanceForm, canStart, formMix, newForm, probeAhead, type FormBeat, type FormDecision, type FormGuards, type FormReason, type FormSample, type FormState } from './form';
 import { type Berth, type PierSite, type Pose, PIER, boatPoints, pierContains, segmentPierBlocked } from '../world/pier-plan';
 import { type Support, walkSupport as resolveWalkSupport, supportAt } from '../world/pier-surface';
+import { promenadeContains, type PromenadePlan } from '../world/promenade';
 import { approachBerth, assessBerth, assessReturn, berthReady, nextBerthWindow, sweptBoat, type Assessment } from './berthing';
 
 /** 배는 권역 가운데에서 한 변의 이 비율까지만 간다(작은 해도의 점선 끝도 이 값을 쓴다) */
@@ -45,6 +46,8 @@ export interface PierAccess {
   sites: readonly PierSite[];
   /** 화면에 그린 땅의 높이, 부두 상판 높이는 별개로 관리한다. */
   terrainSurface: (x: number, z: number) => number;
+  /** Elevated island walking route, never a mooring or underwater height. */
+  promenade?: PromenadePlan | null;
 }
 
 export interface Mooring {
@@ -166,7 +169,7 @@ export class PlaySession {
     if (x === this.pl.x && z === this.pl.z) return this.lv - this.walkSupport.y;
     if (!this.cfg.pier || this.mode !== 'walk') return this.depthAt(x, z);
     const resolved = resolveWalkSupport(this.cfg.pier.sites, this.cfg.pier.terrainSurface,
-      this.walkSupport, this.pl, { x, z });
+      this.walkSupport, this.pl, { x, z }, this.cfg.pier.promenade);
     return resolved ? this.lv - resolved.y : Infinity;
   };
 
@@ -216,7 +219,7 @@ export class PlaySession {
     return (x, z) => {
       const d = this.depthAt(x, z);
       if (d >= DRY_DEPTH) return d;
-      return this.cfg.noLanding?.(x, z) || this.onPier(x, z) || blocked?.(fx, fz, x, z, this.lv) ||
+      return this.cfg.noLanding?.(x, z) || this.onPier(x, z) || promenadeContains(this.cfg.pier?.promenade, x, z) || blocked?.(fx, fz, x, z, this.lv) ||
         this.pierSegmentBlocked(fx, fz, x, z) ? 99 : d;
     };
   }
@@ -525,7 +528,7 @@ export class PlaySession {
           if (x === x0 && z === z0) return this.lv - previous.y;
           to.x = x;
           to.z = z;
-          nextSupport = resolveWalkSupport(this.cfg.pier!.sites, this.cfg.pier!.terrainSurface, previous, { x: x0, z: z0 }, to);
+          nextSupport = resolveWalkSupport(this.cfg.pier!.sites, this.cfg.pier!.terrainSurface, previous, { x: x0, z: z0 }, to, this.cfg.pier!.promenade);
           return nextSupport ? this.lv - nextSupport.y : Infinity;
         } : this.depthAt;
         const mv = this.uiLock ? null : moveVector(this.pl.yaw + moveYaw, inp);
