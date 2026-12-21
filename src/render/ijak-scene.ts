@@ -33,6 +33,7 @@ function colored(g: THREE.BufferGeometry, color: number): THREE.BufferGeometry {
 
 /** Static props form local batches to keep harbor scene draw calls low. */
 class Sculpt {
+  addColored(g:THREE.BufferGeometry):void { this.parts.push(g); }
   private parts: THREE.BufferGeometry[] = [];
   vertexCount(): number {
     return this.parts.reduce((n, g) => n + g.getAttribute('position').count, 0);
@@ -108,16 +109,72 @@ function bicycle(s:Sculpt,x:number,y:number,z:number):void {
   s.box(.28,.20,.25,x+.43,y+.76,z-.01,0xc7a66f,.025);
   s.tube(.02,.33,x+.10,y+.16,z+.13,COLOR.iron,0,0,-.28);
 }
-function shelterAwning(s:Sculpt):void {
-  // The canopy hugs the existing waiting shelter facade; its feet sit on the exterior.
-  for(const x of [-2.65,2.65]) {
-    s.box(.12,2.25,.12,x,1.13,2.8,COLOR.wood,.02);
-    s.beam(vec(x,2.03,2.8),vec(x*.83,2.35,2.8),.04,COLOR.wood);
-    s.beam(vec(x,2.06,2.8),vec(x,2.62,1.63),.035,COLOR.wood);
+/** 대이작의 높은 받침 바깥으로 기둥을 내리지 않고 본체 양쪽에 붙이는 차양.
+ *  A002와 같은 바닥 원점. 경사 지붕 위쪽에는 별도 덮개를 만들지 않는다. */
+function shelterAwning(s:Sculpt,detail:number):void {
+  const near=detail===0, far=detail===2;
+  const pos:number[]=[], colors:number[]=[];
+  const gold=new THREE.Color(0xf3c653),cream=new THREE.Color(0xffedc5);
+  const strips=12, steps=near?6:1, n=strips*steps;
+  // 왼쪽부터 오른쪽으로 천의 윗면, 물결 모양 끝단, 안쪽 면을 함께 잇는다.
+  function section(i:number) {
+    const x=-2.76+5.52*i/n, u=i%steps/steps;
+    const hem=near?2.12+.074*(1-Math.sqrt(4*u*(1-u))):2.14;
+    const ripple=near ? .007*Math.sin(u*Math.PI) : 0;
+    const p=(y:number,z:number,light=1)=>({point:vec(x,y,z),light});
+    const top=(t:number,h=0)=>p(2.435-.155*t-.12*t*(1-t)+h,1.755+1.045*t,h ? .78 : 1);
+    if(!near)return [top(0),top(1),p(hem,2.80,.92),p(hem,2.784,.82),p(2.264,2.784,.80),top(0,-.016)];
+    return [top(0),top(.25),top(.5),top(.75),top(1),
+      p(2.269,2.81,1.04),p(2.254,2.812,.97),p(hem+.016,2.81+ripple,.96),
+      p(hem+.011,2.811+ripple,.79),p(hem,2.81+ripple,.96),
+      p(hem,2.798+ripple,.80),p(hem+.016,2.798+ripple,.81),p(2.254,2.798,.78),
+      p(2.266,2.792,.79),top(.75,-.012),top(.5,-.012),top(.25,-.012),top(0,-.012)];
   }
-  for(let i=0;i<12;i++) s.box(.47,.09,1.30,(i-5.5)*.46,2.36,2.14,i%2?0xf6df97:COLOR.butter,.025);
-  for(let i=0;i<12;i++) s.box(.46,.19,.065,(i-5.5)*.46,2.23,2.80,i%2?0xf1cf65:COLOR.butter,.022);
-  s.box(5.74,.10,1.18,0,2.67,1.38,COLOR.teal,.03);
+  type V=ReturnType<typeof section>[number];
+  const tri=(c:THREE.Color,a:V,b:V,d:V)=>{
+    for(const v of [a,b,d]){
+      pos.push(v.point.x,v.point.y,v.point.z);
+      colors.push(c.r*v.light,c.g*v.light,c.b*v.light);
+    }
+  };
+  const sections=Array.from({length:n+1},(_,i)=>section(i));
+  const m=sections[0].length;
+  for(let j=0;j<m;j++){
+    // 소형 단계는 얇은 마감과 원거리 안감을 폭 전체에 한 번만 그린다.
+    const stride=!near&&(j===2||j===5||(far&&j>=3))?n:1;
+    const k=(j+1)%m;
+    for(let i=0;i<n;i+=stride){
+      const c=stride>1?gold:Math.floor(i/steps)%2?cream:gold;
+      const a=sections[i],b=sections[i+stride];
+      tri(c,a[j],a[k],b[k]);tri(c,a[j],b[k],b[j]);
+    }
+  }
+  for(const side of [0,n]){
+    const a=sections[side];
+    const outline=a.map(v=>new THREE.Vector2(v.point.y,v.point.z));
+    for(const [i,j,k] of THREE.ShapeUtils.triangulateShape(outline,[])){
+      if(side)tri(cream,a[i],a[j],a[k]);else tri(gold,a[i],a[k],a[j]);
+    }
+  }
+  const cloth=new THREE.BufferGeometry();
+  cloth.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  cloth.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  cloth.computeVertexNormals();
+  s.addColored(cloth);
+  const iron=0x354147;
+  if(!far){
+    const angle=-Math.atan2(.41,1.06);
+    for(const x of [-2.78,2.78]){
+      s.put(new THREE.BoxGeometry(.046,.045,Math.hypot(.41,1.06)),iron,x,2.025,2.24,angle);
+      if(near){
+        s.box(.108,.56,.027,x,2.034,1.711,iron);
+        s.beam(vec(x,2.244,1.71),vec(x,2.244,2.777),.019,iron);
+        for(const y of [1.786,2.289])s.tube(.015,.012,x,y,1.729,0xab9270,Math.PI/2);
+      }
+    }
+    s.box(5.60,.034,.030,0,2.247,2.766,iron);
+    if(near)s.box(5.62,.047,.040,0,2.414,1.746,iron);
+  }
 }
 export type IjakAccentId='ijak_bicycle'|'ijak_awning'|'ijak_instrument';
 export const IJAK_ACCENTS:readonly IjakAccentId[]=['ijak_bicycle','ijak_awning','ijak_instrument'];
@@ -140,16 +197,7 @@ export function buildIjakAccent(id:IjakAccentId,detail:number,mat:THREE.Material
       if(detail===1)s.box(.28,.20,.25,.43,.76,0,0xc7a66f);
     }
   }else if(id==='ijak_awning'){
-    if(detail===0)shelterAwning(s);
-    else{
-      for(const x of [-2.65,2.65])s.box(.12,2.25,.12,x,1.13,2.8,COLOR.wood);
-      for(let i=0;i<(detail===1?6:2);i++){
-        const n=detail===1?6:2,w=5.52/n;
-        s.box(w,.1,1.30,(i-(n-1)/2)*w,2.36,2.14,i%2?0xf6df97:COLOR.butter);
-      }
-      s.box(5.54,.19,.07,0,2.23,2.8,COLOR.butter);
-      s.box(5.74,.10,1.18,0,2.67,1.38,COLOR.teal);
-    }
+    shelterAwning(s,detail);
   }else{
     for(const x of [-.76,.76])for(const z of [-.27,.27])s.box(.09,.75,.09,x,.375,z,COLOR.wood,detail===0?.012:0);
     s.box(1.78,.14,.70,0,.74,0,COLOR.wood,detail===0?.045:0);

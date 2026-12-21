@@ -116,20 +116,20 @@
     "label": "선착장 상판",
     "master": {
       "path": "art/masters/pier_deck.glb",
-      "bytes": 855000,
-      "sha256": "529489b746732a06fcee341b68f5f750cbc44efda12bb915e2b66b86f606f187",
+      "bytes": 1370424,
+      "sha256": "4ab8a7e333b2e16e163aa88a9f4601a2411a753f4048b3bd638aa41c29d85a94",
       "images": 3,
       "animations": [],
-      "triangles": 2556
+      "triangles": 1140
     },
     "web": {
       "path": "public/models/pier_deck.glb",
-      "bytes": 131820,
-      "sha256": "90ea20f7e4b58832d047966380b8300d1d1a172f3fa7fc4820ede032655c7ba1",
+      "bytes": 139012,
+      "sha256": "423877203f7a2d925e2a9d3b20d06de7b73f1f6116ff73bcc20565f79336e495",
       "images": 3,
       "animations": [],
       "triangles": [
-        517,
+        452,
         108,
         12
       ]
@@ -380,23 +380,23 @@
     "label": "간이 대합실",
     "web": {
       "path": "public/models/waiting_shelter.glb",
-      "bytes": 155720,
-      "sha256": "e398a5631f464c87fc708ea163fe61e5b49015f0673e4965338fa228424a5a14",
+      "bytes": 164036,
+      "sha256": "820a6a3b9dadf1d2afb34089836d8d181bfbb3de391e2c3f905b15daaa42784f",
       "images": 3,
       "animations": [],
       "triangles": [
-        692,
-        272,
-        60
+        1216,
+        388,
+        74
       ]
     },
     "master": {
       "path": "art/masters/waiting_shelter.glb",
-      "bytes": 856736,
-      "sha256": "b45b40740785d96fe729d4be9ac0c616f75cf810b3575928bbe5ea74835bf0ed",
+      "bytes": 637944,
+      "sha256": "3842e83c6121048123b9533fcd7c604f43b1df5902a58ed699d415af7483eb40",
       "images": 3,
       "animations": [],
-      "triangles": 1120
+      "triangles": 3040
     }
   },
   {

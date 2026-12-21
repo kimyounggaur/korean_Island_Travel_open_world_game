@@ -2,6 +2,8 @@
 
 Run: python tools/art/breakwater.py  (Python >= 3.10, numpy, scipy, Pillow)
 
+  Add --shelter-only to update A002 and only its entries in art/manifest.json.
+
   breakwater_cap     3.0 x 0.35 x 3.0  crest slab, origin = middle of the top face
   breakwater_armor   2.4 x 3.6 x 3.0   tetrapod pile, origin = top of the inner edge, outside is +X
   harbor_light       6.0 plinth, 10.8 tall, origin = middle of the plinth top, door on +Z
@@ -404,86 +406,199 @@ def light(m):
 
 # ---------------------------------------------------------------- waiting_shelter
 
-def shelter(m):
-    """6.0 x 3.0 x 3.5 waiting shelter: three plank walls, one-sided roof, long bench, blank notice board,
-    blank hanging sign and two front posts. The open side is +Z; the origin is the middle of the floor."""
-    m.rng = random.Random(4104)
-    HW, HD = 3.0, 1.75
-    wall_t = .1
-    floor = .06
-    ch = m.detail(.012, 0, 0, 0)  # planks are flush; the shade of each board shows the seams
-    # Roof: one slope, high at the back (z = -1.75, top y = 3.0), lower at the front (y = 2.55).
-    slope = math.atan2(.4, 3.5)
-    normal = unit(v(0, math.cos(slope), math.sin(slope)))
-    roof_len = math.hypot(3.5, .4)
-    kz = .4 / 3.5
-    top_y = lambda z: 2.75 - kz * z                # roof top surface
-    under = lambda z: top_y(z) - .12 / math.cos(slope)  # roof underside
+def shelter_maps(res):
+    """Four neutral PBR finishes for the vertex-tinted A002 shelter, padded by Mesh.idx."""
+    r = np.random.default_rng(24002)
+    n = res // 2
+    y, x = np.mgrid[:n, :n] / n
+    def grain(sx, sy):
+        a = gaussian_filter(r.standard_normal((n, n)), (n*sy, n*sx), mode='wrap')
+        return (a-a.mean()) / max(a.std(), 1e-8)
+    def tile(kind):
+        coarse = grain(.08, .08)
+        dust = grain(.006, .006)
+        if kind == CONCRETE:
+            # Limestone floor. Mineral inclusions, fine gravel and shallow pores.
+            pin = np.clip((dust-1.32)*.8, 0, 1)
+            val = .958 + .022*coarse + .014*dust - .13*pin
+            relief = .0008*dust - .0025*pin
+            finish = .82 + .018*dust
+            metal = 0
+        elif kind == PAINT:
+            salt = np.clip((grain(.012, .04)+coarse*.36+dust*.34-1.55)*1.35, 0, 1)
+            val = .988 + .013*coarse + .006*dust - .13*salt
+            relief = .0004*dust - .0016*salt
+            finish = .44 + .045*coarse + .13*salt
+            metal = 0
+        elif kind == IRON:
+            wear = np.clip((dust + coarse*.35 - .9)*.54, 0, 1)
+            val = .959 + coarse*.025 - .125*wear
+            relief = .0008*dust - .0021*wear
+            finish = .39 + .15*wear
+            metal = .66 - .17*wear
+        else:
+            # Flowing grain along the plank, curved annual rings around two knots.
+            f = y + .015*np.sin(T*x + 7*y) + .008*np.sin(T*(2*x+y)) + .007*coarse
+            knot = 0
+            for cx,cy in [(.31,.67),(.805,.18)]:
+                d = 10*(x-cx)**2 + 2*(y-cy)**2
+                f += .056*np.tanh(38*(y-cy))*np.exp(-32*d)
+                knot += np.exp(-405*d)
+            line = np.clip((np.cos(T*f*14) - .47)*2.1, 0, 1)
+            fine = grain(.085,.0035)
+            streak = np.clip((grain(.16,.004) - 1.52)*1.4, 0, 1)
+            val = .966 + .034*fine + .026*coarse - .085*line - .16*streak - .25*knot
+            relief = .0016*fine - .0017*line - .003*streak - .0013*knot
+            finish = .72 - .035*fine + .035*line
+            metal = 0
+        dv, du = np.gradient(relief)
+        normal = np.stack([-du*n*.19, dv*n*.19, np.ones_like(x)], axis=-1)
+        normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
+        base = np.stack([val, val, val],axis=-1)
+        orm = np.stack([np.ones_like(x), finish, np.zeros_like(x)+metal], axis=-1)
+        return [np.round(np.clip(a,0,1)*255).astype(np.uint8) for a in (base, normal*.5+.5, orm)]
+    tiles = [tile(k) for k in range(4)]
+    out = []
+    for k in range(3):
+        layer = np.vstack([np.hstack([tiles[0][k], tiles[1][k]]), np.hstack([tiles[2][k], tiles[3][k]])])
+        buf = io.BytesIO()
+        Image.fromarray(layer).save(buf, 'JPEG', quality=(94 if res == 1024 else 83), optimize=True, subsampling=0)
+        out.append(buf.getvalue())
+    return out
 
-    # Floor slab (its underside sits on the base the game places).
-    m.box(v(0, .03, 0), (5.9, floor, 3.4), conc, CONCRETE, m.detail(.012, .01, 0, 0))
-    center = v(0, top_y(0), 0) - normal * .06
-    m.beam(center - X * 3.0, center + X * 3.0, roof_len, .12, white, PAINT, m.detail(.03, .02, .015, 0), up=normal, caps=m.lod < 2)
-    back_top = under(-HD + wall_t) + .03
-    if m.lod == 2:
-        m.beam(v(0, floor, -HD + wall_t / 2), v(0, back_top, -HD + wall_t / 2), 5.98, wall_t, plank, WOOD, 0, up=Z, caps=False)
-        for s in (-1, 1):
-            m.beam(v(s * (HW - wall_t / 2), floor, 0), v(s * (HW - wall_t / 2), back_top - .08, 0), wall_t, 3.5, plank_dark, WOOD, 0, caps=False)
-            m.beam(v(s * 2.78, floor, 1.62), v(s * 2.78, under(1.62) + .03, 1.62), .16, .16, iron, IRON, 0, caps=False)
-        return
-    # Back wall and side walls: upright planks that meet the roof underside.
-    pw = 5.9 / 10
-    if m.lod == 1:
-        m.beam(v(0, floor, -HD + wall_t / 2), v(0, back_top, -HD + wall_t / 2), 5.9, wall_t, plank, WOOD, 0, up=Z)
-        for s in (-1, 1):
-            m.beam(v(s * (HW - wall_t / 2), floor, 0), v(s * (HW - wall_t / 2), back_top - .08, 0), wall_t, 3.5, plank_dark, WOOD, 0)
+
+def shelter(m):
+    """A002: open-front timber waiting shelter. Origin = floor center, +Z = front.
+    Awning, terrain plinth and live lettering are separate scene elements.
+    """
+    m.rng = random.Random(4104)
+    near, far = m.lod <= 0, m.lod == 2
+    teal, ridge, edge, fascia = map(rgb, ['317f87', '449394', '25696f', 'fff2d6'])
+    cedar, honey, dark, seating = map(rgb, ['c2864c', 'cd904f', '90582c', 'dda262'])
+    shoe, bolt, border, enamel = map(rgb, ['41484a', 'aba699', '60462f', 'fff0d1'])
+    pebble = rgb('e1d4c1')
+    top = lambda z: 2.75 - .4*z/3.5
+    sl = math.atan2(.4,3.5)
+    underside = lambda z: top(z)-.12/math.cos(sl)
+    normal = unit(v(0,1,.4/3.5))
+    center = v(0,top(0),0)-normal*.06
+    half = v(0,-.20,1.75)
+    # Keep the slope, overhang and footprint invariant through all levels.
+    m.box(v(0,.03,0), (6.0,.06,3.5), pebble, CONCRETE, m.detail(.014,.01,0,0))
+    m.beam(center-half, center+half, 6,.12,teal,PAINT, m.detail(.018,.009,0,0), up=normal, shade=.98)
+    if not far:
+        bars = m.detail(11,11,5,0)
+        for x in np.linspace(-2.90,2.90,bars):
+            a,b = v(x,top(-1.71)+.013,-1.71),v(x,top(1.71)+.013,1.71)
+            m.beam(a,b,.048,.035,ridge, PAINT, m.detail(.007,0,0,0), up=normal, shade=.95)
+    for sign in (-1,1):
+        if near:
+            x = sign*2.977
+            m.beam(v(x,top(-1.74)-.045,-1.74),v(x,top(1.74)-.045,1.74),
+                   .053,.104,edge,PAINT,m.detail(.005,0,0,0),up=normal,shade=.99)
+    # Thin enamel return along the leading roof edge. Far version has a single light strip.
+    if far:
+        facing(m,[v(-2.99,2.35,1.744),v(2.99,2.35,1.744),v(2.99,2.432,1.744),v(-2.99,2.432,1.744)],Z,fascia,PAINT)
     else:
-        for k in range(10):
-            c = plank * m.rng.uniform(.9, 1.06)
-            x = -2.95 + pw * (k + .5)
-            m.beam(v(x, floor, -HD + wall_t / 2), v(x, back_top, -HD + wall_t / 2), pw - .004, wall_t, c, WOOD, ch)
-        for s in (-1, 1):
-            for k in range(6):
-                c = plank_dark * m.rng.uniform(.9, 1.06)
-                z = -HD + 3.5 / 6 * (k + .5)
-                m.beam(v(s * (HW - wall_t / 2), floor, z), v(s * (HW - wall_t / 2), under(z) + .03, z), wall_t, 3.5 / 6 - .004, c, WOOD, ch)
-    # Low battens across the back wall.
-    if m.lod < 1:
-        for y in (.9, 1.7):
-            m.box(v(0, y, -HD + wall_t + .02), (5.8, .07, .04), beam_wood, WOOD)
-    # Roof ribs along the slope.
-    for k in range(m.detail(11, 11, 4, 0)):
-        x = -2.9 + 5.8 * k / (m.detail(11, 11, 4, 1) - 1)
-        a = v(x, top_y(-HD + .04) + .02, -HD + .04)
-        b = v(x, top_y(HD - .04) + .02, HD - .04)
-        m.beam(a, b, .07, .05, white * .96, PAINT, 0, up=normal)
-    # Front posts and header.
-    for s in (-1, 1):
-        m.beam(v(s * 2.78, floor, 1.62), v(s * 2.78, under(1.62) + .03, 1.62), .16, .16, iron, IRON, m.detail(.015, .01, 0, 0))
-        if m.lod < 1:
-            m.box(v(s * 2.78, floor + .03, 1.62), (.3, .06, .3), conc_dark, CONCRETE)
-    m.box(v(0, under(1.68) - .06, 1.68), (6.0, .16, .1), beam_wood, WOOD, m.detail(.015, 0, 0, 0))
-    # Blank hanging sign (no lettering).
-    sign_y = under(1.62) - .55
-    m.box(v(0, sign_y, 1.585), (2.3, .5, .02), iron, IRON)
-    m.box(v(0, sign_y, 1.62), (2.14, .38, .05), cream, PAINT)
-    for s in (-1, 1):
-        m.beam(v(s * .95, sign_y + .24, 1.6), v(s * .95, under(1.6) + .02, 1.6), .03, .03, iron, IRON, 0, caps=False)
-    # Long bench along the back wall.
-    m.box(v(0, .46, -1.45), (4.9, .06, .42), plank, WOOD)
-    m.box(v(0, .78, -1.62), (4.9, .3, .04), plank * .95, WOOD)
-    for x in (-2.2, 0, 2.2):
-        if m.lod < 1 or x != 0:
-            m.box(v(x, .22, -1.45), (.07, .43, .36), iron, IRON)
-    # Blank notice board on the right wall (no lettering).
-    bx = HW - wall_t - .04
-    m.box(v(bx, 1.5, .1), (.05, 1.0, 1.3), iron, IRON)
-    m.box(v(bx - .03, 1.5, .1), (.03, .86, 1.16), cream, PAINT)
+        m.box(v(0,2.498,1.75),(5.998,.104,.046),edge,PAINT,m.detail(.008,.005,0,0))
+        m.box(v(0,2.397,1.739),(5.97,.096,.057),fascia,PAINT,m.detail(.006,0,0,0))
+        m.box(v(0,2.319,1.626),(5.80,.16,.148),dark,WOOD,m.detail(.010,.005,0,0))
+    # Rear siding uses full-depth reveals and its joins stay on the vertical grain.
+    n = m.detail(20,15,5,1)
+    back_top = underside(-1.65)+.001
+    for k in range(n):
+        dx = 5.8/n
+        x = -2.90 + (k+.5)*dx
+        col = cedar*m.rng.uniform(.88,1.1) if not far else cedar
+        if far:
+            for z,view in [(-1.75,-Z),(-1.65,Z)]:
+                facing(m,[v(-2.90,.06,z),v(-2.90,back_top,z),v(2.90,back_top,z),v(2.90,.06,z)],view,col,WOOD)
+        else:
+            m.beam(v(x,.06,-1.70),v(x,back_top,-1.70), dx,.100,col,WOOD,m.detail(.008,0,0,0),caps=False)
+    if near:
+        for k in range(1,n):
+            x=-2.9+k*5.8/n
+            for z,hint in [(-1.751,-Z),(-1.649,Z)]:
+                facing(m,[v(x-.004,.065,z),v(x-.004,back_top-.006,z),v(x+.004,back_top-.006,z),v(x+.004,.065,z)],hint,dark*.7,WOOD)
+    # End panels follow the roof directly and have closed front and rear ends.
+    n=m.detail(12,9,3,1)
+    for s in [-1,1]:
+        lo,hi=2.90*s,3.0*s
+        for j in range(n):
+            z0,z1 = -1.75+j*3.5/n,-1.75+(j+1)*3.5/n
+            y0,y1 = underside(z0)+.001, underside(z1)+.001
+            col = cedar*m.rng.uniform(.84,1.08) if not far else cedar
+            for x,hint in ((lo,-X*s),(hi,X*s)):
+                side=[v(x,.06,z0),v(x,y0,z0),v(x,y1,z1),v(x,.06,z1)]
+                u=.25*m.rng.random()
+                facing(m,side,hint,col,WOOD,[(u,0),(1,0),(1,1),(u,1)])
+                if near and j:
+                    a=x + hint[0]*.0015
+                    facing(m,[v(a,.06,z0-.004),v(a,y0-.014,z0-.004),v(a,y0-.014,z0+.004),v(a,.06,z0+.004)],hint,dark*.68,WOOD)
+        for z,hint in [(-1.75,-Z),(1.75,Z)]:
+            yy = underside(z)+.001
+            facing(m,[v(lo,.06,z),v(lo,yy,z),v(hi,yy,z),v(hi,.06,z)],hint,dark,WOOD)
+        if not far:
+            # Flat base protection extends to the corner, behind both front posts.
+            m.box(v(s*2.946,.089,0),(.112,.097,3.494),shoe,IRON)
+        x = s*2.78
+        m.beam(v(x,.06,1.62),v(x,2.355,1.62),.16,.16,honey,WOOD,m.detail(.013,.01,0,0),caps=False)
+        if not far:
+            m.box(v(x,.202,1.62),(.185,.284,.187),shoe,IRON,m.detail(.013,.007,0,0))
+        if near:
+            for a in (-1,1):
+                for y in (.12,.287):
+                    p = v(x+a*.053,y,1.713)
+                    bar(m,p,p+Z*.014,.018,.016,bolt,IRON,m.detail(10,5,0,0))
+            if m.master:
+                for side in (-1,1):
+                    for y in (.12,.287):
+                        p = v(x+side*.092,y,1.62)
+                        bar(m,p,p+X*side*.013,.018,.016,bolt,IRON,10)
+    if far:
+        # Bench silhouette in the wall recess even in LOD2.
+        m.box(v(0,.456,-1.43),(4.9,.076,.425),seating,WOOD)
+        return
+    # Sign occupies the strip directly under the lintel; identical envelope with or without A003.
+    m.box(v(0,2.08,1.582),(2.30,.29,.036),border,IRON,m.detail(.014,.01,0,0))
+    m.box(v(0,2.08,1.61),(2.225,.232,.027),enamel,PAINT,m.detail(.012,.008,0,0))
+    for s in (-1,1):
+        m.box(v(.951*s,2.232,1.58),(.039,.091,.046),shoe,IRON)
+    # Notice board faces the interior from the right wall. All text stays dynamic in the app.
+    m.box(v(2.864,1.50,.1),(.065,1.0,1.30),border,WOOD,m.detail(.009,0,0,0))
+    m.box(v(2.819,1.50,.1),(.032,.878,1.178),enamel,PAINT,m.detail(.009,0,0,0))
+    if near:
+        for s in (-1,1):
+            for t in (-1,1):
+                p = v(s*1.069,2.08+t*.069,1.624)
+                bar(m,p,p+Z*.008,.013,.012,bolt,IRON,m.detail(8,4,0,0))
+                p = v(2.803,1.5+s*.384,.1+t*.531)
+                bar(m,p,p-X*.008,.014,.012,bolt,IRON,m.detail(8,4,0,0))
+    # 4.9m long built-in waiting bench. Independent of the separate village bench asset.
+    for z in ([-1.555,-1.345] if near else [-1.45]):
+        m.box(v(0,.46,z),(4.9,.062,.204 if near else .42),seating,WOOD,m.detail(.012,.008,0,0))
+    m.box(v(0,.769,-1.597),(4.9,.283,.06),honey,WOOD,m.detail(.011,.008,0,0))
+    for x in (-2.2,0,2.2):
+        m.box(v(x,.244,-1.45),(.092,.369,.347),shoe,IRON,m.detail(.012,0,0,0))
+        if near:
+            m.box(v(x,.082,-1.45),(.173,.046,.394),shoe,IRON,m.detail(.009,0,0,0))
+            m.box(v(x,.533,-1.622),(.07,.471,.048),shoe,IRON)
+        if m.master:
+            for y in (.696,.842):
+                p=v(x,y,-1.565)
+                bar(m,p,p+.009*Z,.015,.014,bolt,IRON,10)
+    if near:
+        m.box(v(0,.134,-1.615),(5.79,.15,.06),dark,WOOD)
+        m.box(v(0,1.451,-1.619),(5.8,.064,.062),honey*.8,WOOD,m.detail(.006,0,0,0))
     if m.master:
-        for k in range(10):
-            for y in (.4, 1.4, 2.3):
-                p = v(-2.95 + pw * (k + .5), y, -HD + wall_t + .002)
-                m.face([p + v(-.02, -.02, 0), p + v(.02, -.02, 0), p + v(.02, .02, 0), p + v(-.02, .02, 0)], iron * .7, IRON)
+        for x in np.linspace(-2.7,2.7,10):
+            for y in (1.048,1.972):
+                p=v(x,y,-1.65)
+                bar(m,p,p+.005*Z,.01,.008,shoe,IRON,8)
+        for x in (-1.8,-.9,0,.9,1.8):
+            a=v(x,underside(-1.62)-.031,-1.62)
+            b=v(x,underside(1.55)-.031,1.55)
+            m.beam(a,b,.091,.069,honey,WOOD,.008,up=normal)
 
 
 ASSETS = {'breakwater_cap': cap, 'breakwater_armor': armor, 'harbor_light': light, 'waiting_shelter': shelter}
@@ -513,16 +628,21 @@ def main():
     rows = {}
     for master in [False, True]:
         dest = ROOT / ('art/masters' if master else 'public/models')
-        textures = texture_tiles(1024 if master else 336)
+        size_px = 1024 if master else 336
+        only_shelter = '--shelter-only' in sys.argv
+        textures = None if only_shelter else texture_tiles(size_px)
         total = 0
         for name, make in ASSETS.items():
+            if only_shelter and name != 'waiting_shelter':
+                continue
             models = []
             for level in ([-1] if master else [0, 1, 2]):
                 m = Mesh(level)
                 make(m)
                 models.append(m)
             path = dest / (name + '.glb')
-            size = write_glb(name, models, textures, path)
+            maps = shelter_maps(size_px) if name == 'waiting_shelter' else textures
+            size = write_glb(name, models, maps, path)
             tris = [len(m.indices) // 3 for m in models]
             print(('master ' if master else 'web    ') + name, tris, size)
             total += size

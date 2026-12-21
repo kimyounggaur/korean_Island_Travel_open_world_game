@@ -469,8 +469,9 @@ def main():
         textures=texture_tiles(1024 if master else 336)
         count=0
         for name,make in ASSETS.items():
-            # A007 has its own generator and a separately authored HQ master.
-            if name == 'mooring_bollard':
+            # A001 has a dedicated PBR generator; A007 is also independent.
+            # Preserve the separately authored A007 HQ master.
+            if name in ('pier_deck', 'mooring_bollard'):
                 continue
             models=[]
             for level in ([-1] if master else [0,1,2]):
@@ -481,6 +482,8 @@ def main():
             print(name,[len(m.indices)//3 for m in models],size)
             count+=size
         print(dest,count)
+    from pier_deck import build as build_deck
+    build_deck()
     from mooring_bollard import build as build_bollard
     build_bollard()
 
