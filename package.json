@@ -8,6 +8,8 @@
   },
   "scripts": {
     "dev": "vite",
+    "sailing": "node tools/sailing.mjs",
+    "sailing:offline": "node tools/sailing.mjs offline",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",

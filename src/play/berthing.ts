@@ -149,6 +149,18 @@ export function assessReturn(site: PierSite, berth: Berth, person: XZ, support: 
   return assessment(berth, staticReason(berth, water), water, 'board');
 }
 
+/** Shared with the voyage card. Keep the same conservative between-sample allowance as an actual landing. */
+export function fiveMinuteReady(berth: Berth, model: TideModel, t: number): boolean {
+  // 30초 간격. 수위 변화율의 상계로 두 검사 시각 사이에서도 여유를 확보한다.
+  const step = 1 / 120;
+  const pad = model.terms.reduce((v, c) => v + Math.abs(c.amp * c.speed) * Math.PI / 180, 0) * step / 2;
+  for (let i = 0; i <= 10; i++) {
+    const w = level(model, t + i * step);
+    if (!berthReady(berth, w - pad) || !berthReady(berth, w + pad)) return false;
+  }
+  return true;
+}
+
 const minute = 1 / 60;
 /** Conservative minute-rounded windows. Include local extrema within intervals,
  * refine each boundary by bisection, and never claim a sub-minute-only window. */

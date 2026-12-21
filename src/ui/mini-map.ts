@@ -13,7 +13,9 @@
 import type { TrackView } from '../play/track';
 import { MINI_C as C, MINI_FONT as FONT, classify, drawPierAnchor, paintCells, type MapSpec } from './sea-map';
 import { ARROW, MINI, RangeEase, edgeArrow, miniBase, miniFrame, miniKey, miniToPx, northMark, pickLabels, placeLabels, rangeFor, wedgePoints, type EdgeArrow, type MiniBase, type MiniFrame, type Rect } from './mini-map-view';
-import { MAP_T } from './texts';
+import { HUD_T, MAP_T, SEAMARK_MAP_T as S } from './texts';
+import { compassIndex } from '../play/seamark';
+import './mini-map-compass.css';
 import { strokeTrack } from './track-draw';
 
 /** 세워 둔 배를 그리는 자리: 화살표(그림 밖)이거나 제 자리의 쐐기(그림 안) */
@@ -52,6 +54,7 @@ export class MiniMapUi {
   private frame: MiniFrame | null = null;
   private at = { x: 0, z: 0 };
   private readonly ease = new RangeEase();
+  private octant = -1;
   /** 시험용: 바탕을 칠한 횟수와 그린 횟수 */
   repaints = 0;
   draws = 0;
@@ -92,8 +95,64 @@ export class MiniMapUi {
     return this.frame ? miniToPx(this.frame, this.at.x, this.at.z, x, z) : null;
   }
 
+  clearCompass(): void {
+    if (this.octant < 0) return;
+    this.octant = -1;
+    const button = this.canvas.parentElement;
+    button?.removeAttribute('data-compass');
+    button?.setAttribute('aria-label', HUD_T.openMini);
+  }
+
+  /** 북쪽은 고정한다. 카메라·위치·전후진 속도는 받지 않는다. */
+  renderCompass(h: number): boolean {
+    const cv = this.canvas, button = cv.parentElement;
+    const octant = compassIndex(h);
+    if (this.octant < 0) {
+      button?.setAttribute('data-compass', '');
+      this.frame = this.base = null;
+      this.at = { x: 0, z: 0 };
+      this.key = '';
+      cv.getContext('2d')?.clearRect(0, 0, cv.width, cv.height);
+    }
+    if (octant !== this.octant) {
+      this.octant = octant;
+      button?.setAttribute('aria-label', S.compass(S.directions[octant]));
+    }
+    const size = Math.floor(Math.min(cv.clientWidth, cv.clientHeight));
+    const ctx = cv.getContext('2d');
+    if (!ctx || size < 40) return false;
+    const px = Math.round(size * Math.min(2, window.devicePixelRatio || 1));
+    if (cv.width !== px || cv.height !== px) cv.width = cv.height = px;
+    const r = size / 2;
+    ctx.setTransform(px / size, 0, 0, px / size, 0, 0);
+    ctx.clearRect(0, 0, size, size);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `600 ${Math.max(13, Math.round(size * .17))}px ${FONT}`;
+    for (let d = 0; d < 8; d += 2) {
+      const angle = d * Math.PI / 4;
+      ctx.fillStyle = d === 0 ? '#932c1a' : C.anchor;
+      ctx.fillText(S.directions[d], r + r * .71 * Math.sin(angle), r - r * .71 * Math.cos(angle));
+    }
+    ctx.beginPath();
+    for (const [i, [x, y]] of wedgePoints(h, size / 50).entries()) {
+      if (i === 0) ctx.moveTo(r + x, r + y);
+      else ctx.lineTo(r + x, r + y);
+    }
+    ctx.closePath();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = C.ink;
+    ctx.fillStyle = C.boat;
+    ctx.fill();
+    ctx.stroke();
+    this.draws++;
+    return true;
+  }
+
   /** 한 번 그린다. 캔버스에 크기가 없으면(감춰져 있으면) 아무것도 하지 않고 false */
   render(now: MiniNow): boolean {
+    this.clearCompass();
     const cv = this.canvas;
     const size = Math.floor(Math.min(cv.clientWidth, cv.clientHeight));
     if (size < 40) return false;

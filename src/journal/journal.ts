@@ -4,6 +4,10 @@
  */
 import type { StampBook } from './stamps';
 import {
+  BASE_SEAMANSHIP, decodeSeamanship, emptySeamanship, mergeSeamanship, seamanshipEvidence, unchangedSeamanship,
+  type SeamanshipDelta, type SeamanshipMemory, type SeamanshipOptions, type SeamanshipResult, type StoredSeamanship,
+} from './seamanship';
+import {
   cloneVillage, decodeVillage, emptyVillage,
   type VillageAction, type VillageMemory, type VillageWriteResult,
 } from './record-box';
@@ -57,6 +61,10 @@ export class Journal {
   }
   private village = emptyVillage();
   private villageCanWrite = true;
+  private craft = emptySeamanship();
+  private craftCanWrite = true;
+  private craftTemporary = false;
+  private craftOptions: SeamanshipOptions | undefined;
   private warned = false;
   private writeChain: Promise<void> = Promise.resolve();
   private readonly listeners: Array<() => void> = [];
@@ -97,6 +105,7 @@ export class Journal {
         this.channel = new BroadcastChannel('iiv-journal:ijak');
         this.channel.onmessage = e => {
           if (e.data === 'changed') void this.refreshIjak();
+          else if (e.data === 'seamanship' && this.seamanshipActive) void this.refreshSeamanship();
         };
       } catch { /* 저장소 CAS가 다른 탭의 중복 쓰기를 계속 막는다. */ }
     }
@@ -113,6 +122,105 @@ export class Journal {
   get villageMemory(): VillageMemory { return cloneVillage(this.village); }
   get villageWritable(): boolean {
     return this.villageCanWrite && this.memoryWritable && !this.clearing && !this.temporary;
+  }
+
+  get seamanship(): SeamanshipMemory { return structuredClone(this.craft); }
+  get seamanshipGeneration(): number { return this.memory.generation; }
+  get seamanshipOptions(): SeamanshipOptions { return {...(this.craftOptions ?? BASE_SEAMANSHIP)}; }
+  get seamanshipActive(): boolean { return !!this.craftOptions; }
+  get seamanshipTemporary(): boolean { return this.craftTemporary || this.temporary || this.store.kind==='memory'; }
+  get seamanshipWritable(): boolean { return this.craftCanWrite && this.memoryWritable && !this.clearing; }
+
+  private readSeamanship(raw:unknown, refresh=false):void {
+    const decoded=decodeSeamanship(raw,this.memory.generation);
+    if (refresh && this.craft.generation===this.memory.generation && decoded.writable &&
+        (this.craftTemporary || this.craft.version>decoded.memory.version)) return;
+    this.craft=decoded.memory;
+    this.craftCanWrite=decoded.writable;
+    this.craftTemporary=false;
+  }
+
+  /** Only the enabled Ijak preview calls this after init. Loading a journal in a
+   * different region must never start a first-use migration or an event writer. */
+  async reconcileSeamanship(options: SeamanshipOptions):Promise<SeamanshipResult> {
+    this.craftOptions={...options};
+    // An old tab may have just been cleared. Verify a read-only result once,
+    // without ever retrying a gameplay event under another generation.
+    if (!this.seamanshipWritable && !this.clearing) await this.refreshIjak();
+    return this.saveCraft({generation:this.memory.generation},true);
+  }
+
+  updateSeamanship(delta:SeamanshipDelta):Promise<SeamanshipResult> {
+    return this.saveCraft(structuredClone(delta),false);
+  }
+
+  /** A peer's new diary entry needs two small meta rows, never the album blobs.
+   * Use the full refresh only for a change affecting the shared journal. */
+  async refreshSeamanship():Promise<void> {
+    const life=this.life;
+    try {
+      await this.writeChain;
+      if (life!==this.life || this.clearing) return;
+      const saved=await this.store.loadSeamanship();
+      if (life!==this.life || this.clearing) return;
+      const shared=decodeIjak(saved.ijak);
+      if (shared.memory.generation!==this.memory.generation || shared.writable!==this.memoryWritable)
+        return this.refreshIjak();
+      if (this.temporary) return;
+      const version=this.craft.version, writable=this.craftCanWrite;
+      this.readSeamanship(saved.seamanship,true);
+      if (this.craft.version!==version || this.craftCanWrite!==writable) this.emit();
+    } catch { /* A focus refresh or the next transaction will retry the read. */ }
+  }
+
+  private async saveCraft(request:SeamanshipDelta, reconcile:boolean):Promise<SeamanshipResult> {
+    const life=this.life, generation=request.generation, options=this.craftOptions;
+    const reject=():SeamanshipResult => ({
+      ...unchangedSeamanship(this.seamanship), temporary:this.seamanshipTemporary,
+    });
+    const active=()=>life===this.life && generation===this.memory.generation &&
+      options===this.craftOptions && this.seamanshipWritable;
+    if (!options || !active()) return reject();
+    this.mutation++;
+    const task=this.writeChain.then(async ():Promise<SeamanshipResult>=>{
+      if (!active()) return reject();
+      const temporary=this.seamanshipTemporary;
+      let stored:StoredSeamanship|undefined;
+      if (!this.craftTemporary && !this.temporary) {
+        try {
+          stored=await this.store.saveSeamanship(request,options,reconcile);
+        } catch {
+          if (!active()) return reject();
+          // A write may fail on quota. Keep this session usable without replacing
+          // the shared journal or disabling other journal features.
+          this.craftTemporary=true;
+          this.warnOnce();
+        }
+      }
+      if (!active()) return reject();
+      if (!stored) {
+        const evidence=reconcile ? seamanshipEvidence(this.stamps.all(),this.photoRecords) : undefined;
+        stored={...mergeSeamanship(this.craft,request,options,evidence),writable:true};
+      }
+      if (stored.memory.generation!==generation) {
+        this.resetForGeneration(stored.memory.generation);
+        this.craft=stored.memory;
+        this.craftCanWrite=stored.writable;
+        this.emit();
+        void this.refreshIjak();
+        return reject();
+      }
+      const notify=this.craft.version!==stored.memory.version || this.craftCanWrite!==stored.writable;
+      this.craftCanWrite=stored.writable;
+      this.craft=stored.memory;
+      if (notify || stored.changed || temporary!==this.seamanshipTemporary) this.emit();
+      if (!stored.ok || !active()) return reject();
+      if (stored.changed && !this.seamanshipTemporary) this.announce('seamanship');
+      return {ok:true,changed:stored.changed,added:stored.added,promoted:stored.promoted,
+        memory:this.seamanship,temporary:this.seamanshipTemporary};
+    });
+    this.writeChain=task.then(()=>{},()=>{});
+    return task;
   }
 
   async updateVillage(action: VillageAction, expected = this.villageMemory): Promise<VillageWriteResult> {
@@ -211,14 +319,17 @@ export class Journal {
   get ijakPersistent(): boolean { return !this.temporary && this.store.kind === 'idb'; }
   /** 다른 탭의 저장/삭제를 확인해 오래된 답례를 재생하지 않는다. */
   async refreshIjak(): Promise<void> {
-    if (this.temporary || this.clearing) return;
+    if (this.clearing || (this.temporary && !this.seamanshipActive)) return;
     try {
       await this.writeChain;
       const life = this.life, mutation = this.mutation;
-      if (this.temporary || this.clearing) return;
+      if (this.clearing) return;
       const saved = await this.store.load();
       if (life !== this.life || mutation !== this.mutation || this.clearing) return;
       const { memory, writable } = decodeIjak(saved.ijak);
+      // Preserve unsaved work during quota failures, but never across a clear
+      // from another tab. The shared generation remains authoritative.
+      if (this.temporary && memory.generation<=this.memory.generation) return;
       const so = decodeSoijak(saved.soijak,memory.generation);
       const village = decodeVillage(saved.village, memory.generation);
       if (village.writable && village.memory.generation === this.village.generation &&
@@ -226,8 +337,10 @@ export class Journal {
       if (memory.generation < this.memory.generation || (memory.generation === this.memory.generation && memory.version < this.memory.version) ||
         (so.memory.generation===this.soijak.generation && so.memory.version<this.soijak.version && so.writable)) return;
       const newGeneration = memory.generation !== this.memory.generation;
+      if (newGeneration) this.temporary=false;
       this.memory = memory;
       this.memoryWritable = writable;
+      this.readSeamanship(saved.seamanship,true);
       this.village = village.memory; this.villageCanWrite = village.writable;
       const dj=decodeDeokjeok(saved.deokjeok,memory.generation);
       if(newGeneration||dj.memory.generation!==this.djMemory.generation||dj.memory.version>=this.djMemory.version){
@@ -270,13 +383,13 @@ export class Journal {
     }
     for (const p of old.values()) URL.revokeObjectURL(p.url);
   }
-  private announce(): void {
+  private announce(message: 'changed' | 'seamanship' = 'changed'): void {
     try {
-      if (this.channel) this.channel.postMessage('changed');
+      if (this.channel) this.channel.postMessage(message);
       // 다른 권역에서 기록을 지워도 활성화된 대이작도 탭은 알아야 한다. 구독은 만들지 않는다.
       else if (this.store.kind === 'idb' && typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
         const channel = new BroadcastChannel('iiv-journal:ijak');
-        channel.postMessage('changed');
+        channel.postMessage(message);
         channel.close();
       }
     } catch { /* 기기 내 알림만 */ }
@@ -485,6 +598,7 @@ export class Journal {
     const decoded = decodeIjak(saved.ijak);
     this.memory = decoded.memory;
     this.memoryWritable = decoded.writable;
+    this.readSeamanship(saved.seamanship);
     const village = decodeVillage(saved.village, this.memory.generation);
     this.village = village.memory; this.villageCanWrite = village.writable;
     const dj=decodeDeokjeok(saved.deokjeok,decoded.memory.generation);
@@ -599,6 +713,8 @@ export class Journal {
     this.unseen = 0;
     this.unseenFound = false;
     this.village = emptyVillage(this.memory.generation);
+    this.craft=emptySeamanship(this.memory.generation,true);
+    this.craftTemporary=false;
     this.stamps.clear();
   }
 
@@ -607,6 +723,7 @@ export class Journal {
     this.clearViews();
     this.memory = defaultIjak(0, generation);
     this.village = emptyVillage(generation);
+    this.craft=emptySeamanship(generation,true);
     this.djMemory = defaultDeokjeok(generation);
     this.djWritable = false;
     this.soijak = emptySoijak(generation);
@@ -622,6 +739,7 @@ export class Journal {
     this.clearViews();
     this.memory = clearedIjak(this.memory);
     this.village = emptyVillage(this.memory.generation);
+    this.craft=emptySeamanship(this.memory.generation,true);
     this.djMemory=defaultDeokjeok(this.memory.generation);this.djWritable=false;
     this.soijak = emptySoijak(this.memory.generation);
     this.emit();
@@ -630,6 +748,7 @@ export class Journal {
         const next = await this.store.clear();
         this.memory = next;
         this.village = emptyVillage(next.generation); this.villageCanWrite = true;
+        this.craft=emptySeamanship(next.generation,true); this.craftCanWrite=true;
         this.djMemory=defaultDeokjeok(next.generation);this.djWritable=true;
         this.soyaBook.finishClear(next.generation, true);
         this.memoryWritable = true;
@@ -643,6 +762,7 @@ export class Journal {
           const saved = await this.store.load();
           const a=decodeIjak(saved.ijak), b=decodeSoijak(saved.soijak,a.memory.generation);
           this.memory=a.memory; this.memoryWritable=a.writable;
+          this.readSeamanship(saved.seamanship);
           const village = decodeVillage(saved.village, a.memory.generation);
           this.village = village.memory; this.villageCanWrite = village.writable;
           const dj=decodeDeokjeok(saved.deokjeok,a.memory.generation);

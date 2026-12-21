@@ -1,0 +1,42 @@
+#mooringPanel {
+  --mh-ink: #123f41;
+  --mh-rust: #993f21;
+  --mh-sea: #0f625b;
+  color-scheme: light;
+  color: var(--mh-ink); background: #faf2df;
+  width:min(430px,calc(100vw - 20px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  max-width:none;
+  height:min(516px,calc(30dvh + 292px));
+  max-height:calc(100dvh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  border:1px solid #dac69d; border-radius:18px; padding:0; overflow:hidden;
+  box-shadow:0 12px 44px #03141a65; font:inherit;
+}
+#mooringPanel[open] {display:flex;flex-direction:column}
+#mooringPanel::backdrop {background:#001f29a1}
+#mooringPanel header {display:flex;align-items:center;gap:8px;flex:none;padding:10px 14px;border-bottom:1px solid #c7b691}
+#mooringPanel h2 {flex:1;font-size:1.45em;line-height:1.15;letter-spacing:-.02em}
+#mooringPanel button {min-width:44px;min-height:44px;border-radius:10px;touch-action:manipulation;font-weight:600}
+#mooringPanel button:focus-visible {outline:3px solid #b44c25;outline-offset:2px}
+#mooringPanel button:active {transform:translateY(1px)}
+#mooringPanel .mh-skip {border:1px solid #a9a183;padding:5px 10px;font-size:.95em}
+#mooringPanel .mh-close {font:normal 1.65em/1 system-ui;border:1px solid #c2bb9d;padding:0;flex:none}
+#mooringPanel .mh-body {flex:1;overscroll-behavior:contain;padding:14px;min-height:0}
+#mooringPanel[data-step="loading"] .mh-body {display:grid;place-content:center;text-align:center}
+#mooringPanel footer {font-size:.82em;line-height:1.35;color:#465c52;padding:0 14px 12px;flex:none}
+:root[data-big="1"] #mooringPanel {font-size:18px}
+@media(max-width:370px) {
+  #mooringPanel header {padding:8px}
+  #mooringPanel .mh-body {padding:10px}
+  #mooringPanel h2 {font-size:1.2em}
+}
+@media(orientation:landscape) {
+  #mooringPanel {
+    width:min(740px,calc(100vw - 18px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+    height:min(376px,calc(55dvh + 144px));
+  }
+}
+@media(orientation:landscape) and (max-height:520px) {
+  #mooringPanel header {padding:4px 12px}
+  #mooringPanel .mh-body {padding:8px 12px}
+  #mooringPanel footer {padding-bottom:6px}
+}

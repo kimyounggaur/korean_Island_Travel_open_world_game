@@ -5,7 +5,12 @@ import './styles.css';
 import './ui/neighbor.css';
 import './ui/neighbor-map.css';
 import './ui/neighbor-journal.css';
-import { SeaScene } from './render/sea-scene';
+import type { Voyage } from './play/voyage';
+import type { MooringController } from './ui/mooring-controller';
+import type { RouteHints } from './ijak/route-hints';
+import type { SailingFeedback } from './ui/sailing-feedback';
+import { nightFade, nightOf } from './render/harbor-lamp';
+import { SeaScene, lightAtHour } from './render/sea-scene';
 import { loadHeightfield } from './world/heightfield';
 import { loadHorizon } from './world/horizon-data';
 import { PROTOTYPE_MODEL, level, maxOver, nextExtreme, nextSpringNeap, type TideModel } from './tide';
@@ -66,6 +71,9 @@ import { MiniMapUi } from './ui/mini-map';
 import { MINI } from './ui/mini-map-view';
 import { GameAudio, onFirstGesture } from './audio/audio';
 import { shoreDistance, waveGain } from './audio/synth';
+import { sailingFeatures } from './play/sailing-features';
+import { SailingSight } from './ui/sailing-sight';
+import { SAILING_T } from './ui/texts';
 import { SettingsStore, deviceStore, effectiveCalm, watchReducedMotion } from './settings/settings';
 import { FORM_T, HELM_T, HUD_T, INC_T, SET_T, SYS_T, PIER_T, NEIGHBOR_UNAVAILABLE_T, PORT_T } from './ui/texts';
 import { FpsMeter } from './ui/perf-meter';
@@ -149,6 +157,25 @@ const ijakFeatures: IjakFeatures = {
   ambience: import.meta.env.VITE_IJAK_AMBIENCE !== '0',
 };
 const loop=loopFlags(import.meta.env,location.search,IJAK_ENABLED,ijakFeatures.walks,ijakFeatures.residents);
+const sailing = {
+  ...sailingFeatures(import.meta.env,location.search,MUNGAP_ENABLED ? '' : region?.id ?? ''),
+  residentsAvailable: IJAK_ENABLED && ijakFeatures.residents,
+};
+let voyage: Voyage | undefined;
+let hands: MooringController | undefined;
+let routeHints: RouteHints | undefined;
+let feedback: SailingFeedback | undefined;
+let sight: SailingSight | undefined;
+
+function updateLabels():void {
+  const visible=sight?.update(sea.camera,innerWidth,innerHeight,play?.lv ?? 0,
+    started && compassOn() && !play?.uiLock, !!feedback?.knows('nav'),
+    nightFade(nightOf(sea.U.uLight.value))>0);
+  labels.update(sea.camera,innerWidth,innerHeight,visible);
+}
+let stayId = 0;
+let lessonGeneration = -1;
+let informed = false;
 let spots:LoopSpots|undefined;
 let village:VillageController|undefined;
 let tideVillage:TideVillage|undefined;
@@ -203,10 +230,10 @@ if (MUNGAP_ENABLED) {
   $('stMungap').hidden=true;
 }
 // 롤북은 3D 렌더러 초기화 전에도 열 수 있는 독립적인 도움말이다.
-const rollbook = new Rollbook({mungap:MUNGAP_ENABLED},loop);
+const rollbook = new Rollbook({mungap:MUNGAP_ENABLED,sailing},loop);
 const search = new UnifiedSearch();
 // 그래픽 장치가 없어도 롤북과 섬 명부를 검색할 수 있다.
-search.getData = () => ({ registry: loadRegistry(), chart: loadChart(), islands: loadIslands(), journal: null, spots: [], neighbors });
+search.getData = () => ({ sailing, registry: loadRegistry(), chart: loadChart(), islands: loadIslands(), journal: null, spots: [], neighbors });
 search.canSelect = (item) => item.kind === 'rollbook';
 search.onSelect = (item) => {
   if (item.kind === 'rollbook' && item.section) rollbook.openChapter($('stRollbook'), item.section, item.id);
@@ -360,6 +387,8 @@ let chartReturnFocus: HTMLElement | null = null;
 /** 열린 시트를 모두 닫는다. 닫힌 시트는 inert로 두어 Tab 키가 들어가지 못하게 한다. */
 function shutSheets(): void {
   clearNeighborReading();
+  $('turnQuestion').hidden = true;
+  mapSheet?.dismissSeamark();
   incheon?.cancelPointer();
   mapSheet?.ui.cancelPointer();
   document.querySelectorAll<HTMLElement>('.sheet.open').forEach((el) => {
@@ -378,7 +407,7 @@ function closeSheets(): void {
   chartReturnFocus = null;
 }
 function restBusy():boolean { return !!rest?.isOpen || !!rest?.active; }
-function loopLocked():boolean {return restBusy() || !!village?.isOpen || !!ijak?.panel.menuOpen;}
+function loopLocked():boolean {return !!hands?.isOpen || restBusy() || !!village?.isOpen || !!ijak?.panel.menuOpen;}
 function closeLoop():void {
   rest?.cancel();
   village?.close();
@@ -400,12 +429,12 @@ function loopSync():void {
   syncButtons();
 }
 function loopBlocked():boolean {
-  return !started || document.hidden || !!play?.warnOn || !!play?.missedOpen || travelBusy || portTransition.busy ||
+  return !started || document.hidden || !!hands?.isOpen || !!play?.warnOn || !!play?.missedOpen || travelBusy || portTransition.busy ||
     !!photo?.isOpen || !!photo?.fullAsking || !!soijak?.isOpen || !!soijak?.isTelescope || !!soijak?.isResting ||
     rollbook.isOpen || search.isOpen || !!document.querySelector('.sheet.open');
 }
 function openSheet(id: string): void {
-  if (portTransition.busy) return;
+  if (portTransition.busy || hands?.isOpen) return;
   closeLoop(); ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel();
   photo?.cancelPendingJournal();
   const active = document.activeElement as HTMLElement | null;
@@ -437,6 +466,7 @@ function closeDetailOrSheets(): void {
   }
   closeSheets();
 }
+const miniNote = $('miniNote').textContent;
 function syncSettings(): void {
   const v = settings.value;
   document.querySelectorAll<HTMLButtonElement>('#segComp button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.v) === clock.comp)));
@@ -446,6 +476,13 @@ function syncSettings(): void {
   $('tgCalm').setAttribute('aria-checked', String(v.calm || osReduceMotion));
   ($('tgCalm') as HTMLButtonElement).disabled = osReduceMotion;
   $('tgBig').setAttribute('aria-checked', String(v.bigText));
+  $('seamarkChoice').hidden = !sailing.seamarkAvailable;
+  $('mooringChoice').hidden = !sailing.mooringAvailable;
+  $('tgSeamark').setAttribute('aria-checked', String(v.seamarkEnabled));
+  $('tgMooring').setAttribute('aria-checked', String(v.mooringEnabled));
+  $('seamarkNote').textContent = SAILING_T.clue;
+  $('mooringNote').textContent = SAILING_T.hands;
+  $('miniNote').textContent = sailing.seamarkAvailable && v.seamarkEnabled ? SAILING_T.returnMap : miniNote;
   $('tgMini').setAttribute('aria-checked', String(v.miniMap));
   $('tgLever').setAttribute('aria-checked', String(v.lever));
   $('tgFollow').setAttribute('aria-checked', String(v.camFollow));
@@ -482,7 +519,7 @@ function applySettings(syncComp = false): void {
   document.documentElement.dataset.big = v.bigText ? '1' : '0';
   if (v.perf && !showPerf) meter.reset();
   showPerf = v.perf;
-  $('miniMap').hidden = !v.miniMap;
+  syncSailingMap();
   const leverWasEnabled = document.documentElement.dataset.lever === '1';
   if (v.lever) document.documentElement.dataset.lever = '1';
   else delete document.documentElement.dataset.lever;
@@ -544,6 +581,37 @@ function toggleCard(): void {
 }
 
 /** 해도를 그린다(시트가 열려 있을 때만) */
+function compassOn(): boolean {
+  return sailing.seamarkAvailable && settings.value.seamarkEnabled && play?.mode === 'boat';
+}
+
+/** Never use the current pose as a fallback for a missing confirmation. */
+function syncSailingMap(): void {
+  const active = compassOn();
+  const optedIn = sailing.seamarkAvailable && settings.value.seamarkEnabled;
+  voyage?.setSeamark(optedIn);
+  $('miniMap').hidden = !active && !settings.value.miniMap;
+  if (!active) miniUi?.clearCompass();
+  if (!sailing.seamarkAvailable || !mapSheet || !play) return;
+  incheon?.setPlayerHidden(active);
+  mapSheet.setSeamark(active, () => play ? {
+    regionId:region?.id ?? '', voyageId:voyage?.voyageId ?? 0,
+    x:play.at.x, z:play.at.z, clock:clock.clockText(),
+  } : null, (compared,close) => voyage?.reveal(compared,close));
+  if (!optedIn && $('toast').textContent===SAILING_T.clue) toaster.clear();
+}
+
+function resetSailing(): void {
+  stayId = 0;
+  lessonGeneration = -1;
+  hands?.reset();
+  voyage?.reset();
+  feedback?.reset();
+  syncSailingMap();
+  if (compassOn()) mapSheet?.confirmSeamark();
+  refreshMini();
+}
+
 function refreshMap(): void {
   if (!mapSheet || !play || !$('seaMap').classList.contains('open')) return;
   const at = play.at;
@@ -552,7 +620,7 @@ function refreshMap(): void {
     const placed = !!region?.chart;
     const nowText = MAPT.now(play.lv, play.rt) + (placed ? '' : ' · ' + INC_T.unaligned);
     if ($('incNow').textContent !== nowText) $('incNow').textContent = nowText;
-    incheon.refresh(placed ? { x: at.x, z: at.z, h: play.boat.h, walking: play.mode === 'walk', lv: play.lv, track } : null);
+    incheon.refresh(placed ? { x: at.x, z: at.z, h: play.boat.h, walking: play.mode === 'walk', lv: play.lv, track, hiddenPlayer:compassOn() } : null);
     return;
   }
   const walking = play.mode === 'walk';
@@ -560,6 +628,11 @@ function refreshMap(): void {
     { x: at.x, z: at.z, h: play.boat.h, lv: play.lv, walking, boat: walking ? { x: play.boat.x, z: play.boat.z, h: play.boat.h } : null, track, pierMooring: play.mooring?.berth ?? null },
     play.rt,
   );
+  routeHints?.refresh(mapSheet.selected);
+  if (walking && track.segments.some(segment => segment.length > 1) && voyage?.takeSoijakQuestion()) {
+    $('turnQuestion').textContent = SAILING_T.turn;
+    $('turnQuestion').hidden = false;
+  }
 }
 
 /**
@@ -568,7 +641,9 @@ function refreshMap(): void {
  */
 function refreshMini(): void {
   const p = play;
-  if (!miniUi || !p || !started || !settings.value.miniMap || input.sheetOpen || photo?.isOpen) return;
+  if (!miniUi || !p || !started || input.sheetOpen || photo?.isOpen || hands?.isOpen) return;
+  if (compassOn()) { miniUi.renderCompass(p.boat.h); return; }
+  if (!settings.value.miniMap) return;
   const at = p.at;
   const walking = p.mode === 'walk';
   miniUi.render({
@@ -672,6 +747,7 @@ function goPort(id: string): void {
     onArrive: () => {
       if (!plan?.ok) return;
       track.cut();
+      resetSailing();
       trails.clear();
       activePierTarget = null;
       pierHud.render(null);
@@ -684,7 +760,7 @@ function goPort(id: string): void {
       updatePlay(0, level(model, clock.t));
       coast?.update(sea.camera.position, true);
       sea.render(0, true);
-      labels.update(sea.camera, innerWidth, innerHeight);
+      updateLabels();
       toaster.show(portArrivalText(port.name, plan), 5);
     },
   }).then((result) => {
@@ -738,7 +814,7 @@ function syncGuide(): void {
   const line = id && terrainName === 'deokjeok'
     ? id === 'drive' ? {msg:SOYA_TRIAL ? SOYA_T_TEXT.main_001 : SOYA_T_TEXT.main_002,sec:5} : null
     : id ? guideTextOf(region?.guide, id) : null;
-  if (id && line && toaster.showIfIdle(line.msg, line.sec)) guide.mark(id);
+  if (id && line && toaster.showIfIdle(id==='next' && compassOn() ? SAILING_T.next : line.msg, line.sec)) guide.mark(id);
 }
 
 /** 지금 자리에서 열 수 있는 카드를 찾아 단추를 보이고 감춘다. 처음 가까워진 카드는 한 번 알려 준다. */
@@ -787,6 +863,7 @@ function resetPlay(): void {
   neutralLeverIfNeeded();
   photo?.close();
   play.reset(startPose);
+  resetSailing();
   trails.clear();
   track.clear();
   input.camYaw = 0;
@@ -838,6 +915,8 @@ function applyStart(): void {
   if (!started || !play) return;
   $('start').classList.remove('on');
   hud.setPlaying(true);
+  syncSailingMap();
+  refreshMini();
   sea.camera.clearViewOffset();
   syncLocks();
   syncButtons();
@@ -928,7 +1007,7 @@ function syncPierHud(): void {
   const window = waiting || (p.mode === 'boat' && ['shallow', 'height', 'wait'].includes(a.reason)) ? p.pierWindow(b) : null;
   const windowText = window ? PIER_T.windowText(clock.clockText(window[0]), clock.clockText(window[1]), Math.max(1, Math.ceil((window[0] - clock.t) * 60))) : undefined;
   pierHud.render({ name: site.name, side: b.side, mode: p.mode, reason: a.reason, depth: a.minDepth,
-    gap: a.heightGap, ready: !!a.action, ladder: (a.heightGap ?? 0) > 1, distance, windowText,
+    gap: a.heightGap, showGap:feedback?.knows('dock'), ready: !!a.action, ladder: (a.heightGap ?? 0) > 1, distance, windowText,
     canWait: waiting && !!window, canRecover: !!p.mooring && (waiting || a.reason === 'noPath' || a.reason === 'blocked'),
     canInfo: canOpenPierInfo(p, site.id),
   });
@@ -973,6 +1052,18 @@ function doAct(): void {
     camFollow.reset(play.pl.yaw);
     if (actors.calm) rig.snap();
     track.cut(); // 자리가 단번에 바뀌었다: 지나온 길은 여기서 끊고 새 선으로 시작한다
+    if (k === 'board') {
+      hands?.reset();
+      stayId = 0;
+      feedback?.reset();
+      voyage?.board(beforeBerth?.pierId ?? null);
+    } else {
+      const night = nightFade(nightOf(lightAtHour(clock.hourOfDay()))) > 0;
+      stayId = voyage?.land(play, clock.t, night) ?? 0;
+    }
+    syncSailingMap();
+    refreshMini();
+    if (k === 'land' && settings.value.mooringEnabled && !loopBlocked() && !loopLocked()) hands?.land();
   }
   syncButtons();
 }
@@ -1124,7 +1215,7 @@ function wireUi(): void {
   };
   $('mapSearch').addEventListener('click', () => search.open($('mapSearch')));
   search.onChange = () => { mungap?.discontinuity(); syncLocks(); };
-  search.getData = () => ({ registry, chart: loadChart(registry), islands, journal, spots: obsSpots, portal, piers: mapSheet?.spec.piers ?? [], neighbors });
+  search.getData = () => ({ sailing, registry, chart: loadChart(registry), islands, journal, spots: obsSpots, portal, piers: mapSheet?.spec.piers ?? [], neighbors });
   search.getMungapContext = () => ({
     enabled:MUNGAP_ENABLED,land:false,
     benchReplySeen:!!mungap?.state?.gifts.some(g=>g.slot==='bench'&&g.state==='seen'),
@@ -1186,6 +1277,7 @@ function wireUi(): void {
   pierHud.onRecover = () => {
     if (neighborReading()) return;
     if (play?.recoverPier()) {
+      resetSailing();
       input.resetRun();
       syncLocks();
       resetLoop(); ijak?.reset(); deokjeok?.reset(); soijak?.reset(); soya?.reset();
@@ -1242,6 +1334,12 @@ function wireUi(): void {
   });
   $('tgBig').addEventListener('click', () => settings.set({ bigText: !settings.value.bigText }));
   $('tgMini').addEventListener('click', () => settings.set({ miniMap: !settings.value.miniMap }));
+  $('tgSeamark').addEventListener('click', () => {
+    if (sailing.seamarkAvailable) settings.set({seamarkEnabled: !settings.value.seamarkEnabled});
+  });
+  $('tgMooring').addEventListener('click', () => {
+    if (sailing.mooringAvailable) settings.set({mooringEnabled: !settings.value.mooringEnabled});
+  });
   $('tgLever').addEventListener('click', () => settings.set({ lever: !settings.value.lever }));
   $('tgFollow').addEventListener('click', () => settings.set({ camFollow: !settings.value.camFollow }));
   $('tgRun').addEventListener('click', () => settings.set({ runToggle: !settings.value.runToggle }));
@@ -1277,7 +1375,7 @@ function wireUi(): void {
   armAudioGesture();
   document.addEventListener('visibilitychange', () => {
     audio.setHidden(document.hidden);
-    if (document.hidden) { tideVillage?.silence(); ijak?.cancel(restBusy()); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel(); mungap?.discontinuity(); }
+    if (document.hidden) { voyage?.pause(); mapSheet?.ui.cancelPointer(); tideVillage?.silence(); ijak?.cancel(restBusy()); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel(); mungap?.discontinuity(); }
     else { armAudioGesture(); void journal?.refreshDeokjeok(); }
     if (document.hidden) input.releaseAll();
     syncRun();
@@ -1314,6 +1412,7 @@ function wireUi(): void {
     neutralLeverIfNeeded();
     resetLoop(); ijak?.reset(); deokjeok?.reset(); soijak?.reset(); soya?.reset();
     play?.restartFromBoat();
+    resetSailing();
     if (play?.mode === 'boat') input.resetRun();
     syncLocks();
     track.cut();
@@ -1332,7 +1431,7 @@ function wireUi(): void {
     card: toggleCard,
     map: toggleMap,
     escape: () => {
-      if (travelBusy || document.getElementById('gimpoTraining')?.hasAttribute('open')) return;
+      if (hands?.isOpen || travelBusy || document.getElementById('gimpoTraining')?.hasAttribute('open')) return;
       if (deokjeok?.isOpen) { deokjeok.escape(); return; }
       if (mungap?.isOpen) return; // native workshop dialog owns Escape
       if (soijak?.isOpen) { soijak.panel.escape(); return; }
@@ -1385,7 +1484,12 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
     const z0 = p.pl.z;
     const at0 = { ...p.at };
     const requestRun = !held && !p.uiLock && !soyaQuiet && input.running;
-    for (let i = 0; i < steps; i++) p.update(dt / steps, command, f.move, requestRun);
+    for (let i = 0; i < steps; i++) {
+      const prevX=p.boat.x, prevZ=p.boat.z;
+      const blocked = held || p.transferring || !!p.boat.push || document.hidden || rawDt > .25;
+      p.update(dt / steps, command, f.move, requestRun);
+      voyage?.sample(p, dt / steps, clock.t, prevX, prevZ, command.y, useLever, blocked);
+    }
     syncRun();
     // 행동 대상 탐색은 기존 주기를 지키고 기본 보행 글만 바로 갱신한다.
     if (!shownAct) hud.setAct(p.actLabel(null), false);
@@ -1430,7 +1534,8 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
     : undefined;
   const by = actors.placeBoat(b.x, b.z, b.h, p.boatWaterY, heightAtFn(b.x, b.z), simT, visual);
   mungap?.followBoat();
-  pierVisual?.update({ target: activePierTarget, mooring: p.mooring?.berth ?? null, boatY: by,
+  hands?.tick();
+  pierVisual?.update({ slack:hands?.slack, target: activePierTarget, mooring: p.mooring?.berth ?? null, boatY: by,
     hidden: !started || p.uiLock || p.missedOpen || !!photo?.isOpen, water: lv });
   actors.setPersonVisible(p.mode === 'walk' && !rest?.active);
   const py = actors.placePerson(p.pl.x, p.pl.z, p.plAngle, lv, p.walkSupport.kind === 'ground' ? surfaceAt(p.pl.x, p.pl.z) : p.walkSupport.y);
@@ -1526,9 +1631,15 @@ function syncDepartureWait():void {
 }
 function advancePlayFrame(dt: number,rawDt=dt): { t: number; lv: number } | null {
   // 읽는 사이에 물때가 바뀌거나 배가 표류하지 않도록 게임 전체를 잠시 멈춘다.
+  if (hands?.pauseFrame()) {
+    voyage?.pause();
+    tideVillage?.silence();
+    if (FORM_ENABLED) audio.setSpeedboat(0,0);
+    return null;
+  }
   if (discardMungapFrame) { discardMungapFrame = false; return null; }
   if (portTransition.busy || travelBusy || rollbook.isOpen || search.isOpen || neighborReading() || deokjeok?.isOpen || mungap?.isOpen || soijak?.paused || soya?.freezeClock) {
-    deokjeok?.pause(); soijak?.pause(); tideVillage?.silence();
+    voyage?.pause(); deokjeok?.pause(); soijak?.pause(); tideVillage?.silence();
     if (FORM_ENABLED) audio.setSpeedboat(0, 0);
     // 정지 중에도 화면 회전과 카드 크기 변경은 반영한다. 해도 draw는 dirty일 때만 실행된다.
     if (incheon?.neighborActive) refreshMap();
@@ -1581,7 +1692,7 @@ function frame(dt: number,rawDt=dt): void {
   lamp?.update(sea.camera, simT, sea.U.uLight.value, actors.calm, sea.renderer.domElement.height);
   const chartOpen = $('seaMap').classList.contains('open');
   sea.render(dt, !chartOpen);
-  if (!chartOpen) labels.update(sea.camera, innerWidth, innerHeight);
+  if (!chartOpen) updateLabels();
   miniT -= dt;
   if (miniT <= 0) {
     miniT = MINI.interval;
@@ -1593,9 +1704,15 @@ function frame(dt: number,rawDt=dt): void {
     card.update(clock);
     syncButtons();
     syncDepartureWait();
+    // Retry once the settings sheet and any active warnings have cleared.
+    if (!informed && sailing.seamarkAvailable && settings.value.seamarkEnabled &&
+        !loopBlocked() && !loopLocked() && !clock.skipping && !play?.uiLock && !toaster.waiting) {
+      informed = toaster.showIfIdle(SAILING_T.clue,5);
+    }
     syncCard();
     syncGuide();
     maybeShowSlower(simT);
+    feedback?.tick();
     refreshMap();
     syncWaves();
     photo?.tick();
@@ -1818,6 +1935,8 @@ async function init(): Promise<void> {
   labels.set([...labelSpecs(gp, hAt), ...shelterLabelSpecs(harborPlan.shelters)]);
   actors.setMarkers(markerSpecs(gp, hAt), hAt);
   obsSpots = obsSpotList(gp, hAt);
+  if (sailing.seamarkAvailable) sight = new SailingSight(harborPlan,
+    obsSpots.find(v=>v.id==='buoy-keunpulan'),surfaceAt,$('labels'),$('tide'));
   const verifiedLookout=soijakLayout?.zones.lookout;
   const oldLookout=obsSpots.find(sp=>sp.id==='soijak-lookout');
   if(verifiedLookout&&oldLookout){oldLookout.x=verifiedLookout.x;oldLookout.z=verifiedLookout.z;oldLookout.type='post';}
@@ -1898,6 +2017,7 @@ async function init(): Promise<void> {
   );
   incheon.setPorts(mapSheet.spec.ports);
   mapTabs = new MapTabs({ tabSea: $('mapTabSea'), tabAll: $('mapTabAll'), paneSea: $('mapSeaPane'), paneAll: $('mapAllPane') }, (tab) => {
+    mapSheet?.dismissSeamark();
     if (tab === 'sea') {
       neighborReturnToSea = false;
       incheon?.exitNeighbor(false);
@@ -1927,7 +2047,7 @@ async function init(): Promise<void> {
     () => toaster.show(JT.cleared),
     neighborActivityChanged, canOpenNeighbor,
   );
-  journalUi.configureLoop({...loop,noteText,hintName});
+  await journalUi.configureLoop({...loop,noteText,hintName,sailing});
   mapSheet.setJournal(jr, bar?.crest);
   const syncChartRecords = () => {
     const state = chartRecordState(jr, region, obsSpots);
@@ -2001,6 +2121,60 @@ async function init(): Promise<void> {
     },
   });
   const pl = play;
+  if (sailing.craftAvailable || sailing.seamarkAvailable) {
+    try {
+      const {Voyage} = await import('./play/voyage');
+      if (sailing.craftAvailable) {
+        const {SailingFeedback} = await import('./ui/sailing-feedback');
+        await jr.reconcileSeamanship({
+          rest:loop.rest, lesson:sailing.mooringAvailable && sailing.residentsAvailable && !!ijakLayout,
+          nav:sailing.seamarkAvailable, rope:sailing.mooringAvailable,
+        });
+        feedback = new SailingFeedback(jr, toaster, sailing,
+          () => !loopBlocked() && !loopLocked() && !pl.uiLock && !clock.skipping && !ijak?.state().playing,
+          () => ijak);
+      }
+      voyage = new Voyage({regionId:region?.id ?? null, model, size:hf.size, bar, road,
+        buoy:obsSpots.find(v => v.id==='buoy-keunpulan'), generation:jr.seamanshipGeneration}, feedback?.persist);
+      let generation = jr.seamanshipGeneration;
+      const syncSailingJournal = () => {
+        if (generation !== jr.seamanshipGeneration) {
+          generation = jr.seamanshipGeneration;
+          voyage?.changeGeneration(generation,pl);
+          stayId = 0;
+          lessonGeneration = -1;
+          routeHints?.clear();
+          mapSheet?.dismissSeamark();
+          $('turnQuestion').hidden = true;
+        }
+        card.showExposure = !!feedback?.knows('tide');
+      };
+      jr.onChange(syncSailingJournal);
+      syncSailingJournal();
+    } catch (error) { console.warn(error); pendingNotice = SAILING_T.unavailable; }
+  }
+  if (sailing.seamarkAvailable) {
+    try {
+      const {RouteHints} = await import('./ijak/route-hints');
+      routeHints = new RouteHints({play:pl, model, clock, sites:pierSites,
+        onRead:(target,speaker) => voyage?.hint(target,speaker)});
+      if (mapSheet) mapSheet.onSelection = () => queueMicrotask(() => routeHints?.refresh(mapSheet?.selected ?? null));
+    } catch (error) { console.warn(error); pendingNotice = SAILING_T.unavailable; }
+  }
+  if (sailing.mooringAvailable) {
+    try {
+      const {MooringController} = await import('./ui/mooring-controller');
+      hands = new MooringController({
+        model, clock, play:()=>play, calm:()=>actors.calm, quick:()=>!!feedback?.knows('rope'),
+        doyunVisible:()=>!!ijak?.residentVisible('doyun'),
+        syncLocks:loopSync, toast:text=>toaster.show(text,4),
+        finish:e=>{
+          if (e.type==='MOORING_FINISHED') voyage?.moored(stayId,e.slack);
+          else if (e.mentor==='doyun') voyage?.lesson(lessonGeneration);
+        },
+      });
+    } catch (error) { console.warn(error); pendingNotice = SAILING_T.unavailable; }
+  }
   const portSpecs = portsOf(harborPlaces);
   if (portSpecs.length) {
     const travel = new PortTravel(portSpecs, playH, hf.size * BOAT_LIMIT_FRAC,
@@ -2020,15 +2194,26 @@ async function init(): Promise<void> {
       ijak?.render(cam, 0, clock.hourOfDay(), actors.calm, sea.U.uLight.value);
       deokjeok?.render(0);
       soijak?.render(cam,0,clock.hourOfDay(),actors.calm,sea.U.uLight.value);
-      pierVisual?.update({ target: null, mooring: pl.mooring?.berth ?? null, boatY: actors.boat.position.y, hidden: true, water: pl.lv });
+      pierVisual?.update({ slack:hands?.slack, target: null, mooring: pl.mooring?.berth ?? null, boatY: actors.boat.position.y, hidden: true, water: pl.lv });
       return sea.capture(cam);
     },
     journal: jr,
     stamps,
     crest: bar?.crest ?? -2,
     spots: () => obsSpots,
+    onPairCommitted:(id, generation)=>{
+      if (!sailing.craftAvailable || jr.seamanshipGeneration !== generation) return;
+      const pair = jr.pair(id);
+      if (pair.low && pair.high && pair.low.id !== pair.high.id) voyage?.pair(id,generation);
+    },
     heightAt: playH,
     who: () => pl.at,
+    buoyHint: () => {
+      const buoy=compassOn() && obsSpots.find(s=>s.id==='buoy-keunpulan');
+      if (!buoy) return null;
+      const d=Math.hypot(pl.at.x-buoy.x,pl.at.z-buoy.z);
+      return Math.abs(d-14)<1e-8 ? SAILING_T.buoyHint : null;
+    },
     now: () => ({ lv: level(model, clock.t), t: clock.t, clock: clock.clockText() }),
     soijakPoseVerified: sp => {
       const v=soijakLayout?.zones.lookout;
@@ -2059,7 +2244,12 @@ async function init(): Promise<void> {
       syncLocks();
       syncButtons();
     },
-    openJournal,
+    openJournal:(spotId,generation) => {
+      const pair=jr.pair(spotId);
+      if (generation !== jr.seamanshipGeneration || !pair.low || !pair.high) return;
+      if (loop.tabs || sailing.craftAvailable) openChartJournal(spotId);
+      else openJournal();
+    },
   });
   if (ijakLayout) {
     try {
@@ -2076,12 +2266,17 @@ async function init(): Promise<void> {
       try {
         ijak = new IjakController({
           layout: ijakLayout, scene: islandScene, journal: jr, audio, features: ijakFeatures,
+          routeHints,
+          practice:hands ? (resume:()=>void) => {
+            lessonGeneration = jr.seamanshipGeneration;
+            if (!hands?.lesson(resume)) resume();
+          } : undefined,
           loop:!!spots && (loop.board || loop.rest),
           boardAction:()=>village?.action??null, openBoard:()=>village?.openBoard(),
           restEnabled:seat=>!!rest && !!spots?.seats[seat].valid && !!spots.eyes[seat].valid,
           openRest:()=>rest?.open(),restBusy,
           playing: ()=> started,
-          blocked: ()=> !!village?.isOpen || !!soijak?.isOpen || !started || !!play?.warnOn || !!play?.missedOpen || clock.skipping || document.hidden ||
+          blocked: ()=> !!hands?.isOpen || !!village?.isOpen || !!soijak?.isOpen || !started || !!play?.warnOn || !!play?.missedOpen || clock.skipping || document.hidden ||
             !!photo?.isOpen || !!photo?.fullAsking || rollbook.isOpen || search.isOpen || !!document.querySelector('.sheet.open'),
           syncLocks: loopSync,
           toast: msg=>toaster.show(msg,4),
@@ -2117,6 +2312,10 @@ async function init(): Promise<void> {
           rest=new RestController({spots:local,clock,model,crest,previewFov:previews.length===1 && ['rest','loop1'].includes(previews[0]),play:()=>play??undefined,seat:()=>ijak?.seat??null,
             distance:local.distance,ground:surfaceAt,syncLocks:loopSync,toast:m=>toaster.show(m,4),
             tone:()=>tone([523],.22),release:()=>input.releaseAll(),
+            captureCompletion:()=>{
+              const generation = jr.seamanshipGeneration;
+              return () => voyage?.rest(generation);
+            },
             onEnd:()=>{rig.snap();suppressArrival=true;card.update(clock);syncButtons();},
           });
         } catch(e) { console.warn(LOOP_ACTION_T.init,e); }
@@ -2301,7 +2500,7 @@ async function init(): Promise<void> {
   const onResize = () => {
     sea.resize();
     layoutMsgs();
-    if (neighborReading()) refreshMap();
+    if (neighborReading() || sailing.seamarkAvailable) refreshMap();
   };
   onResize();
   addEventListener('resize', onResize);
@@ -2336,7 +2535,7 @@ async function init(): Promise<void> {
         sea.render(0,true);
       },
       ijak: ijak ? { layout: ijak.layout, spots, state: ()=>ijak?.state() } : null,
-      village:village??null, loop,
+      village:village??null, loop, sailing, voyage, hands, routeHints,
       tideVillage:tideVillage?{state:()=>tideVillage?.state()}:null,
       deokjeok: deokjeok ? { layout:deokjeok.layout,state:()=>deokjeok?.state() } : null,
       mungap: mungap ? {state:()=>mungap?.state,open:()=>mungap?.isOpen} : null,
@@ -2380,7 +2579,7 @@ async function init(): Promise<void> {
       setGuideElapsed: (sec: number) => {
         guideT = sec;
       },
-      mapSheet,
+      mapSheet, refreshMap,
       mini: miniUi,
       track,
       miniRefresh: () => {

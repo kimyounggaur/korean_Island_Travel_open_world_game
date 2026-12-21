@@ -4,6 +4,10 @@
  */
 import type { Stamp } from './stamps';
 import {
+  SEAMANSHIP_MEMORY_KEY, decodeSeamanship, emptySeamanship, mergeSeamanship, seamanshipEvidence, unchangedSeamanship,
+  type SeamanshipDelta, type SeamanshipOptions, type StoredSeamanship, type SeamanshipEvidence,
+} from './seamanship';
+import {
   cloneVillage, decodeVillage, emptyVillage, mergeVillage, recordCounter, villageStampId, VILLAGE_MEMORY_KEY,
   type VillageAction, type VillageMemory, type StoredVillage,
 } from './record-box';
@@ -50,6 +54,7 @@ export interface Saved {
   quiz: QuizAnswer | null;
   ijak?: unknown;
   village?: unknown;
+  seamanship?: unknown;
   deokjeok?: unknown;
   soijak?: unknown;
   soya?: unknown;
@@ -58,11 +63,13 @@ export interface Saved {
 export interface JournalStore {
   readonly kind: 'idb' | 'memory';
   load(): Promise<Saved>;
+  loadSeamanship(): Promise<Pick<Saved, 'ijak' | 'seamanship'>>;
   putStamp(s: Stamp, generation?: number): Promise<void>;
   putPhoto(p: PhotoRecord, generation?: number): Promise<void>;
   deletePhoto(id: string, generation?: number): Promise<void>;
   setQuiz(q: QuizAnswer, generation?: number): Promise<void>;
   saveVillage(expected: VillageMemory, action: VillageAction): Promise<StoredVillage>;
+  saveSeamanship(delta: SeamanshipDelta, options: SeamanshipOptions, reconcile?: boolean): Promise<StoredSeamanship>;
   saveIjak(expected: IjakMemory, changes: IjakChanges, pins: readonly PinCheck[]): Promise<StoreIjakResult>;
   saveDeokjeok(expected: DeokjeokMemory, action: DeokjeokAction): Promise<StoreDeokjeokResult>;
   loadMungap(): Promise<MungapRead>;
@@ -285,14 +292,31 @@ function updateVillageRecord(raw: unknown, ijak: unknown, expected: VillageMemor
   return { ...mergeVillage(village.memory, expected, action), writable };
 }
 
-function nextDeletion(ijak: unknown, village: unknown): IjakMemory {
+function applySeamanship(
+  raw:unknown, ijak:unknown, delta:SeamanshipDelta, options:SeamanshipOptions, firstRead?:SeamanshipEvidence,
+):StoredSeamanship {
+  const shared=decodeIjak(ijak);
+  const state=decodeSeamanship(raw,shared.memory.generation);
+  const generation=(ijak as {generation?:unknown} | undefined)?.generation;
+  const writable=state.writable && shared.writable &&
+    (generation===undefined || generation===shared.memory.generation);
+  if (!writable) return {...unchangedSeamanship(state.memory),writable};
+  return {...mergeSeamanship(state.memory,delta,options,firstRead),writable};
+}
+
+function nextDeletion(ijak: unknown, village: unknown, seamanship: unknown): IjakMemory {
   const { memory } = decodeIjak(ijak);
   const previous = recordCounter((village as Partial<VillageMemory> | undefined)?.generation);
-  return clearedIjak({ ...memory, generation: Math.max(previous, memory.generation) });
+  const craft = recordCounter((seamanship as {generation?:unknown} | undefined)?.generation);
+  const generation=Math.max(previous,memory.generation,craft);
+  // Never wrap to zero, since an old page may still possess a generation-zero writer.
+  if (generation===Number.MAX_SAFE_INTEGER) throw new StaleJournalError(JOURNAL_T.staleGeneration);
+  return clearedIjak({ ...memory, generation });
 }
 
 export class MemoryStore implements JournalStore {
   private village: unknown;
+  private seamanship: unknown;
   readonly kind = 'memory' as const;
   private stamps = new Map<string, Stamp>();
   private photos = new Map<string, PhotoRecord>();
@@ -307,7 +331,11 @@ export class MemoryStore implements JournalStore {
     return structuredClone({
       stamps: [...this.stamps.values()], photos: [...this.photos.values()], quiz: this.quiz,
       village: this.village, ijak: this.ijak, deokjeok: this.deokjeok, soijak: this.soijak, soya: this.soya,
+      seamanship:this.seamanship,
     });
+  }
+  async loadSeamanship(): Promise<Pick<Saved, 'ijak' | 'seamanship'>> {
+    return structuredClone({ijak:this.ijak, seamanship:this.seamanship});
   }
   async putStamp(s: Stamp, generation?: number): Promise<void> {
     checkGeneration(this.ijak, generation);
@@ -324,6 +352,12 @@ export class MemoryStore implements JournalStore {
   async setQuiz(q: QuizAnswer, generation?: number): Promise<void> {
     checkGeneration(this.ijak, generation);
     this.quiz = { ...q };
+  }
+  async saveSeamanship(delta:SeamanshipDelta, options:SeamanshipOptions, reconcile=false):Promise<StoredSeamanship> {
+    const evidence=reconcile ? seamanshipEvidence([...this.stamps.values()], [...this.photos.values()]) : undefined;
+    const result=applySeamanship(this.seamanship,this.ijak,delta,options,evidence);
+    if (result.changed) this.seamanship=structuredClone(result.memory);
+    return result;
   }
   async saveVillage(expected: VillageMemory, action: VillageAction): Promise<StoredVillage> {
     const result = updateVillageRecord(this.village, this.ijak, expected, action);
@@ -390,13 +424,14 @@ export class MemoryStore implements JournalStore {
     return { ...change, writable: decoded.writable };
   }
   async clear(): Promise<IjakMemory> {
+    const next = nextDeletion(this.ijak, this.village, this.seamanship);
     this.deokjeok=undefined;
     this.soya = undefined;
     this.stamps.clear();
     this.photos.clear();
     this.quiz = null;
     this.mungap = undefined;
-    const next = nextDeletion(this.ijak, this.village);
+    this.seamanship = emptySeamanship(next.generation,true);
     this.village = emptyVillage(next.generation);
     this.ijak = cloneIjak(next);
     this.soijak = emptySoijak(next.generation);
@@ -485,7 +520,7 @@ class IdbStore implements JournalStore {
 
   async load(): Promise<Saved> {
     const tx = this.db.transaction([S_STAMPS, S_PHOTOS, S_META], 'readonly');
-    const [stamps, photos, quiz, ijak, deokjeok, soijak, soya, village] = await Promise.all([
+    const [stamps, photos, quiz, ijak, deokjeok, soijak, soya, village, seamanship] = await Promise.all([
       asPromise(tx.objectStore(S_STAMPS).getAll() as IDBRequest<Stamp[]>),
       asPromise(tx.objectStore(S_PHOTOS).getAll() as IDBRequest<PhotoRecord[]>),
       asPromise(tx.objectStore(S_META).get('quiz') as IDBRequest<{ key: string; ok: boolean; pick: string } | undefined>),
@@ -494,8 +529,16 @@ class IdbStore implements JournalStore {
       asPromise(tx.objectStore(S_META).get(SOIJAK_MEMORY_KEY)),
       asPromise(tx.objectStore(S_META).get(SOYA_MEMORY_KEY)),
       asPromise(tx.objectStore(S_META).get(VILLAGE_MEMORY_KEY)),
+      asPromise(tx.objectStore(S_META).get(SEAMANSHIP_MEMORY_KEY)),
     ]);
-    return { stamps, photos, quiz: quiz ? { ok: quiz.ok, pick: quiz.pick } : null, ijak, deokjeok, soijak, soya, village };
+    return { stamps, photos, quiz: quiz ? { ok: quiz.ok, pick: quiz.pick } : null, ijak, deokjeok, soijak, soya, village, seamanship };
+  }
+  async loadSeamanship(): Promise<Pick<Saved, 'ijak' | 'seamanship'>> {
+    const meta=this.db.transaction(S_META,'readonly').objectStore(S_META);
+    const [ijak,seamanship]=await Promise.all([
+      asPromise(meta.get(IJAK_MEMORY_KEY)),asPromise(meta.get(SEAMANSHIP_MEMORY_KEY)),
+    ]);
+    return {ijak,seamanship};
   }
   putStamp(s: Stamp, generation?: number): Promise<void> {
     return this.write(S_STAMPS, (st) => void st.put(s), generation);
@@ -508,6 +551,34 @@ class IdbStore implements JournalStore {
   }
   setQuiz(q: QuizAnswer, generation?: number): Promise<void> {
     return this.write(S_META, (st) => void st.put({ key: 'quiz', ok: q.ok, pick: q.pick }), generation);
+  }
+  async saveSeamanship(delta:SeamanshipDelta, options:SeamanshipOptions, reconcile=false):Promise<StoredSeamanship> {
+    // Only a first-use reconciliation reads photos. The generation, original
+    // evidence and new "reconciled" bit belong to the same atomic transaction.
+    const tx=this.db.transaction(reconcile ? [S_META,S_STAMPS,S_PHOTOS] : [S_META], 'readwrite');
+    const done=txDone(tx), meta=tx.objectStore(S_META);
+    try {
+      const [raw,ijak]=await Promise.all([asPromise(meta.get(SEAMANSHIP_MEMORY_KEY)),asPromise(meta.get(IJAK_MEMORY_KEY))]);
+      let evidence: SeamanshipEvidence|undefined;
+      if (reconcile) {
+        if (raw?.reconciled === true) evidence={road:false,pair:false};
+        else {
+          const [road,photos]=await Promise.all([
+            asPromise(tx.objectStore(S_STAMPS).get('road-found') as IDBRequest<Stamp|undefined>),
+            asPromise(tx.objectStore(S_PHOTOS).getAll() as IDBRequest<PhotoRecord[]>),
+          ]);
+          evidence=seamanshipEvidence(road ? [road] : [],photos);
+        }
+      }
+      const result=applySeamanship(raw,ijak,delta,options,evidence);
+      if (result.changed) meta.put({key:SEAMANSHIP_MEMORY_KEY,...result.memory});
+      await done;
+      return result;
+    } catch (error) {
+      try { tx.abort(); } catch { /* transaction ended */ }
+      await done.catch(()=>{});
+      throw error;
+    }
   }
   async saveVillage(expected: VillageMemory, action: VillageAction): Promise<StoredVillage> {
     const tx = this.db.transaction([S_META, S_STAMPS], 'readwrite');
@@ -677,16 +748,18 @@ class IdbStore implements JournalStore {
     const done = txDone(tx);
     const meta = tx.objectStore(S_META);
     try {
-      const [ijak, village] = await Promise.all([
+      const [ijak, village, seamanship] = await Promise.all([
         asPromise(meta.get(IJAK_MEMORY_KEY)), asPromise(meta.get(VILLAGE_MEMORY_KEY)),
+        asPromise(meta.get(SEAMANSHIP_MEMORY_KEY)),
       ]);
-      const next = nextDeletion(ijak, village);
+      const next = nextDeletion(ijak, village, seamanship);
       tx.objectStore(S_STAMPS).clear();
       tx.objectStore(S_PHOTOS).clear();
       meta.clear();
       // 개인정보가 아닌 삭제 버전만 남겨 다른 탭의 늦은 쓰기를 차단한다.
       meta.put({ key: IJAK_MEMORY_KEY, ...next });
       meta.put({ key: VILLAGE_MEMORY_KEY, ...emptyVillage(next.generation) });
+      meta.put({ key: SEAMANSHIP_MEMORY_KEY, ...emptySeamanship(next.generation,true) });
       await done;
       notifyMungap(next.generation, 0, 0);
       return next;

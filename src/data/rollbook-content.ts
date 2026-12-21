@@ -7,6 +7,7 @@
 import { enableGimpoObservation } from './neighbors';
 import { enableGimpoTraining } from '../gimpo/entry';
 import { SOIJAK_FEATURES, type SoijakFeatures } from './soijak-content';
+import type { SailingFeatures } from '../play/sailing-features';
 
 export interface RollbookCard {
   readonly id: string;
@@ -480,8 +481,42 @@ export const MUNGAP_ROLLBOOK_SECTION: RollbookSection = {
 
 export interface MungapRollbookOptions {
   readonly mungap?: boolean;
+  readonly sailing?: SailingFeatures;
   /** 실제 육상 경로 검수 완료 후에만 true로 제공한다. */
   readonly land?: boolean;
+}
+
+/** 롤북과 통합 검색은 같은 조작만 안내한다. 원본 삽화와 다른 권역의 설명은 건드리지 않는다. */
+function sailingGuidance(sections: readonly RollbookSection[], flags?: SailingFeatures): readonly RollbookSection[] {
+  if (!flags || !(flags.seamarkAvailable || flags.mooringAvailable || flags.craftAvailable)) return sections;
+  const extra = new Map<string, string>();
+  if (flags.seamarkAvailable) {
+    extra.set('local-map',
+      '설정에서 [물표 보고 가기]를 켜고 배에 오르면 작은 해도 자리에 나침반이 나타나요. 위쪽은 북쪽이고 화살촉은 뱃머리 쪽을 가리켜요. ' +
+      '해도에서는 내 배와 지나온 길이 가려져요. [내 자리 짚어 보기]를 누른 순간의 자리를 골라 [맞춰 보기]를 누르세요. 방향키로 해도를 옮기고 Enter로 가운데를 짚어도 돼요. ' +
+      (flags.residentsAvailable
+        ? '출항 전 대이작 주민에게 [길 묻기]로 물어본 길은 해도의 [들은 길]에서 다시 읽을 수 있어요.'
+        : '해도의 [길 설명]에서 눈여겨볼 물표를 찾아보세요.'));
+    extra.set('incheon-map',
+      '물표를 보며 가다가 내 자리를 확인하려면 [이 바다 열기]로 돌아가 [내 자리 보기]를 누르세요. 누른 순간의 자리와 시각이 표시돼요. 배에서 내리면 내 배와 지나온 길이 다시 보여요.');
+  }
+  if (flags.mooringAvailable) {
+    extra.set('return-boat',
+      '설정에서 [손으로 배 매기]를 켜면 선착장에 내려 줄을 매는 동안 바다 시간이 멈춰요. 그림이나 단추로 고리를 걸고 줄을 감아요. 점을 이은 뒤 길이를 고르세요. [그냥 두기]로 배를 맡기고 바로 걸어도 돼요. ' +
+      (flags.residentsAvailable ? '대이작에서 도윤을 만나면 설정을 켜기 전에도 [매듭 배우기]로 연습할 수 있어요. ' : '') +
+      '게임 속 매듭 놀이예요. 실제로 배를 매는 법은 따로 배워야 해요.');
+  }
+  if (flags.craftAvailable) {
+    extra.set('discovery-stamps',
+      '[항해록]의 [내 배]에서 뱃사람 수첩을 펼쳐 보세요. 배를 댄 날과 물때를 살핀 일이 한 줄씩 남아요. 갈래를 누르면 직접 해 본 일과 익힌 솜씨를 읽을 수 있어요. 항해록을 지우면 수첩과 익힌 솜씨도 함께 지워져요.');
+  }
+  return sections.map(section => ({
+    ...section,
+    cards: section.cards.map(card => {
+      const guide = extra.get(card.id);
+      return guide ? { ...card, body: card.body + '\n\n' + guide } : card;
+    }),
+  }));
 }
 
 /** The unverified island prototypes must not share a landing environment. */
@@ -507,5 +542,5 @@ export function isMungapOptIn(
 
 export function getRollbookSections(options: MungapRollbookOptions = {}): readonly RollbookSection[] {
   const cards = options.mungap && options.land ? MUNGAP_ROLLBOOK_SECTION.cards : MUNGAP_ROLLBOOK_SECTION.cards.slice(0, 3);
-  return [...ROLLBOOK_SECTIONS, { ...MUNGAP_ROLLBOOK_SECTION, cards }];
+  return [...sailingGuidance(ROLLBOOK_SECTIONS, options.sailing), { ...MUNGAP_ROLLBOOK_SECTION, cards }];
 }

@@ -23,7 +23,8 @@ for (const folder of ['models', 'terrain', 'rollbook', 'chart']) {
   if (!existsSync(resolve(dist, folder))) continue;
   for (const name of readdirSync(resolve(dist, folder)).sort()) {
     if (!/^[\w.-]+\.(glb|json|u16|webp)$/.test(name)) continue;
-    if (folder === 'terrain' && name.startsWith('practice-sea.')) continue;
+    // Keep the standard archive lean. A hands-on trial also needs the training pier.
+    if (folder === 'terrain' && name.startsWith('practice-sea.') && process.env.VITE_HAND_MOORING !== '1') continue;
     const key = folder + '/' + name;
     const data = readFileSync(resolve(dist, key));
     payload[key] = [mime[extname(name)], data.toString('base64')];

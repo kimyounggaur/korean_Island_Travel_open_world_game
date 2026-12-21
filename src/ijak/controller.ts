@@ -1,12 +1,14 @@
-import {orderActions,type Candidate} from './action-order';
-import { IJAK_CORE_T, LOOP_ACTION_T } from '../ui/texts';
+import { nearestNavigator, orderActions, type Candidate, type NavigatorId, type TalkCandidate } from './action-order';
+import type { RouteHints } from './route-hints';
+import type { Speaker } from './residents';
+import { IJAK_CORE_T, LOOP_ACTION_T, ROUTE_T } from '../ui/texts';
 /** The island's optional activities share the original navigation, tide and journal. */
-import type { Camera } from 'three';
+import type { Camera, Object3D } from 'three';
 import type { GameAudio } from '../audio/audio';
 import type { Journal } from '../journal/journal';
 import type { PlaySession, ActKind } from '../play/session';
 import type { Berth } from '../world/pier-plan';
-import { IjakPanel, type IjakAction, type IjakActionView } from '../ui/ijak-panel';
+import { IjakPanel, type IjakAction, type IjakActionView, type TalkOption } from '../ui/ijak-panel';
 import type { IjakScene } from '../render/ijak-scene';
 import type { IjakLayout, IjakZone } from './layout';
 import { GreetingRecorder, greetingEvents, greetingDuration, greetingActiveIndex, type Greeting, type GreetingDraft, type GreetingEvent } from './greeting';
@@ -33,6 +35,8 @@ export interface IjakDeps {
   restEnabled?(seat:'plaza'|'largeBeach'):boolean;
   openRest?():void;
   restBusy?():boolean;
+  routeHints?: RouteHints;
+  practice?(resume: () => void): void;
 }
 
 type Playback = { draft: GreetingDraft; start: number; events: GreetingEvent[]; index: number | null; end: number; auto: boolean; revision: number | null };
@@ -50,6 +54,8 @@ export class IjakController {
   private nowPlaying: Playback | null = null;
   private sitting:'plaza'|'largeBeach'|null=null;
   private nearest?:string;
+  private navigator?: NavigatorId;
+  private readonly people: Partial<Record<Speaker,Object3D>> = {};
   private inBeach=false;
   get seat(){return this.sitting;}
   private get resting(){return this.sitting!==null;}
@@ -69,6 +75,12 @@ export class IjakController {
 
   constructor(private readonly d: IjakDeps) {
     this.layout = d.layout;
+    if (d.features.residents) {
+      // Keep references to the actual animated objects. Tide poses are allowed to replace their target positions.
+      for (const id of ['doyun','yeonok','haneul','chorong'] as const) {
+        this.people[id] = d.scene.group.children.find(obj => obj.name === 'resident-' + id);
+      }
+    }
     this.memoryGeneration = d.journal.ijakMemory.generation;
     this.lastRevision = d.journal.ijakMemory.greeting?.revision ?? null;
     this.panel = new IjakPanel({
@@ -92,6 +104,37 @@ export class IjakController {
 
   get isOpen(): boolean { return this.panel.isOpen; }
   get isResting(): boolean { return this.resting; }
+
+  residentVisible(id: Speaker): boolean {
+    return !!this.people[id]?.visible && this.d.scene.group.visible && !this.disposed;
+  }
+
+  private residentDistance(id: Speaker): number {
+    const p = this.currentPlay;
+    const person = this.people[id];
+    if (!person || !p || p.mode !== 'walk' || !this.residentVisible(id) ||
+        p.transferring || p.warnOn || p.missedOpen) return Infinity;
+    const support = p.walkSupport;
+    if (support.kind !== 'ground' || !(support.y > p.lv) || !(person.position.y > p.lv)) return Infinity;
+    return Math.hypot(p.pl.x - person.position.x, p.pl.z - person.position.z);
+  }
+
+  residentNear(id: Speaker): boolean {
+    return this.residentDistance(id) <= 3 && this.d.playing() && !this.d.blocked() &&
+      !this.d.restBusy?.() && !this.isOpen && !this.panel.menuOpen && !this.nowPlaying;
+  }
+
+  private speaker(): TalkCandidate | undefined {
+    if (!this.d.features.residents || !(this.d.routeHints || this.d.practice)) return;
+    if (this.panel.currentMode === 'talk' && this.navigator) {
+      const distance = this.residentDistance(this.navigator);
+      if (distance <= 3.8) return {speaker:this.navigator, distance};
+      return;
+    }
+    const choices: TalkCandidate[] = [{speaker:'doyun',distance:this.residentDistance('doyun')}];
+    if (this.d.routeHints) choices.push({speaker:'yeonok', distance:this.residentDistance('yeonok')});
+    return nearestNavigator(choices,this.navigator);
+  }
 
   state() {
     return { open: this.isOpen, seat:this.seat, resting: this.resting, inPlaza: this.inPlaza, inMusic: this.inMusic,
@@ -139,12 +182,16 @@ export class IjakController {
     if (this.disposed) return;
     this.currentPlay = p;
     if(this.d.restBusy?.()) {
+      if (this.panel.currentMode === 'talk') this.panel.close(false);
       this.visits.pause();
       this.panel.closeMenu(false);
       return;
     }
     const blocked = this.d.blocked() || !this.d.playing();
     const zones = this.layout.zones;
+    const person = !blocked && p.mode === 'walk' ? this.speaker() : undefined;
+    if (this.panel.currentMode === 'talk' && !person) this.panel.close(false);
+    this.navigator = person?.speaker;
     this.inPlaza = near(p, zones.plaza, this.inPlaza ? 5 : 4);
     this.inBeach=!!this.d.restEnabled?.('largeBeach') && near(p,zones.largeBeach,this.inBeach?5:4);
     this.inMusic = near(p, zones.music, this.inMusic ? 2.5 : 2);
@@ -163,7 +210,7 @@ export class IjakController {
     this.updatePlayback();
     let actions:IjakActionView[] = [];
     if (!blocked && p.mode === 'walk' && (this.isOpen || p.evalAct() === null)) {
-      if(this.d.loop) {
+      if(this.d.loop || person || (this.d.features.residents && !!this.d.routeHints)) {
         const candidates:Candidate[]=[];
         const add=(id:IjakAction,label:string,z?:IjakZone)=>{
           candidates.push({id,target:z?z.id+'/'+id:id,label,distance:z?Math.hypot(p.pl.x-z.x,p.pl.z-z.z):Infinity});
@@ -175,11 +222,13 @@ export class IjakController {
         if(this.inPlaza||this.inBeach) {
           add(this.resting?'stand':'sit',this.resting?IJAK_CORE_T.stand:IJAK_CORE_T.sit,this.inPlaza?zones.plaza:zones.largeBeach);
           if(this.seat && this.d.restEnabled?.(this.seat)) add('rest',LOOP_ACTION_T.rest);
-          if(this.inPlaza && this.d.features.residents) add('talk',IJAK_CORE_T.talk);
+          if(this.inPlaza && this.d.features.residents && !person && !this.d.routeHints) add('talk',IJAK_CORE_T.talk);
           if(this.inPlaza && this.d.features.music && memory.greeting) add('replay',IJAK_CORE_T.replay);
         }
         if(near(p,zones.largeBeach,4)) add('buoy',IJAK_CORE_T.buoy,zones.largeBeach);
         if(near(p,zones.lookout,4)) add('map',IJAK_CORE_T.map,zones.lookout);
+        if (person) candidates.push({id:'talk', target:person.speaker, distance:person.distance,
+          label: person.speaker === 'doyun' ? ROUTE_T.doyunTalk : IJAK_CORE_T.talk});
         actions=orderActions(candidates,this.nearest);
         this.nearest=actions[0]?.target;
       } else if (this.d.features.music && this.inMusic) actions.push({id:'music',label:IJAK_CORE_T.music});
@@ -222,9 +271,55 @@ export class IjakController {
       this.stopPlayback(); this.panel.openExhibit(this.d.journal);
     } else if (action === 'sit' && (this.inPlaza||this.inBeach)) this.sitting = this.inPlaza?'plaza':'largeBeach';
     else if (action === 'stand') this.resting = false;
-    else if (action === 'talk' && this.inPlaza) this.d.toast(IJAK_CORE_T.talkLine);
+    else if (action === 'talk' && this.navigator) {
+      this.stopPlayback();
+      this.startTalk(this.navigator);
+    } else if (action === 'talk' && this.inPlaza && !this.d.routeHints) this.d.toast(IJAK_CORE_T.talkLine);
     else if (action === 'replay' && this.inPlaza) this.replay();
     else if (action === 'buoy' || action === 'map') this.d.map(action === 'buoy');
+  }
+
+  private startTalk(who: NavigatorId): void {
+    const { routeHints, practice } = this.d;
+    const generation = this.invalidation;
+    const active = () => !this.disposed && generation === this.invalidation && this.d.playing() &&
+      !this.d.blocked() && !this.d.restBusy?.() && this.residentDistance(who) <= 3.8;
+    if (!active()) return;
+    const name = IJAK_CORE_T[who];
+    const topics: TalkOption[] = [];
+    const choose = () => {
+      if (active()) this.panel.showTalk(name, ROUTE_T.subjects, topics);
+      else this.panel.close(false);
+    };
+    const ask = () => {
+      if (!active() || !routeHints) { this.panel.close(false); return; }
+      const destinations = routeHints.choices.map(({id,name:destination}) => ({
+        id:'route-' + id, name:destination, select: () => {
+          if (!active()) { this.panel.close(false); return; }
+          this.panel.showTalk(name + ' · ' + destination, ROUTE_T.directions[id][who], [], ask);
+          routeHints.read(id,who);
+        },
+      }));
+      this.panel.showTalk(name + ' · ' + ROUTE_T.ask, ROUTE_T.where, destinations, topics.length > 1 ? choose : undefined);
+    };
+    if (routeHints) topics.push({id:'ask',name:ROUTE_T.ask,select:ask});
+    if (who === 'doyun' && practice) {
+      topics.push({id:'lesson',name:ROUTE_T.lesson,select:()=>{
+        this.panel.close(true);
+        if (!active()) return;
+        practice(() => {
+          if (active() && topics.length > 1) choose();
+        });
+      }});
+    }
+    if (who === 'yeonok' && this.inPlaza && this.d.features.exhibit) {
+      topics.push({id:'hang',name:ROUTE_T.exhibit,select:()=>{
+        this.panel.close(true);
+        if (active() && this.inPlaza) this.panel.openExhibit(this.d.journal);
+      }});
+    }
+    if (topics.length === 1) topics[0].select();
+    else if (topics.length > 1) choose();
   }
 
   private hit(key: number): boolean {
@@ -311,6 +406,7 @@ export class IjakController {
     this.panel.cancelReply(); this.panel.setPreviewActive?.(false);
   }
   cancel(preserveSeat=false): void {
+    this.navigator = undefined;
     this.panel.closeMenu(false);
     this.invalidation++; this.visits.pause();
     this.stopPlayback(); if(!preserveSeat) this.resting=false;
@@ -320,6 +416,10 @@ export class IjakController {
   reset(): void { this.invalidation++; this.visits.reset(); this.cancel(); this.noticeVisit=false; }
   render(camera: Camera, dt: number, hour: number, calm: boolean, light: number): void {
     this.d.scene.update(camera.position,dt,hour,calm,light);
+    // Visibility and the current tide pose are resolved at draw time, after the input tick.
+    if (this.panel.currentMode === 'talk' && this.navigator && this.residentDistance(this.navigator) > 3.8) {
+      this.panel.close(false);
+    }
   }
   dispose(): void {
     if (this.disposed) return;

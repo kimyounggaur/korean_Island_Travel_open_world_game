@@ -15,6 +15,8 @@ import { photoKind, thresholds } from '../photo/kind';
 import { esc } from './html';
 import { CELL, SeaMapUi, cellCss, mapBounds, type Cell, type MapNow, type MapHint, type MapPierSide, type MapSpec, type SeaSelection, type XZ } from './sea-map';
 import { MapPinPanel } from './map-pin-panel';
+import { MapSeamarkControls, type PositionShown, type SampleAtPress } from './map-sheet-seamark';
+import { chartFrame } from '../play/seamark';
 import { PIN_STYLE, type MapPin } from './chart-pins';
 import { MAP_T, PIER_T as PT, PORT_T, CHART_PIN_T as T, VILLAGE_T } from './texts';
 import { SOIJAK_FEATURES } from '../data/soijak-content';
@@ -144,11 +146,12 @@ interface PlaceItem extends SeaSelection { name: string }
 export class MapSheet {
   readonly ui: SeaMapUi;
   private readonly pinPanel: MapPinPanel;
+  private seamark?: MapSeamarkControls;
   private readonly pinNames = new Map<string, string>();
   private journal: Journal | null = null;
   private crest: number | null = null;
   private records: MapRecords = EMPTY_RECORDS;
-  private now: MapNow | null = null;
+  private now: MapNow | Pick<MapNow, 'lv'> | null = null;
   private nowRt = 0;
   private candidates: readonly SeaSelection[] | null = null;
   portPlan?: (id: string) => PortPlan | null;
@@ -165,6 +168,7 @@ export class MapSheet {
   ) {
     this.ui = new SeaMapUi(els.canvas, spec, heightAt);
     this.pinPanel = new MapPinPanel(this.ui, els.canvas, pins => this.setAnnotations(spec.hints ?? [], pins), () => {
+      this.seamark?.dismiss();
       this.candidates = null;
       this.ui.clearSelection();
       this.updateSelection();
@@ -246,6 +250,25 @@ export class MapSheet {
 
   setPinRegion(region: string): void { this.pinPanel.setRegion(region); }
 
+  setSeamark(active: boolean, sample: SampleAtPress, shown: PositionShown): void {
+    if (!active && !this.seamark) return;
+    this.seamark ??= new MapSeamarkControls(this.ui, this.els.canvas, () => {
+      this.pinPanel.cancel();
+      this.closeDrawers();
+      this.candidates = null;
+      if (this.selected) this.ui.clearSelection();
+      else this.updateSelection();
+    });
+    const changed = this.seamark.active !== active;
+    this.seamark.configure(active, sample, shown);
+    if (!changed) return;
+    if (active && this.now) this.now = { lv: this.now.lv };
+    this.updateTideHint();
+  }
+
+  confirmSeamark(): void { if (this.seamark?.active) this.seamark.reset(); }
+  dismissSeamark(): void { this.seamark?.dismiss(); }
+
   setHints(hints: readonly MapHint[]): void {
     const visible = new Map(hints.filter(h => h.notes.length && Number.isFinite(h.x) && Number.isFinite(h.z)).map(h => [h.id, h]));
     const next = [...visible.values()];
@@ -281,6 +304,7 @@ export class MapSheet {
   select(kind: SeaSelection['kind'], id: string, focus = true): boolean {
     this.candidates = null;
     this.pinPanel.cancel();
+    this.seamark?.dismiss();
     const ok = this.ui.select(kind, id, focus);
     if (ok) {
       this.closeDrawers();
@@ -294,6 +318,7 @@ export class MapSheet {
   /** 펼친 내부 패널을 먼저 닫는다. 지도 탭과 뷰포트는 바뀌지 않는다. */
   closePanel(): boolean {
     if (this.pinPanel.cancel(true)) return true;
+    if (this.ui.onPlaceGuess && this.seamark?.dismiss(true)) return true;
     const d = document.querySelector<HTMLDetailsElement>('#mapSeaPane .chart-drawer[open]');
     if (d) {
       d.open = false;
@@ -320,10 +345,11 @@ export class MapSheet {
 
   /** 시트가 열려 있을 때 불러 그린다. 실제 물높이 변화는 카드를 다시 만들지 않고 텍스트만 갱신한다. */
   refresh(now: MapNow, rt: number): void {
-    this.now = now;
+    const { player } = chartFrame(now, !!this.seamark?.active);
+    this.now = player ?? { lv: now.lv };
     this.nowRt = rt;
     this.setText(this.els.now, MAPT.now(now.lv, rt));
-    this.ui.render(now);
+    this.ui.render(player, now.lv);
     this.updateTideHint();
   }
 
@@ -519,7 +545,10 @@ export class MapSheet {
   }
   private updatePortCard(id: string): void {
     const view = portCardText(this.portPlan?.(id) ?? null);
-    this.setText(el('mapPortDist'), view.dist);
+    const distance = el('mapPortDist');
+    const hide = !!this.seamark?.active;
+    if (distance && distance.hidden !== hide) distance.hidden = hide;
+    this.setText(distance, hide ? '' : view.dist);
     const where = el('mapPortWhere');
     this.setText(where, view.where);
     if (where) where.hidden = !view.where;
@@ -539,11 +568,12 @@ export class MapSheet {
       this.setText(el('mapPierTide'), MAPT.now(this.now.lv,this.nowRt));
       this.setText(el('mapPierLeft'),pierSideSummary(pier.sides.find(s => s.side === -1),this.now.lv));
       this.setText(el('mapPierRight'),pierSideSummary(pier.sides.find(s => s.side === 1),this.now.lv));
-      const m = this.now.pierMooring;
+      const m = 'pierMooring' in this.now ? this.now.pierMooring : null;
       const own = el('mapPierOwnBoat');
       if (own) {
         own.hidden = !m || m.pierId !== pier.id;
-        if (m && m.pierId === pier.id) {
+        if (own.hidden) this.setText(own, '');
+        if (m && m.pierId === pier.id && 'x' in this.now) {
           const side = pier.sides.find(s => s.side === m.side);
           const ready = side?.enabled && this.now.lv >= side.minWater && this.now.lv <= side.maxWater;
           this.setText(own, PT.ownBoat(Math.hypot(this.now.x-m.foot.x,this.now.z-m.foot.z),sideName(m.side),ready ? PT.ownBoatReady : PT.ownBoatWait));

@@ -9,6 +9,7 @@ import type { Journal } from '../journal/journal';
 import type { ObsSpot } from '../photo/flow';
 import type { PortalFile } from '../data/island-portal';
 import type { MapPier } from './sea-map';
+import type { SailingFeatures } from '../play/sailing-features';
 import { isMungapOptIn } from '../data/rollbook-content';
 import type { NeighborItem } from '../data/neighbors';
 import './search.css';
@@ -63,6 +64,7 @@ export class UnifiedSearch {
     portal?: PortalFile | null;
     piers?: readonly MapPier[];
     neighbors?: readonly NeighborItem[];
+    sailing?: SailingFeatures;
   } = () => { throw new Error('missing data'); };
   canSelect: (entry: SearchEntry) => boolean = () => true;
 
@@ -103,7 +105,7 @@ export class UnifiedSearch {
   private index(): void {
     const data=this.getData();
     this.entries=buildSearchIndex(data.registry,data.chart,data.islands,data.journal,data.spots,data.portal,
-      data.piers,data.neighbors,this.getMungapContext(),this.getVillageContext());
+      data.piers,data.neighbors,this.getMungapContext(),this.getVillageContext(),data.sailing);
   }
   refreshVillage(): void {
     if (!this.isOpen) return;

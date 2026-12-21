@@ -357,7 +357,7 @@ test('저장: 시간 압축·성능 보기도 새로 열어도 그대로이고, 
   await page.reload();
   await page.waitForFunction(() => (window.__iiv as Iiv | undefined)?.ready === true);
   const v = await page.evaluate(() => (window.__iiv as unknown as Iiv).settings.value);
-  expect(v).toEqual({ comp: 60, sound: true, calm: false, perf: false, bigText: false, miniMap: true, lever: false, camFollow: true, runToggle: false });
+  expect(v).toEqual({ comp: 60, sound: true, calm: false, perf: false, bigText: false, miniMap: true, lever: false, camFollow: true, runToggle: false, seamarkEnabled: false, mooringEnabled: false });
 });
 
 test('저장소를 못 쓰는 기기: 놀이는 되고 설정 화면에 안내가 뜬다', async ({ page }) => {

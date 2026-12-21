@@ -1,6 +1,6 @@
-import { level, nextExtreme, rate, springNeap, type TideModel } from '../tide';
+import { level, nextCrossing, nextExtreme, rate, springNeap, type TideModel } from '../tide';
 import type { GameClock } from '../play/clock';
-import { TIDE_T } from './texts';
+import { TIDE_T, SAILING_T } from './texts';
 
 const TAU = Math.PI * 2;
 const ARR = {
@@ -20,6 +20,35 @@ export const compText = (comp: number): string => TIDE_T.comp(comp);
 export class TideCard {
   crest: number | null;
   crestLabel: string;
+  showExposure = false;
+  private exposure?: { crest: number; at: number; t: number | null };
+  private hint: HTMLElement | null = null;
+
+  private updateExposure(clock: GameClock, water: number): void {
+    const crest = this.crest;
+    if (!this.showExposure || crest === null) {
+      if (this.hint) this.hint.hidden = true;
+      return;
+    }
+    if (!this.hint) {
+      this.hint = document.createElement('div');
+      this.hint.id = 'tideExposure';
+      this.el.next.after(this.hint);
+    }
+    let text = '';
+    if (water < crest) text = SAILING_T.exposed;
+    else {
+      const cache = this.exposure;
+      if (!cache || cache.crest !== crest || clock.t < cache.at || clock.t > (cache.t ?? cache.at + 1)) {
+        const t = nextCrossing(this.model, clock.t, crest, false);
+        this.exposure = { crest, at: clock.t, t: t !== null && level(this.model, t+1/60) < crest ? t : null };
+      }
+      const t = this.exposure?.t;
+      if (t != null) text = SAILING_T.emerges(clock.clockText(t));
+    }
+    this.hint.hidden = !text;
+    if (this.hint.textContent !== text) this.hint.textContent = text;
+  }
   private lastDir = 0;
   private readonly el: Record<'num' | 'st' | 'clock' | 'phase' | 'comp' | 'next', HTMLElement>;
   private readonly chart: HTMLCanvasElement;
@@ -37,6 +66,7 @@ export class TideCard {
 
   setModel(m: TideModel): void {
     this.model = m;
+    this.exposure = undefined;
   }
 
   update(clock: GameClock): void {
@@ -58,6 +88,7 @@ export class TideCard {
     if (nl !== null) parts.push(TIDE_T.nextLow(clock.clockText(nl), fmtLevel(level(m, nl))));
     if (nh !== null) parts.push(TIDE_T.nextHigh(clock.clockText(nh), fmtLevel(level(m, nh))));
     this.el.next.textContent = parts.join(' · ');
+    this.updateExposure(clock, lv);
     this.drawChart(t, lv);
   }
 

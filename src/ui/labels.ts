@@ -1,3 +1,4 @@
+import type { ClearSpace } from './sailing-sight';
 import * as THREE from 'three';
 import { HARBOR } from '../world/harbor';
 
@@ -61,14 +62,21 @@ export class IslandLabels {
     return this.items.filter((it) => it.fade === PLACE_FADE).length;
   }
 
-  update(camera: THREE.Camera, w: number, h: number): void {
+  update(camera: THREE.Camera, w: number, h: number, clear?: readonly ClearSpace[]): void {
     for (const it of this.items) {
       const d = camera.position.distanceTo(it.pos);
       this.v.copy(it.pos).project(camera);
       const behind = this.v.z > 1 || this.v.z < -1;
       const op = behind ? 0 : labelOpacity(d, it.fade);
       it.el.style.opacity = op < 0.02 ? '0' : op.toFixed(2);
-      if (op >= 0.02) it.el.style.transform = `translate(${((this.v.x * 0.5 + 0.5) * w).toFixed(1)}px,${((-this.v.y * 0.5 + 0.5) * h).toFixed(1)}px) translate(-50%,-50%)`;
+      if (op < 0.02) continue;
+      const x=(this.v.x*.5+.5)*w;
+      let y=(-this.v.y*.5+.5)*h;
+      if (clear?.some(p=>Math.abs(x-p.x)<(p.caption?146:84) && Math.abs(y-p.y)<34)) {
+        const above = Math.min(...clear.map(p=>p.y))-40;
+        y = above>24 ? above : Math.max(...clear.map(p=>p.y))+40;
+      }
+      it.el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`;
     }
   }
 }

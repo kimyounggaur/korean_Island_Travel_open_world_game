@@ -1,0 +1,12 @@
+#miniMap[data-compass]:not([hidden]) {
+  display: block;
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  border: 2px solid #574323;
+  background: radial-gradient(#fff8e6 38%, #efdfbc 85%);
+  box-shadow: 0 3px 10px #19262655, inset 0 0 0 2px #f7edd2, inset 0 0 0 3px #977748;
+}
+@media (max-width: 359px), (max-height: 480px) {
+  #miniMap[data-compass]:not([hidden]) { width: 72px; height: 72px }
+}

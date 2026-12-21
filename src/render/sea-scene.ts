@@ -15,6 +15,12 @@ const sm = (x: number) => {
   const c = Math.min(1, Math.max(0, x));
   return c * c * (3 - 2 * c);
 };
+/** Same light sample for an instantaneous landing and the next rendered sky. */
+const daylight = (se: number) => sm((se + 0.05) / 0.3);
+export function lightAtHour(hour: number): number {
+  const hr = ((hour % 24) + 24) % 24;
+  return 0.35 + 0.65 * daylight(Math.sin((TAU * (hr - 6)) / 24));
+}
 type V3 = [number, number, number];
 const mix3 = (a: V3, b: V3, k: number): V3 => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 const SKY: Record<string, V3> = { dH: [0.8, 0.9, 0.91], dZ: [0.31, 0.62, 0.77], sH: [0.96, 0.71, 0.52], sZ: [0.27, 0.44, 0.62], nH: [0.1, 0.17, 0.26], nZ: [0.03, 0.06, 0.12] };
@@ -196,7 +202,7 @@ export class SeaScene {
     const se = Math.sin((TAU * (hr - 6)) / 24);
     const el = (se * 62 * Math.PI) / 180;
     this.sunDir.set(Math.cos(phi) * Math.cos(el), Math.sin(el), Math.sin(phi) * Math.cos(el)).normalize();
-    const day = sm((se + 0.05) / 0.3);
+    const day = daylight(se);
     const dusk = sm(1 - Math.abs(se) / 0.35) * sm((se + 0.2) / 0.22);
     let H = mix3(SKY.nH, SKY.dH, day);
     let Z = mix3(SKY.nZ, SKY.dZ, day);

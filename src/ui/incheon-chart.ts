@@ -8,6 +8,7 @@
  */
 import { CARD_IDS, FACTS, GRADE, type Grade, type CardId } from '../data/island-facts';
 import { trackSignature, type TrackView } from '../play/track';
+import { chartFrame } from '../play/seamark';
 import { esc } from './html';
 import {
   DRAFT_CSS,
@@ -35,7 +36,7 @@ import { fitView, toWorld, scaleBar, type LabelBox, type Bounds, type XZ } from 
 import { chartArt, CHART_COLORS, CHART_FONT } from './chart-art';
 import { TerrainLayer, areaRect, hereZoom, levelChanged, recenterOnOpen } from './incheon-terrain';
 import { MINI_C } from './sea-map';
-import { CARD_T, INC_T, MAP_T, NEIGHBOR_MAP_T } from './texts';
+import { CARD_T, INC_T, MAP_T, NEIGHBOR_MAP_T, SEAMARK_MAP_T } from './texts';
 import type { NeighborItem } from '../data/neighbors';
 import { NeighborMap } from './neighbor-map';
 import { combinedHits, fitNeighborGroup, NEIGHBOR_GROUP, revealNeighbor } from './neighbor-view';
@@ -64,6 +65,7 @@ export interface IncheonEls {
 
 /** 지금 자리(배 또는 걷는 사람). 좌표는 이 바다(권역)의 게임 m다. 인천 전체 지도의 좌표가 아니라서, 그릴 때 이 바다가 놓인 자리를 더한다 */
 export interface IncheonNow {
+  hiddenPlayer?: boolean;
   x: number;
   z: number;
   h?: number;
@@ -136,6 +138,7 @@ export class IncheonChart {
   private sel: string | null = null;
   private nearCount = 0;
   private now: IncheonNow | null = null;
+  private hiddenPlayer = false;
   private paintedNow: IncheonNow | null = null;
   private artRequested = false;
   private dirty = true;
@@ -189,7 +192,7 @@ export class IncheonChart {
       if (id) this.cardIds.set(id, c);
     }
     this.updateControls();
-    this.fillStatic(opts.asOf);
+    this.fillStatic();
     this.neighbor = new NeighborMap(els, opts.neighbors ?? [], id => this.selectNeighbor(id), () => this.backNeighbor(), this.redrawArt);
     this.bounds = chartBounds(items, this.half, this.origin, this.neighbor.points.map(p => p.at));
     this.bind();
@@ -240,17 +243,36 @@ export class IncheonChart {
 
   /* ----- 시트가 열려 있고 이 보기가 보일 때 불러 그린다 ----- */
 
+  /** 설정·승하선 시 안 보이는 탭도 함께 지워 둔다. 다시 열 때의 위치는 다음 refresh에서 받는다. */
+  setPlayerHidden(hidden: boolean): void {
+    if (this.hiddenPlayer === hidden || !this.aligned) return;
+    this.hiddenPlayer = hidden;
+    this.pendingRecenter = false;
+    this.now = this.paintedNow = null;
+    this.paintedTrack = '';
+    this.visiblePorts = [];
+    this.dirty = true;
+    const cv = this.els.canvas;
+    cv.getContext('2d')?.clearRect(0, 0, cv.width, cv.height);
+    this.updateControls();
+    this.updateNote();
+    if (!this.sel) this.showInfo();
+  }
+
   refresh(now: IncheonNow | null): void {
     if (!this.aligned) now = null;
+    if (now) this.setPlayerHidden(!!now.hiddenPlayer);
+    const { player, level } = chartFrame(now, this.hiddenPlayer);
+    now = player;
     const old = this.paintedNow;
     let changed = old === null || now === null
       ? old !== now
       : Math.hypot(now.x - old.x, now.z - old.z) > 2 || now.walking !== old.walking || Math.abs((now.h ?? 0) - (old.h ?? 0)) > .025;
-    if (now && now.lv !== undefined && Number.isFinite(now.lv)) this.lastLv = now.lv;
+    if (level !== undefined && Number.isFinite(level)) this.lastLv = level;
     // 지형을 깔고 있는 동안에는 물 높이나 지나온 길이 달라져도 다시 그린다(그 밖에는 달라질 것이 없다)
-    if (now && this.terrainShown) {
-      if (now.lv !== undefined && levelChanged(this.paintedLv, now.lv)) changed = true;
-      if (trackSignature(now.track) !== this.paintedTrack) changed = true;
+    if (this.terrainShown) {
+      if (level !== undefined && levelChanged(this.paintedLv, level)) changed = true;
+      if (trackSignature(now?.track) !== this.paintedTrack) changed = true;
     }
     const hasNowChanged = Boolean(this.now) !== Boolean(now);
     this.now = now;
@@ -270,7 +292,7 @@ export class IncheonChart {
    * 배율은 그대로 두고, 전체 보기에 가까우면 아무것도 하지 않는다(그때는 내 표시가 보인다).
    */
   reopen(): void {
-    this.pendingRecenter = !this.neighborActive && !this.pendingNeighbor;
+    this.pendingRecenter = !this.hiddenPlayer && !this.neighborActive && !this.pendingNeighbor;
   }
 
   private applyReopen(): void {
@@ -488,7 +510,8 @@ export class IncheonChart {
     disable(this.els.fitHere, !this.aligned, INC_T.unaligned);
     disable(this.els.fitPlayer, !this.aligned || !this.now, this.aligned ? INC_T.playerMissing : INC_T.unaligned);
     // 이 바다를 인천 전체 지도에 놓을 수 없으면(연습 바다) 두 단추를 아예 감춘다(구상 08, M-3). 눌러 봐야 할 일이 없다
-    for (const button of [this.els.fitHere, this.els.fitPlayer]) if (button) button.hidden = !this.aligned;
+    this.els.fitHere.hidden = !this.aligned;
+    if (this.els.fitPlayer) this.els.fitPlayer.hidden = !this.aligned || this.hiddenPlayer;
   }
 
   zoomBy(factor: number): void {
@@ -498,7 +521,16 @@ export class IncheonChart {
 
   /* ----- 글과 목록 채우기 ----- */
 
-  private fillStatic(asOf: string | null): void {
+  private get playerHint(): string {
+    return this.aligned ? ' ' + (this.hiddenPlayer ? SEAMARK_MAP_T.localHint : INC_T.hintMe) : '';
+  }
+
+  private updateNote(): void {
+    const { asOf } = this.opts;
+    this.els.note.textContent = INC_T.note + this.playerHint + (asOf ? ' ' + CARD_T.registrySrc(asOf) : '');
+  }
+
+  private fillStatic(): void {
     const e = this.els;
     e.summary.textContent = INC_T.summary(this.items.length, decidedCount(this.items));
     const dot = (css: string, extra = ''): string => `<i style="background:${css};border-radius:50%;width:12px;height:12px;${extra}"></i>`;
@@ -511,8 +543,7 @@ export class IncheonChart {
       ...(this.items.some((i) => i.proposed) ? [`<li>${dot('transparent', 'border:1.5px dashed currentColor;box-sizing:border-box;')}${esc(INC_T.legendProposed)}</li>`] : []),
     ].join('');
     // 안내 글(hint)은 섬을 고르기 전에는 보이지 않으므로, 내 표시를 알리는 한 문장은 범례 아래 글에도 둔다
-    const me = this.aligned ? ` ${INC_T.hintMe}` : '';
-    e.note.textContent = asOf ? `${INC_T.note}${me} ${CARD_T.registrySrc(asOf)}` : `${INC_T.note}${me}`;
+    this.updateNote();
     e.listTitle.textContent = INC_T.listH(this.items.length);
     e.listNote.textContent = INC_T.listNote;
     e.list.innerHTML = listOrder(this.items)
@@ -539,7 +570,7 @@ export class IncheonChart {
       const expand = panel?.querySelector('#incSelectionExpand');
       expand?.setAttribute('aria-expanded', 'false');
       expand?.setAttribute('aria-label', MAP_T.chartUi.expandIsland);
-      this.els.info.innerHTML = `<p class="small">${esc(INC_T.hint)}${this.aligned ? ` ${esc(INC_T.hintMe)}` : ''}</p>`;
+      this.els.info.innerHTML = `<p class="small">${esc(INC_T.hint + this.playerHint)}</p>`;
       return;
     }
     const g = GRADE[it.grade];

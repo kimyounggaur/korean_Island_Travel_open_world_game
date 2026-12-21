@@ -1,7 +1,7 @@
 /**
  * 선착장 접근·계류 안내를 그린다. 판정은 세션에 맡기며, 이 UI는 배나 시계를 직접 바꾸지 않는다.
  */
-import { PIER_T as T } from './texts';
+import { PIER_T as T, SAILING_T } from './texts';
 
 export type PierReason = 'approach' | 'ready' | 'slow' | 'align' | 'shallow' | 'height' | 'blocked' | 'noPath' | 'wait' | 'locked';
 
@@ -13,6 +13,7 @@ export interface PierHudView {
   /** 정박 지점의 선체 최소 수심 및 상판과 갑판의 높이 차 */
   depth: number | null;
   gap: number | null;
+  showGap?: boolean;
   ready: boolean;
   ladder?: boolean;
   /** 계류 중에만 나타나는 실제 사다리 발 위치까지의 거리 */
@@ -96,7 +97,8 @@ export class PierHud {
     const measure = view.mode === 'walk' && Number.isFinite(view.distance)
       ? T.distance(view.distance!)
       : T.depth(pierDepthText(view.depth));
-    setText(this.metrics, measure);
+    setText(this.metrics, view.showGap && view.mode === 'boat' && view.gap !== null && Number.isFinite(view.gap)
+      ? measure + ' · ' + SAILING_T.deck(view.gap) : measure);
     this.window.hidden = !view.windowText;
     setText(this.window, view.windowText ?? '');
     this.wait.hidden = !view.canWait;

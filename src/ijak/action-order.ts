@@ -18,3 +18,13 @@ export function orderActions(input:readonly Candidate[],previous?:string):IjakAc
   return [...fixed.map(x=>x??others.shift()),...others].filter((x):x is Candidate=>!!x)
     .map(({id,target,label,disabled})=>({id,target,label,disabled}));
 }
+
+export type NavigatorId = 'doyun' | 'yeonok';
+export interface TalkCandidate { speaker: NavigatorId; distance: number }
+/** Observe the 3 / 3.8 m hysteresis of one real, visible resident. Never switch the speaker mid-dialog. */
+export function nearestNavigator(people: readonly TalkCandidate[], previous?: NavigatorId): TalkCandidate | undefined {
+  const last = people.find(p => p.speaker === previous && p.distance <= 3.8);
+  const nearest = people.filter(p => p.distance <= 3)
+    .sort((a, b) => a.distance - b.distance || a.speaker.localeCompare(b.speaker))[0];
+  return last && (!nearest || last.distance <= nearest.distance + .25) ? last : nearest;
+}

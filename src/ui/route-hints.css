@@ -1,0 +1,27 @@
+#seaMap #sailing-route {
+  clear:both; margin-block:10px; padding:10px; border:1px solid var(--chart-rule);
+  border-radius:9px; background:#f7e8c8; color:var(--chart-ink);
+}
+#seaMap #mapInfo:has(#sailing-route [aria-expanded=true]) > .chart-card-actions { position:static }
+#seaMap #sailing-route .route-controls {
+  display:flex; flex-wrap:wrap; gap:8px;
+}
+#seaMap #sailing-route .btn {
+  flex:1 1 auto; min-width:44px; min-height:44px; padding:6px 9px;
+  line-height:1.35; margin:0; font-size:calc(13px * var(--rt,1));
+  color:var(--chart-accent); border-color:var(--chart-rule); white-space:normal;
+  overflow-wrap:anywhere; word-break:keep-all; background:var(--paper-light);
+}
+#seaMap #sailing-route .btn[aria-expanded=true] { background:var(--chart-accent); color:#fff9ec }
+#seaMap #sailing-route p {
+  margin:9px 0 0; font-size:calc(14px * var(--rt,1)); line-height:1.55;
+  white-space:pre-line; overflow-wrap:anywhere; word-break:keep-all;
+}
+#seaMap #sailing-route strong { display:block; color:var(--chart-accent) }
+#seaMap #route-times:not([hidden]) { padding-top:1px; margin-top:9px; border-top:1px solid var(--chart-rule) }
+#seaMap #route-times p:first-child { font-weight:700 }
+#seaMap #sailing-route [hidden] { display:none }
+#ijak-panel .route-choices { display:grid; gap:8px }
+#ijak-panel .route-choices button { min-width:44px; white-space:normal; overflow-wrap:anywhere }
+#ijak-panel .route-answer { margin:0; padding:13px; border-inline-start:3px solid #387362; background:#ece1c8; line-height:1.65; word-break:keep-all }
+#ijak-panel .route-answer:focus-visible { outline:2px solid #8a3e1c; outline-offset:2px }

@@ -211,3 +211,14 @@ describe('문갑도 선상 체험판 검색', () => {
     expect(build(true,false,true).filter(entry=>entry.section === 'mungap-garden')).toHaveLength(4);
   });
 });
+
+it('롤북과 같은 제공 조건으로 뱃사람 수첩과 해도·계류 도움말만 색인한다', () => {
+  const entries = (available: boolean) => buildSearchIndex(registry, chart, islands, null, [], null, [], [], undefined,
+    undefined, { seamarkAvailable: available, craftAvailable: available, mooringAvailable: available, residentsAvailable: false });
+  const off = entries(false), on = entries(true);
+  for (const [query, id] of [['내 자리 짚어 보기','local-map'], ['뱃사람 수첩','discovery-stamps'], ['그냥 두기','return-boat']]) {
+    expect(searchEntries(off, query, 'rollbook')).toEqual([]);
+    expect(searchEntries(on, query, 'rollbook').map(e => e.id)).toEqual([id]);
+  }
+  expect(searchEntries(on, '매듭 배우기', 'rollbook')).toEqual([]);
+});

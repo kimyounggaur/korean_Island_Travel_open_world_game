@@ -1,0 +1,54 @@
+#seaMap #mapGuessControls[hidden],
+#seaMap #mapGuessControls button[hidden] { display: none }
+#seaMap #mapGuessControls:not([hidden]) {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 0 4px;
+  border-bottom: 1px solid var(--chart-rule);
+}
+#seaMap #mapGuessMessage {
+  color: #204b4a;
+  margin: 0;
+  font-size: calc(13px * var(--rt));
+  line-height: 1.35;
+  font-weight: 600;
+  white-space: pre-line;
+  word-break: keep-all;
+  font-variant-numeric: tabular-nums;
+}
+#seaMap #mapGuessControls > div { display: flex; flex: none; gap: 8px }
+#seaMap #mapGuessControls button {
+  font-size: calc(13px * var(--rt));
+  line-height: 1.25;
+  padding: 6px 12px;
+  word-break: keep-all;
+}
+#seaMap :is(#mapGuessStart, #mapGuessCompare) {
+  background: var(--chart-accent);
+  border-color: var(--chart-accent);
+  color: #fff8e7;
+  font-weight: 600;
+}
+#seaMap #mapCv.guessing { cursor: crosshair }
+#seaMap #mapCv.guessing:focus-visible { outline: 3px solid var(--chart-accent); outline-offset: -3px }
+#seaMap #mapHere { word-break: keep-all }
+@media(max-width: 600px) and (orientation: portrait) {
+  #seaMap #mapGuessControls:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px }
+  #seaMap #mapGuessControls button { flex: 1 1 auto; padding-inline: 5px }
+  #seaMap #mapGuessMessage { text-align: center; min-height: 2.7em; align-content: center }
+}
+@media(max-height: 480px) and (orientation: landscape) {
+  #seaMap #mapGuessControls button { padding-inline: 6px }
+  #seaMap #mapGuessMessage { font-size: calc(12px * var(--rt)) }
+}
+@media(max-width: 600px) and (orientation: portrait) {
+  html[data-big="1"] #seaMap #mapGuessControls > div {
+    display: grid;
+    grid-template-columns: 1fr auto;
+  }
+  html[data-big="1"] #seaMap :is(#mapGuessStart, #mapGuessCompare),
+  html[data-big="1"] #seaMap #mapGuessControls > div:has(#mapGuessCancel[hidden]) #mapReveal { grid-column: 1/-1 }
+}

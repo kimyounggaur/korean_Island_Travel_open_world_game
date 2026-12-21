@@ -1,0 +1,130 @@
+/* A linen page bound to the darker journal, with folded corners and ink sketches. */
+#journal .boat-page {
+  --ink-boat: #174749;
+  --pencil: #36625f;
+  --ink-red: #8d4226;
+  margin-block: 16px;
+  padding: 16px clamp(12px, 4vw, 20px) 20px;
+  color: var(--ink-boat);
+  background:
+    linear-gradient(225deg, #d9c79e 0 14px, transparent 14.5px),
+    linear-gradient(90deg, #793d2818 0 4px, transparent 4px),
+    #fff3d7;
+  box-shadow: 0 2px 0 -1px #837357, 0 5px 0 -2px #e7d5b1;
+  border-radius: 6px 2px 9px 6px;
+  overflow-wrap: anywhere;
+}
+#journal .boat-page svg, #journal .boat-jump svg {
+  flex: none;
+  width: 48px;
+  height: 36px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  stroke-width: 1.8;
+}
+#journal #jBoat {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  gap: 12px;
+  padding: 0 0 12px;
+  color: var(--ink-boat);
+  border-bottom: 3px double #36625f78;
+  font-size: calc(22px * var(--rt));
+  line-height: 1.2;
+}
+#journal #jBoat small {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--ink-red);
+  font: 700 calc(13px * var(--rt))/1.35 "IBM Plex Sans KR", sans-serif;
+}
+#journal .boat-page :is(p, li) {
+  font-size: calc(14px * var(--rt));
+  line-height: 1.65;
+  margin: 0;
+  color: var(--ink-boat);
+}
+#journal .boat-page .boat-empty { padding: 18px 4px 4px; }
+#journal .boat-page .boat-notice {
+  padding: 8px 4px;
+  border-bottom: 1px solid #8d42264d;
+  color: var(--ink-red);
+}
+#journal .boat-page details { margin-top: 8px; border-bottom: 1px solid #36625f55; }
+#journal .boat-page summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-height: 48px;
+  padding: 8px 24px 8px 2px;
+  font-size: calc(16px * var(--rt));
+  list-style: none;
+  position: relative;
+  cursor: pointer;
+}
+#journal .boat-page summary::-webkit-details-marker { display: none; }
+#journal .boat-page summary::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  position: absolute;
+  right: 6px;
+  top: calc(50% - 7px);
+  transform: rotate(45deg);
+}
+#journal .boat-page [open] summary::after { transform: translateY(4px) rotate(225deg); }
+#journal .boat-page summary span {
+  font-weight: 600;
+  font-size: calc(14px * var(--rt));
+  color: var(--ink-red);
+}
+#journal .boat-page :is(h3, summary) { scroll-margin-top: 66px; }
+#journal [role='tabpanel'] .boat-page :is(h3, summary) { scroll-margin-top: 118px; }
+#journal .boat-page :is(h3, summary):focus-visible {
+  outline: 2px solid var(--ink-red);
+  outline-offset: 2px;
+}
+#journal .boat-page ul { margin: 0 0 10px; list-style: none; padding: 0; }
+#journal .boat-page li {
+  padding-block: 6px;
+  border-bottom: 1px dashed #21545738;
+}
+#journal .boat-page li:last-child { border-bottom: none; }
+#journal .boat-page .boat-tip, #journal .boat-page .boat-sketch {
+  margin-bottom: 14px;
+  color: var(--pencil);
+}
+#journal .boat-page .boat-tip {
+  border-left: 3px solid #468283;
+  padding: 8px 10px;
+  background: #41827d0f;
+}
+#journal .boat-page .boat-tip strong { color: var(--ink-boat); margin-right: 3px; }
+#journal .boat-page .boat-sketch { display: flex; align-items: center; gap: 10px; }
+#journal .boat-jump {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  gap: 8px;
+  padding: 8px;
+  min-height: 48px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--sand);
+  font-size: calc(15px * var(--rt));
+}
+#journal .boat-jump svg { width: 32px; height: 24px; }
+#journal .boat-fresh {
+  margin-left: 6px;
+  font-weight: 600;
+  color: #ffc099;
+  font-size: calc(13px * var(--rt));
+}

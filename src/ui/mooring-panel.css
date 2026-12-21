@@ -1,0 +1,56 @@
+#mooringPanel .mh-body {
+  display:grid;gap:12px;grid-template-columns:minmax(0,1fr);align-content:center;
+  grid-template-rows:minmax(0,auto) auto;
+}
+#mooringPanel .mh-paper {
+  display:grid;gap:12px;overflow:auto;overscroll-behavior:contain;min-height:0;
+}
+#mooringPanel .mh-caption {text-align:center}
+#mooringPanel .mh-label {font-size:1.36em;letter-spacing:-.015em;line-height:1.3}
+#mooringPanel .mh-tag {font-weight:700;color:var(--mh-rust)}
+#mooringPanel .mh-tag:empty {display:none}
+#mooringPanel .mh-hint {margin:4px 0 0;font-size:.96em;color:#385755}
+#mooringPanel .mh-status {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#mooringPanel .mh-drawing {
+  position:relative;min-height:150px;height:clamp(154px,calc(30dvh - 12px),220px);
+  background:
+    linear-gradient(110deg,#fff3c955,transparent 65%),
+    repeating-linear-gradient(0deg,#a9784638 0 1px,transparent 1px 39px,#fff8d377 39px 40px),
+    repeating-linear-gradient(175deg,#b890440f 0 1px,transparent 1px 4px),#f0daac;
+  border:1px solid #c7a778;border-radius:14px;overflow:hidden;
+  touch-action:none;-webkit-touch-callout:none;cursor:grab;
+}
+#mooringPanel .mh-drawing:active {cursor:grabbing}
+#mooringPanel .mh-drawing svg {width:100%;height:100%;display:block;pointer-events:none}
+#mooringPanel .mh-hold {
+  position:absolute;bottom:6px;right:6px;font-size:.86em;font-weight:600;
+  min-width:44px;min-height:44px;display:grid;place-items:center;padding:5px 9px;
+  border:1px dashed #876438;border-radius:22px;background:#fff6dc;touch-action:none
+}
+#mooringPanel .mh-hold[hidden],#mooringPanel .mh-drawing[hidden] {display:none}
+#mooringPanel .mh-hold.holding {background:var(--mh-sea);color:white;overflow:hidden}
+#mooringPanel .mh-hold.holding::after {
+  content:"";position:absolute;bottom:3px;left:8%;width:84%;height:3px;
+  background:#ffe39a;transform-origin:left;animation:mh-wind var(--mh-hold-time,0ms) linear both
+}
+@keyframes mh-wind {from{transform:scaleX(0)} to{transform:scaleX(1)}}
+#mooringPanel .mh-actions {display:flex;gap:9px;padding:2px}
+#mooringPanel .mh-actions button {
+  flex:1;padding:9px 10px;min-height:49px;border:1px solid var(--mh-sea);
+  background:var(--mh-sea);color:#fff8e9;font-size:1.03em;line-height:1.3;
+}
+#mooringPanel .mh-actions button:is(.mh-quick,.mh-choice) {background:#fffaf0;color:var(--mh-ink)}
+#mooringPanel .mh-actions button:hover {box-shadow:inset 0 0 0 2px #d99157}
+#mooringPanel .mh-actions .mh-choice svg {display:block;width:100%;max-height:100px;margin:0 auto 4px}
+@media(orientation:landscape) {
+  #mooringPanel .mh-body {grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:8px 14px;align-content:stretch}
+  #mooringPanel .mh-paper {display:contents}
+  #mooringPanel .mh-drawing {grid-column:1;grid-row:1/3;height:100%;min-height:0}
+  #mooringPanel .mh-caption {align-self:end;max-height:100%;overflow:auto}
+  #mooringPanel .mh-actions {align-self:start;grid-column:2}
+  #mooringPanel:not([data-step="length"]) .mh-body {grid-template-rows:minmax(0,1fr) minmax(max-content,1fr)}
+  #mooringPanel[data-step="length"] .mh-body {grid-template-rows:1fr;align-items:center}
+  #mooringPanel[data-step="length"] .mh-body :is(.mh-caption,.mh-actions) {align-self:center}
+  #mooringPanel .mh-actions .mh-choice svg {max-height:min(100px,23dvh)}
+  #mooringPanel .mh-actions button {padding-inline:6px}
+}

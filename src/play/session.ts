@@ -14,7 +14,7 @@ import { FORM, advanceForm, canStart, formMix, newForm, probeAhead, type FormBea
 import { type Berth, type PierSite, type Pose, PIER, boatPoints, harborHullBlocked, maxBoatBottom, pierBoatCollision, pierContains, segmentPierBlocked } from '../world/pier-plan';
 import { type Support, walkSupport as resolveWalkSupport, supportAt } from '../world/pier-surface';
 import { promenadeContains, type PromenadePlan } from '../world/promenade';
-import { approachBerth, assessBerth, assessReturn, berthReady, nextBerthWindow, sweptBoat, type Assessment } from './berthing';
+import { approachBerth, assessBerth, assessReturn, berthReady, fiveMinuteReady, nextBerthWindow, sweptBoat, type Assessment } from './berthing';
 
 /** 배는 권역 가운데에서 한 변의 이 비율까지만 간다(작은 해도의 점선 끝도 이 값을 쓴다) */
 export const BOAT_LIMIT_FRAC = 0.47;
@@ -105,6 +105,9 @@ export const STAMP = {
   barTop: { id: 'bar-top', ...STAMP_T.barTop, tone: [523, 784] },
   roadFound: { id: 'road-found', ...STAMP_T.roadFound, tone: [587, 880] },
 } as const;
+
+/** 도장이 이미 발급된 경우에도 관찰할 수 있는 이번 걸음의 조건. */
+export const STAMP_AREA = { bar: 1, crest: 2, road: 4 } as const;
 
 /** 목섬 바닷길 도장: 권역 한 변의 이 비율 안으로 다가가야 한다(풀등은 0.32, 바닷길은 작아서 더 가까이) */
 export const ROAD_NEAR = 0.2;
@@ -604,15 +607,28 @@ export class PlaySession {
     events.tone([...s.tone], 0.16);
   }
 
-  private checkStamps(): void {
+  /** 승하선 보간이나 시간 이동 중의 조종 명령은 무시된다. */
+  get transferring(): boolean { return this.transferT > 0 || this.cfg.clock.skipping; }
+
+  /** 기존 도장과 뱃사람 수첩은 동일한 지형·거리·수위 조건을 쓴다. */
+  stampEvidence(): number {
     const { bar, road, size } = this.cfg;
-    if (this.mode === 'walk' && this.walkSupport.kind !== 'ground') return;
+    if (this.mode === 'walk' && this.walkSupport.kind !== 'ground') return 0;
+    let areas = 0;
     if (bar) {
       const d = this.barDist();
-      if (this.lv < bar.crest - 0.02 && d < size * 0.32) this.stamp(STAMP.barFound);
-      if (this.mode === 'walk' && d < WALK.crestRadius) this.stamp(STAMP.barTop);
+      if (this.lv < bar.crest - 0.02 && d < size * 0.32) areas |= STAMP_AREA.bar;
+      if (this.mode === 'walk' && d < WALK.crestRadius) areas |= STAMP_AREA.crest;
     }
-    if (road && this.lv < road.crest - 0.02 && this.roadDist() < size * ROAD_NEAR) this.stamp(STAMP.roadFound);
+    if (road && this.lv < road.crest - 0.02 && this.roadDist() < size * ROAD_NEAR) areas |= STAMP_AREA.road;
+    return areas;
+  }
+
+  private checkStamps(): void {
+    const areas = this.stampEvidence();
+    if (areas & STAMP_AREA.bar) this.stamp(STAMP.barFound);
+    if (areas & STAMP_AREA.crest) this.stamp(STAMP.barTop);
+    if (areas & STAMP_AREA.road) this.stamp(STAMP.roadFound);
   }
 
   /** 접안 후보·같은 사다리 귀환 조건. 물때 미래 예측은 별도 요청 시에만 계산한다. */
@@ -638,7 +654,7 @@ export class PlaySession {
     const p = this.cfg.pier;
     if (!p) return null;
     const a = assessBerth(p.sites, boat, water, this.cfg.heightAt, { ...this.hullOptions(), preferred });
-    return a?.action === 'land' && !this.fiveMinuteReady(a.berth, t) ? { ...a, action: null, reason: 'wait' } : a;
+    return a?.action === 'land' && !fiveMinuteReady(a.berth, this.cfg.model, t) ? { ...a, action: null, reason: 'wait' } : a;
   }
 
   /** 잔교에서 55m 안으로 들어오면 안내만 띄우며 65m에서 해제한다. 행동 범위와 독립적이다. */
@@ -647,18 +663,6 @@ export class PlaySession {
     const a = approachBerth(this.cfg.pier.sites, this.boat, this.lv, this.preferredApproach ?? undefined);
     this.preferredApproach = a?.berth ?? null;
     return a;
-  }
-
-  private fiveMinuteReady(berth: Berth, t = this.cfg.clock.t): boolean {
-    const { model } = this.cfg;
-    // 30초 간격. 수위 변화율의 상계로 두 검사 시각 사이에서도 여유를 확보한다.
-    const step = 1 / 120;
-    const pad = model.terms.reduce((v, c) => v + Math.abs(c.amp * c.speed) * Math.PI / 180, 0) * step / 2;
-    for (let i = 0; i <= 10; i++) {
-      const w = level(model, t + i * step);
-      if (!berthReady(berth, w - pad) || !berthReady(berth, w + pad)) return false;
-    }
-    return true;
   }
 
   /** 다음 유효한 분 단위 승선 구간. 매 프레임의 행동 판정에서는 호출하지 않는다. */

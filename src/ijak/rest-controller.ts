@@ -26,13 +26,15 @@ interface RestDependencies {
   tone: () => void;
   release: () => void;
   onEnd: () => void;
+  /** Capture the generation before time advances. Cancelling must not grant the experience. */
+  captureCompletion?: () => () => void;
 }
 
 export class RestController {
   private readonly panel: RestPanel;
   private current: RestSeat | null = null;
   private menu: RestMenu | null = null;
-  private running: { scene: RestScene; kind: RestKind; berth: Berth | null } | null = null;
+  private running: { onComplete?: () => void; scene: RestScene; kind: RestKind; berth: Berth | null } | null = null;
   private original: { camera: PerspectiveCamera; fov: number } | null = null;
 
   constructor(private readonly d: RestDependencies) {
@@ -124,7 +126,7 @@ export class RestController {
     }
     if (!p.trySkip(plan.target)) { this.finish(false); return; }
     this.d.release();
-    this.running = { scene: new RestScene(clock, plan), kind, berth: fresh.berth };
+    this.running = { onComplete: this.d.captureCompletion?.(), scene: new RestScene(clock, plan), kind, berth: fresh.berth };
     this.d.syncLocks();
     this.panel.frame(this.describe().direction, 0, null);
   }
@@ -184,6 +186,7 @@ export class RestController {
         return;
       }
     }
+    running.onComplete?.();
     this.d.toast(REST_T.finished[running.kind]);
     try { this.d.tone(); } catch { /* optional audio */ }
   }

@@ -1,9 +1,11 @@
 import type { Journal } from '../journal/journal';
 import type { IjakDisplay } from '../ijak/memory';
 import { availablePhotos, defaultDisplay, hasPair, makeDisplay, pairDisplay, resolveDisplay } from '../ijak/exhibit';
-import { IJAK_PANEL_T as T, LOOP_ACTION_T } from './texts';
+import { IJAK_PANEL_T as T, LOOP_ACTION_T, ROUTE_T } from './texts';
 import './ijak.css';
 
+export interface TalkOption { id: string; name: string; select: () => void }
+type IjakMode = 'music' | 'exhibit' | 'talk';
 export type IjakAction = 'music' | 'exhibit' | 'sit' | 'stand' | 'replay' | 'buoy' | 'map' | 'talk' | 'rest' | 'board';
 export interface IjakActionView { id: IjakAction; label: string; target?:string; disabled?:boolean }
 type Result = boolean | void | Promise<boolean | void>;
@@ -152,7 +154,8 @@ export class IjakPanel {
   private actionKey = '';
   private opener: HTMLElement | null = null;
   private openerAction: IjakAction | null = null;
-  private mode: 'music' | 'exhibit' | null = null;
+  private mode: IjakMode | null = null;
+  private talkBack?: () => void;
   private generation = 0;
   private busy = false;
   private saved = false;
@@ -200,7 +203,7 @@ export class IjakPanel {
   }
 
   get isOpen(): boolean { return this.dialog.open; }
-  get currentMode(): 'music' | 'exhibit' | null { return this.mode; }
+  get currentMode(): IjakMode | null { return this.mode; }
 
   setActions(actions: readonly IjakActionView[]): void {
     const sig = JSON.stringify(actions);
@@ -227,7 +230,7 @@ export class IjakPanel {
   }
   setNotice(message: string): void { this.notice.textContent = message; }
 
-  private open(mode: 'music' | 'exhibit', title: string): void {
+  private open(mode: IjakMode, title: string): void {
     if (this.isOpen) this.close(false);
     this.cancelReply();
     this.mode = mode;
@@ -252,6 +255,7 @@ export class IjakPanel {
     const opener = this.opener;
     const action = this.openerAction;
     this.mode = null;
+    this.talkBack = undefined;
     this.cancelReply();
     this.opener = null;
     this.openerAction = null;
@@ -280,6 +284,30 @@ export class IjakPanel {
       const target = opener?.isConnected && opener.getClientRects().length ? opener : fallback;
       target?.focus({preventScroll:true});
     }
+  }
+
+  /** Keep one dialog and the original opener while going from topics to an answer. */
+  showTalk(title: string, intro: string, topics: readonly TalkOption[], back?: () => void): void {
+    if (this.mode !== 'talk') this.open('talk', title);
+    this.title.textContent = title;
+    this.talkBack = back;
+    const line = el('p', topics.length ? 'ijak-intro' : 'route-answer', intro);
+    line.tabIndex = -1;
+    line.id = 'ijak-talk-line';
+    const choices = el('div', 'route-choices');
+    choices.setAttribute('role', 'group');
+    choices.setAttribute('aria-labelledby', line.id);
+    for (const topic of topics) {
+      const b = button('ijak-' + topic.id, topic.name, () => {
+        if (b.isConnected && this.mode === 'talk') topic.select();
+      });
+      choices.append(b);
+    }
+    if (back) choices.append(button('ijak-talk-back', ROUTE_T.back, () => this.talkBack?.(), 'ijak-link'));
+    this.contents.replaceChildren(line, choices);
+    this.dialog.scrollTop = 0;
+    if (topics.length) choices.querySelector('button')?.focus({preventScroll:true});
+    else line.focus({preventScroll:true});
   }
 
   openMusic({ saved = false }: {saved?: boolean} = {}): void {
@@ -335,7 +363,14 @@ export class IjakPanel {
   private onKey(e: KeyboardEvent): void {
     // 기존 방향키/단축키는 패널에서 동작하지 않는다.
     e.stopPropagation();
-    if (e.key === 'Escape') { e.preventDefault(); this.close(); return; }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (!e.repeat) {
+        if (this.talkBack) this.talkBack();
+        else this.close();
+      }
+      return;
+    }
     if (this.mode !== 'music' || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
     if (/^[1-5]$/.test(e.key)) {
       e.preventDefault();

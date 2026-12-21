@@ -37,6 +37,8 @@ export interface FlowDeps {
   soijakPoseVerified?: (sp: ObsSpot) => boolean;
   /** 지금 놀이하는 몸(배 또는 사람)의 자리 */
   who: () => { x: number; z: number };
+  /** Keep free photography at the inclusive visit boundary. */
+  buoyHint?: () => string | null;
   /** 지금 물 높이(m), 게임 시간(시), 게임 시각 'HH:MM' */
   now: () => { lv: number; t: number; clock: string };
   /** 사진을 찍어도 되는 때인가(놀이 중, 시간 건너뛰기 아님, 놓침 화면 아님, 경고 중 아님) */
@@ -51,7 +53,8 @@ export interface FlowDeps {
   onOpen: (open: boolean) => void;
   /** 60장 가득 참 확인 창이 열리고 닫힐 때 */
   onFull?: (open: boolean) => void;
-  openJournal: () => void;
+  onPairCommitted?: (id:string, generation:number) => void;
+  openJournal: (spotId:string, generation:number) => void;
 }
 
 const FULL_ASK = PHOTO_T.fullAsk;
@@ -257,7 +260,8 @@ export class PhotoFlow {
       this.d.toast(PHOTO_T.captureFail);
       return;
     }
-    await this.store({ vp: '', slot: 'free', blob, clock: n.clock, level: n.lv, t: n.t }, TEXT.album);
+    const hint=this.d.buoyHint?.();
+    await this.store({ vp: '', slot: 'free', blob, clock: n.clock, level: n.lv, t: n.t }, hint ? TEXT.album+' '+hint : TEXT.album);
   }
 
   private async snap(): Promise<void> {
@@ -320,7 +324,7 @@ export class PhotoFlow {
       if (r.status === 'cancelled') { if(this.isOpen)this.refresh(true); return false; }
       if (r.status === 'full') { this.d.toast(PHOTO_T.noRoom); return false; }
       if (this.isOpen) this.close();
-      this.after(r.pairCompleted, msg, inp, sp);
+      this.after(r.pairCompleted, msg, inp, plan.generation, sp);
       return true;
     } catch (e) {
       console.error(e);
@@ -331,17 +335,18 @@ export class PhotoFlow {
     }
   }
 
-  private after(pairCompleted: boolean, msg: string, inp: PhotoInput, sp?: ObsSpot): void {
+  private after(pairCompleted: boolean, msg: string, inp: PhotoInput, generation: number, sp?: ObsSpot): void {
     if (this.d.shutter) this.d.shutter();
     else this.d.tone([880, 1320], 0.06, 'square'); // 찰칵
     this.d.toast(msg);
     if (pairCompleted && sp) {
+      this.d.onPairCommitted?.(sp.id,generation);
       this.d.stamps.add({ id: `pair-${sp.id}`, title: `${TEXT.pairStamp} · ${sp.name}`, clock: inp.clock, level: inp.level });
       this.d.tone([523, 659, 784], 0.22);
       this.cancelPendingJournal();
       this.journalTimer = setTimeout(() => {
         this.journalTimer = null;
-        if (this.d.canShoot()) this.d.openJournal();
+        if (this.d.canShoot()) this.d.openJournal(sp.id,generation);
       }, 700);
     }
   }
@@ -368,7 +373,7 @@ export class PhotoFlow {
         return;
       }
       if (this.isOpen) this.close();
-      this.after(r.pairCompleted, pending.msg, pending.inp, pending.sp);
+      this.after(r.pairCompleted, pending.msg, pending.inp, pending.plan.generation, pending.sp);
     } catch (e) {
       console.error(e);
       this.d.toast(PHOTO_T.captureFail);

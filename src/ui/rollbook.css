@@ -39,7 +39,7 @@
 .rb-figure figcaption{font-size:calc(12.5px*var(--rt));color:#294b50;line-height:1.5;padding:8px 12px;background:#e7eee1}
 .rb-card-text{padding:14px}
 .rb-card h3{font-size:calc(21px*var(--rt));line-height:1.25;margin:0 0 8px;color:#143e48}
-.rb-card p{font-size:calc(14.5px*var(--rt));line-height:1.65;margin:0;color:#334f53;overflow-wrap:anywhere}
+.rb-card p{font-size:calc(14.5px*var(--rt));line-height:1.65;margin:0;color:#334f53;overflow-wrap:anywhere;white-space:pre-line}
 .rb-note{margin:24px 0 0;border-left:3px solid var(--rb-accent);padding:8px 10px;color:#4e615e;font-size:calc(12.5px*var(--rt));line-height:1.6;background:#efe9d8}
 .rb-result-chapter{font-size:19px;margin:24px 0 9px;color:var(--rb-text);font-weight:600}
 .rb-empty{padding:24px 0;color:var(--rb-muted)}

@@ -1,4 +1,5 @@
 import { getRollbookSections } from './rollbook-content';
+import type { SailingFeatures } from '../play/sailing-features';
 import { CARD_IDS, FACTS, GRADE, NOTES, tideNote } from './island-facts';
 import { isUnnamed, type RegistryFile } from './island-registry';
 import type { IslandsFile } from './islands';
@@ -51,9 +52,10 @@ export function buildSearchIndex(
   neighbors: readonly NeighborItem[] = [],
   mungap?: MungapSearchContext,
   village?: VillageContext,
+  sailing?: SailingFeatures,
 ): SearchEntry[] {
   const out: SearchEntry[] = [];
-  for (const s of getRollbookSections({ mungap: mungap?.enabled, land: mungap?.land })) for (const c of s.cards) {
+  for (const s of getRollbookSections({ mungap: mungap?.enabled, land: mungap?.land, sailing })) for (const c of s.cards) {
     out.push({kind:'rollbook',id:c.id,section:s.id,title:c.title,description:s.title,text:[s.title,s.summary,c.title,c.caption,c.body,c.alt].join(' ')});
   }
   const chartIds = new Set(chart.islands.map(x => x.id));

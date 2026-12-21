@@ -13,6 +13,8 @@ import { MAP_T } from './texts';
 import { chartArt, CHART_FONT } from './chart-art';
 import { strokeTrack } from './track-draw';
 import type { TrackView } from '../play/track';
+import type { SeamarkOverlay } from '../play/seamark-guess';
+import { compareView, drawSeamark } from './sea-map-seamark';
 
 import { centerOn, fitView, limitsOf, panBy, pinchView, placeLabels, resizeView, scaleBar, toPx, toWorld, zoomAt, type Bounds, type LabelReq, type View, type XZ } from './chart-view';
 export { mapBounds, mapAspect, fitView, scaleBar, type Bounds, type XZ } from './chart-view';
@@ -348,6 +350,9 @@ export class SeaMapUi {
   private v: View = { k: 1, ox: 0, oz: 0 };
   private css = { w: 0, h: 0 };
   private lastNow: MapNow | null = null;
+  private level = 0;
+  private seamark: SeamarkOverlay | null = null;
+  private comparePending = false;
   private records: SeaRecordState = {};
   private selection: SeaSelection | null = null;
   private focusPending: XZ | null = null;
@@ -366,6 +371,8 @@ export class SeaMapUi {
 
   onPlacePin?: (point: XZ | null) => void;
   onCancelPlace?: () => void;
+  onPlaceGuess?: (point: XZ | null) => void;
+  onCancelGuess?: () => void;
   onSelect?: (selection: SeaSelection | null) => void;
   onCandidates?: (choices: readonly SeaSelection[]) => void;
 
@@ -391,7 +398,26 @@ export class SeaMapUi {
   cellAt(x: number, z: number): Cell | undefined {
     if (!inBounds(this.spec.terrainBounds ?? this.spec.bounds, x, z)) return undefined;
     const h = this.heightAt(x, z);
-    return Number.isFinite(h) ? cellOf(h, this.lastNow?.lv ?? 0) : undefined;
+    return Number.isFinite(h) ? cellOf(h, this.level) : undefined;
+  }
+
+  setSeamark(overlay: SeamarkOverlay | null, focusResult = false): void {
+    if (!!overlay !== !!this.seamark) {
+      this.lastNow = null;
+      this.focusPending = null;
+      this.hits = [];
+      this.portsDrawn = [];
+      const cv = this.canvas;
+      cv.getContext?.('2d')?.clearRect(0, 0, cv.width, cv.height);
+    }
+    this.seamark = overlay;
+    this.comparePending = !!(focusResult && overlay?.candidate && overlay.confirmed);
+    if (this.comparePending) {
+      this.focusPending = null;
+      this.fitPending = false;
+    } else if (focusResult && overlay?.confirmed) this.fitHereView();
+    else if (overlay && !overlay.confirmed && !overlay.picking) this.fitAllView();
+    this.schedule();
   }
 
   setAnnotations(hints: readonly MapHint[], pins: readonly MapPin[]): void {
@@ -486,8 +512,9 @@ export class SeaMapUi {
   }
 
   fitHereView(): void {
-    if (!this.lastNow) return;
-    this.focusPending = [this.lastNow.x, this.lastNow.z];
+    const here = this.seamark ? this.seamark.confirmed : this.lastNow;
+    if (!here) return;
+    this.focusPending = [here.x, here.z];
     this.fitPending = false;
     this.applyPendingFocus();
     this.cancelInteractions();
@@ -519,7 +546,7 @@ export class SeaMapUi {
     this.schedule();
   }
 
-  cancelPointer(): void { this.cancelInteractions(); this.onCancelPlace?.(); }
+  cancelPointer(): void { this.cancelInteractions(); this.onCancelPlace?.(); this.onCancelGuess?.(); }
 
   private bind(): void {
     const cv = this.canvas;
@@ -591,7 +618,7 @@ export class SeaMapUi {
       else if (e.key === '+' || e.key === '=') this.zoomBy(STEP);
       else if (e.key === '-') this.zoomBy(1 / STEP);
       else if (e.key === '0') this.fitAllView();
-      else if (e.key === 'Enter' && this.onPlacePin) this.click(w / 2, h / 2);
+      else if (e.key === 'Enter' && (this.onPlacePin || this.onPlaceGuess)) this.click(w / 2, h / 2);
       else return;
       e.preventDefault();
       e.stopPropagation();
@@ -605,9 +632,10 @@ export class SeaMapUi {
 
   private click(x: number, y: number): void {
     if (!(x >= 0 && x < this.css.w && y >= 0 && y < this.css.h)) return;
-    if (this.onPlacePin) {
+    const place = this.onPlacePin ?? this.onPlaceGuess;
+    if (place) {
       const point = toWorld(this.v, x, y);
-      this.onPlacePin(this.cellAt(...point) === undefined ? null : point);
+      place(this.cellAt(...point) === undefined ? null : point);
       return;
     }
     const choices = chartChoices(this.hits, x, y);
@@ -617,7 +645,9 @@ export class SeaMapUi {
   }
 
   /** 실제 래퍼 공간과 CSS px 좌표를 사용한다. 숨은 지도는 캐시만 보존한다. */
-  render(now: MapNow | null): void {
+  render(now: MapNow | null, lv = now?.lv ?? this.level): void {
+    if (this.seamark) now = null;
+    this.level = lv;
     this.lastNow = now;
     const cv = this.canvas, root = cv.parentElement;
     const w = Math.floor(root?.clientWidth ?? cv.clientWidth);
@@ -642,9 +672,12 @@ export class SeaMapUi {
     }
     if (this.fitPending) { this.v = fitView(this.spec.bounds, w, h); this.fitPending = false; }
     this.applyPendingFocus();
+    if (this.comparePending && this.seamark?.confirmed && this.seamark.candidate) {
+      this.v = compareView(this.seamark.confirmed, this.seamark.candidate, this.panBounds, w, h, this.lim);
+      this.comparePending = false;
+    }
     const ctx = cv.getContext('2d');
     if (!ctx) return;
-    const lv = now?.lv ?? 0;
     const moving = this.ptrs.size > 0 || this.wheelActive;
     const key = `${w}x${h}@${this.v.k},${this.v.ox},${this.v.oz}`;
     if (!this.baseKey || !this.heights || (key !== this.baseKey && !moving)) this.sampleBase(w, h, key);
@@ -1021,6 +1054,7 @@ export class SeaMapUi {
     ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = `600 12px ${FONT}`;
     ctx.strokeStyle = C.halo; ctx.lineWidth = 3; ctx.strokeText(MAP_T.scale(sb.m), bx, by - 13);
     ctx.fillStyle = C.ink; ctx.fillText(MAP_T.scale(sb.m), bx, by - 13);
+    if (this.seamark) drawSeamark(ctx, this.seamark, w, h, P);
   }
 }
 

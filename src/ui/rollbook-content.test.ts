@@ -127,3 +127,34 @@ describe('문갑도 롤북 검증 범위', () => {
     expect(new Set([...ROLLBOOK_SECTIONS, MUNGAP_ROLLBOOK_SECTION].flatMap(s=>s.cards.map(c=>c.id))).size).toBe(ROLLBOOK_SECTIONS.flatMap(s=>s.cards).length + MUNGAP_ROLLBOOK_SECTION.cards.length);
   });
 });
+
+describe('항해 놀이 롤북의 기능 조합', () => {
+  it.each([0,1,2,3,4,5,6,7])('제공하는 조작만 기존 삽화에 안내한다 (조합 %i)', mode => {
+    const sailing = {
+      seamarkAvailable: !!(mode & 4), craftAvailable: !!(mode & 2),
+      mooringAvailable: !!(mode & 1), residentsAvailable: true,
+    };
+    const cards = getRollbookSections({ sailing }).flatMap(s => s.cards);
+    const original = getRollbookSections().flatMap(s => s.cards);
+    const body = (id: string) => cards.find(c => c.id === id)!.body;
+    expect(cards.map(c => c.image)).toEqual(original.map(c => c.image));
+    for (const text of ['물표 보고 가기','나침반','내 자리 짚어 보기','맞춰 보기','들은 길','길 묻기']) {
+      expect(body('local-map').includes(text)).toBe(sailing.seamarkAvailable);
+    }
+    expect(body('incheon-map').includes('내 자리 보기')).toBe(sailing.seamarkAvailable);
+    for (const text of ['손으로 배 매기','그냥 두기','매듭 배우기','게임 속 매듭 놀이']) {
+      expect(body('return-boat').includes(text)).toBe(sailing.mooringAvailable);
+    }
+    expect(body('return-boat')).toContain('같은 사다리');
+    expect(body('discovery-stamps').includes('뱃사람 수첩')).toBe(sailing.craftAvailable);
+    expect(original.map(c => c.body).join(' ')).not.toMatch(/길 묻기|뱃사람 수첩|손으로 배 매기/);
+  });
+
+  it('주민이 없으면 길 설명을 안내하고 주민에게 묻거나 매듭 배우는 일은 안내하지 않는다', () => {
+    const sailing = { seamarkAvailable: true, craftAvailable: true, mooringAvailable: true, residentsAvailable: false };
+    const text = getRollbookSections({ sailing }).flatMap(s => s.cards).map(c => c.body).join(' ');
+    expect(text).toContain('[길 설명]');
+    expect(text).not.toMatch(/길 묻기|들은 길|매듭 배우기/);
+    expect(text).toContain('[손으로 배 매기]');
+  });
+});
