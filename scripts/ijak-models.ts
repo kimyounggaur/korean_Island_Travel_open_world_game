@@ -20,7 +20,9 @@ const target=process.argv[2];
 if(target&&!IJAK_ACCENTS.some(id=>id===target))throw new Error('Unknown accent '+target);
 for(const id of IJAK_ACCENTS){
   if(target&&id!==target)continue;
-  const root=new THREE.Group(),mat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.87});
+  const root=new THREE.Group(),mat=id==='ijak_bicycle'
+    ? new THREE.MeshStandardMaterial({name:'A008_VertexColor_Matte',vertexColors:true,roughness:.78,metalness:0,side:THREE.DoubleSide})
+    : new THREE.MeshStandardMaterial({vertexColors:true,roughness:.87});
   root.name=id;
   const triangles:number[]=[];
   for(let i=0;i<3;i++){

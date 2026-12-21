@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { makeGameBicycle } from './ijak-bicycle.mjs';
 import type { IjakLayout, IjakPoint, IjakZone } from '../ijak/layout';
 import type { ShelterSpec } from '../world/harbor-plan';
 import { RESIDENTS, residentPose, type Placements, type ResidentId, type ResidentPose, type ResidentLook } from '../ijak/residents';
@@ -92,23 +93,6 @@ function pot(s:Sculpt,x:number,y:number,z:number,seed:number):void {
     s.sphere(.066,.045,.066,x+Math.sin(a)*k,y+height+.09,z+Math.cos(a)*k,i%2?0x839aca:0xebc2cf,8);
   }
 }
-function bicycle(s:Sculpt,x:number,y:number,z:number):void {
-  for(const offset of [-.54,.54]) {
-    s.put(new THREE.TorusGeometry(.32,.035,6,22),COLOR.iron,x+offset,y+.32,z);
-    s.put(new THREE.TorusGeometry(.26,.014,5,18),0xc7c9bc,x+offset,y+.32,z);
-    for(let i=0;i<6;i++) {
-      const a=i*Math.PI/3;
-      s.beam(vec(x+offset,y+.32,z),vec(x+offset+Math.sin(a)*.26,y+.32+Math.cos(a)*.26,z),.009,0xb4b8b3);
-    }
-  }
-  const a=vec(x-.54,y+.32,z),b=vec(x+.54,y+.32,z),c=vec(x-.27,y+.79,z),d=vec(x+.37,y+.82,z),e=vec(x+.03,y+.36,z);
-  for(const [p,q] of [[a,c],[a,e],[c,d],[c,e],[d,e],[d,b]]) s.beam(p,q,.035,COLOR.red);
-  s.beam(d,vec(x+.35,y+.99,z),.026,COLOR.iron);
-  s.tube(.026,.36,x+.35,y+.99,z,COLOR.iron,Math.PI/2);
-  s.box(.22,.055,.135,x-.28,y+.83,z,COLOR.wood,.025);
-  s.box(.28,.20,.25,x+.43,y+.76,z-.01,0xc7a66f,.025);
-  s.tube(.02,.33,x+.10,y+.16,z+.13,COLOR.iron,0,0,-.28);
-}
 /** 대이작의 높은 받침 바깥으로 기둥을 내리지 않고 본체 양쪽에 붙이는 차양.
  *  A002와 같은 바닥 원점. 경사 지붕 위쪽에는 별도 덮개를 만들지 않는다. */
 function shelterAwning(s:Sculpt,detail:number):void {
@@ -184,19 +168,8 @@ export const IJAK_ACCENTS:readonly IjakAccentId[]=['ijak_bicycle','ijak_awning',
  */
 export function buildIjakAccent(id:IjakAccentId,detail:number,mat:THREE.Material):THREE.Mesh {
   const s=new Sculpt();
-  if(id==='ijak_bicycle'){
-    if(detail===0)bicycle(s,0,0,0);
-    else {
-      for(const x of [-.54,.54]){
-        s.put(new THREE.TorusGeometry(.32,.047,4,detail===1?10:6),COLOR.iron,x,.32,0);
-        if(detail===1)s.put(new THREE.TorusGeometry(.24,.018,4,10),0xb8bcb4,x,.32,0);
-      }
-      const a=vec(-.54,.32,0),b=vec(.54,.32,0),c=vec(-.27,.79,0),d=vec(.37,.82,0),e=vec(.03,.36,0);
-      for(const [p,q] of [[a,c],[a,e],[c,d],[c,e],[d,e],[d,b]])s.beam(p,q,.041,COLOR.red);
-      s.box(.22,.05,.12,-.28,.83,0,COLOR.wood);
-      if(detail===1)s.box(.28,.20,.25,.43,.76,0,0xc7a66f);
-    }
-  }else if(id==='ijak_awning'){
+  if(id==='ijak_bicycle') return makeGameBicycle(detail,mat);
+  if(id==='ijak_awning'){
     shelterAwning(s,detail);
   }else{
     for(const x of [-.76,.76])for(const z of [-.27,.27])s.box(.09,.75,.09,x,.375,z,COLOR.wood,detail===0?.012:0);
@@ -357,9 +330,11 @@ interface Chunk {group:THREE.Object3D; near:THREE.Vector3; range:number;}
 export class IjakScene {
   readonly group = new THREE.Group();
   private readonly base = new THREE.MeshStandardMaterial({vertexColors:true,roughness:.87});
+  private readonly bicycleMaterial = new THREE.MeshStandardMaterial({name:'A008_VertexColor_Matte',vertexColors:true,roughness:.78,metalness:0,side:THREE.DoubleSide});
   private readonly chunks:Chunk[]=[];
   private readonly accents:AccentInstance[]=[];
   private readonly requests=new Map<IjakAccentId,Promise<THREE.Object3D|null>>();
+  private readonly accentCamera = new THREE.Vector3();
   private readonly abort=new AbortController();
   private readonly exhibit:ExhibitSlot[]=[];
   private readonly residents:ResidentModel[]=[];
@@ -410,7 +385,7 @@ export class IjakScene {
 
   constructor(private readonly layout:IjakLayout, private readonly ground:Ground, shelter?:ShelterSpec, private readonly features:{walks?:boolean;music?:boolean;residents?:boolean;exhibit?:boolean;ambience?:boolean;villageAsks?:boolean}={}) {
     this.group.name='daeijak-remaster';
-    this.disposables.add(this.base);this.disposables.add(this.warm);
+    this.disposables.add(this.base);this.disposables.add(this.bicycleMaterial);this.disposables.add(this.warm);
     if(features.walks!==false) for(const route of layout.routes) this.makePath(route);
     for(const zone of Object.values(layout.zones)) if(zone && (features.walks!==false || zone.id==='plaza' || zone.id==='music')) this.makeZone(zone);
     if(shelter) {
@@ -441,7 +416,17 @@ export class IjakScene {
 
   private addAccent(group:THREE.Group,id:IjakAccentId,x:number,y:number,z:number):void {
     const root=new THREE.Group();root.position.set(x,y,z);group.add(root);
-    const fallback=buildIjakAccent(id,0,this.base);root.add(fallback);
+    root.name='accent-'+id;
+    if(id==='ijak_bicycle'){
+      // The model already leans towards its prop. Align its ground plane to the
+      // local surface once for both the fallback and the downloaded LODs.
+      const gx=(mappedGround(group,this.ground,x+.54,z)-mappedGround(group,this.ground,x-.54,z))/1.08;
+      const gz=(mappedGround(group,this.ground,x,z+.18)-mappedGround(group,this.ground,x,z-.18))/.36;
+      const X=vec(1,gx,0).normalize(),Y=vec(-gx,1,-gz).normalize();
+      const Z=new THREE.Vector3().crossVectors(X,Y).normalize();
+      root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X,Y,Z));
+    }
+    const fallback=buildIjakAccent(id,0,id==='ijak_bicycle'?this.bicycleMaterial:this.base);root.add(fallback);
     this.accents.push({id,root,fallback,detail:-1});
   }
   private requestAccent(id:IjakAccentId):Promise<THREE.Object3D|null> {
@@ -464,14 +449,17 @@ export class IjakScene {
     return p;
   }
   private updateAccents(camera:THREE.Vector3):void {
+    this.accentCamera.copy(camera);
     for(const accent of this.accents){
       const distance=accent.root.getWorldPosition(vec(0,0,0)).distanceTo(camera);
       if(!accent.loaded&&distance<100&&!this.requests.has(accent.id)){
         void this.requestAccent(accent.id).then(model=>{
           if(!model||this.dead)return;
           for(const a of this.accents)if(a.id===accent.id){
-            a.loaded=model.clone(true);a.root.add(a.loaded);a.fallback.visible=false;a.detail=-1;
-            for(let i=0;i<3;i++){const node=a.loaded.getObjectByName('LOD'+i);if(node)node.visible=i===0;}
+            a.loaded=model.clone(true);a.root.add(a.loaded);a.fallback.visible=false;
+            const d=a.root.getWorldPosition(vec(0,0,0)).distanceTo(this.accentCamera);
+            a.detail=d<35?0:d<100?1:2;
+            for(let i=0;i<3;i++){const node=a.loaded.getObjectByName('LOD'+i);if(node)node.visible=i===a.detail;}
           }
         });
       }
