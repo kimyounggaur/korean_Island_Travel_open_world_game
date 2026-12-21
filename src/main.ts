@@ -1,3 +1,4 @@
+import { DEOKJEOK_COPY } from "./ui/deokjeok-controller-copy";
 import { IJAK_CORE_T } from './ui/texts';
 import './styles.css';
 import './ui/neighbor.css';
@@ -52,6 +53,7 @@ import { PlayHud } from './ui/play-hud';
 import { PierHud } from './ui/pier-hud';
 import { Guide, guideTextOf } from './play/guide';
 import { DEFAULT_REGION, pickTidePlaces, regionForTerrain } from './data/regions';
+import { DJ_TEST_PIER_ID, TRAVEL_IDS, TRAVEL_NAMES, TRAVEL_STORAGE, decodeTravelState, departureAllowed, prepareArrival, withDeokjeokTestPier, testWalkBounds, verifyArrival, tideEnvelope, departureWait, type TravelRegion, type TravelState } from './play/region-travel';
 import { MapSheet, buildMapSpec, MAPT } from './ui/map-sheet';
 import { IncheonChart } from './ui/incheon-chart';
 import { buildItems } from './ui/incheon-view';
@@ -74,6 +76,10 @@ import type { SoijakController } from './soijak/controller';
 import type { SoijakScene } from './render/soijak-scene';
 import { SOIJAK_FEATURES } from './data/soijak-content';
 import { islandWeather, weatherFog } from './ijak/ambience';
+import type { DeokjeokController } from './deokjeok/controller';
+import type { DeokjeokLayout } from './deokjeok/layout';
+import type { BoatDecoration } from './render/boat-decoration';
+import { activeFlag } from './deokjeok/memory';
 import { SOIJAK_MAIN_T } from './ui/texts';
 
 
@@ -91,6 +97,12 @@ const model: TideModel = tideFile?.model ?? PROTOTYPE_MODEL;
  */
 const terrainName = new URLSearchParams(location.search).get('terrain') ?? DEFAULT_REGION.terrain;
 const region = regionForTerrain(terrainName);
+const DEOKJEOK_TEST_ENABLED = (import.meta.env.DEV || import.meta.env.VITE_DEOKJEOK_TEST === '1')
+  && new URLSearchParams(location.search).get('deokjeok') !== '0';
+let travelState: TravelState | null = null;
+try { travelState = decodeTravelState(sessionStorage.getItem(TRAVEL_STORAGE), terrainName); } catch { /* private browser */ }
+let travelBusy = false;
+let travelSerial = 0;
 // Island activities are scoped to this region; the old world remains available by build switch.
 const IJAK_ENABLED = region?.id === 'ijak' && import.meta.env.VITE_IJAK_REMASTER !== '0' &&
   !(import.meta.env.DEV && new URLSearchParams(location.search).get('ijak') === '0');
@@ -102,6 +114,10 @@ const ijakFeatures: IjakFeatures = {
   ambience: import.meta.env.VITE_IJAK_AMBIENCE !== '0',
 };
 let ijak: IjakController | undefined;
+let deokjeok: DeokjeokController | undefined;
+let boatDecoration: BoatDecoration | undefined;
+let waitArrivalButton: HTMLButtonElement | undefined;
+let worldLimit = 0;
 let soijak: SoijakController | undefined;
 let soijakSurface: (x:number,z:number)=>number|null = ()=>null;
 /**
@@ -111,12 +127,12 @@ let soijakSurface: (x:number,z:number)=>number|null = ()=>null;
  */
 const START_SHIFT_H = region?.startShiftH ?? 0;
 const START = (tideFile?.start ?? 1.13) + START_SHIFT_H;
-const clock = new GameClock(START, 60, tideFile?.clockOffset ?? 7 - 1.13);
+const clock = new GameClock(travelState?.t ?? START, travelState?.comp ?? 60, travelState?.clockOffset ?? tideFile?.clockOffset ?? 7 - 1.13);
 /** 설정(시간 압축·소리·흔들림 줄이기·성능 보기·글자 크게)은 이 기기 안에만 저장된다. 소리는 첫 누름 뒤에 켠다. */
 const settings = new SettingsStore(deviceStore());
 const audio = new GameAudio(settings.value.sound);
 let osReduceMotion = false;
-clock.comp = settings.value.comp;
+clock.comp = travelState?.comp ?? settings.value.comp;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 // 롤북은 3D 렌더러 초기화 전에도 열 수 있는 독립적인 도움말이다.
@@ -130,7 +146,7 @@ search.onSelect = (item) => {
 };
 const canvas = $<HTMLCanvasElement>('view');
 const sea = new SeaScene(canvas);
-const card = new TideCard(model, { crest: -2.0 });
+const card = new TideCard(model, { crest: terrainName === 'deokjeok' ? null : -2.0 });
 const labels = new IslandLabels($('labels'));
 const toaster = new Toaster($('toast'));
 const stamps = new StampBook();
@@ -235,7 +251,7 @@ let heightAtFn: (x: number, z: number) => number = () => 0;
 let shelterNearFn: (x: number, z: number, r: number) => { id: string } | null = () => null;
 let high = false;
 let simT = 0;
-let started = false;
+let started = travelState !== null;
 let showPerf = settings.value.perf;
 let uiT = 0;
 /** 성능 보기용 fps 세기. 게임 쪽 dt는 0.05초로 잘라 쓰므로 실제로 흐른 시간을 따로 넣는다 */
@@ -274,7 +290,7 @@ function closeSheets(): void {
   chartReturnFocus = null;
 }
 function openSheet(id: string): void {
-  ijak?.cancel(); soijak?.cancel();
+  ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel();
   photo?.cancelPendingJournal();
   const active = document.activeElement as HTMLElement | null;
   const fromChart = $('seaMap').classList.contains('open');
@@ -478,7 +494,7 @@ function toggleMap(): void {
 function resetGuide(): void {
   guide.reset();
   guideT = 0;
-  if (stamps.all().length > 0) {
+  if (stamps.all().length > 0 && region?.id !== 'deokjeok') {
     guide.mark('drive');
     guide.mark('tideline');
   }
@@ -488,6 +504,13 @@ function resetGuide(): void {
 function syncGuide(): void {
   const p = play;
   if (!started || !p || !photo || !journal) return;
+  if (region?.id === 'deokjeok') {
+    const busy = travelBusy || photo.isOpen || p.missedOpen || p.warnOn || clock.skipping || !!document.querySelector('.sheet.open');
+    const id = !guide.has('drive') && guideT >= 1 ? 'drive'
+      : DEOKJEOK_TEST_ENABLED && !guide.has('next') && p.mode === 'walk' ? 'next' : null;
+    if (!busy && id && toaster.showIfIdle(guideTextOf(region.guide,id).msg, 5)) guide.mark(id);
+    return;
+  }
   const spot = obsSpots[0]?.id;
   const pr = spot ? journal.pair(spot) : { low: null, high: null };
   const busy = photo.isOpen || p.missedOpen || p.warnOn || clock.skipping || !!document.querySelector('.sheet.open') || $('start').classList.contains('on');
@@ -547,7 +570,7 @@ function tone(freqs: number[], dur?: number, type?: 'sine' | 'square' | 'triangl
 function resetPlay(): void {
   if (!play) return;
   clearNeighborReading();
-  ijak?.reset(); soijak?.reset();
+  ijak?.reset(); deokjeok?.reset(); soijak?.reset();
   leverNotice.reset();
   input.resetRun();
   if (settings.value.lever) input.releaseAll();
@@ -577,9 +600,9 @@ function syncLocks(): void {
   input.sheetOpen = !!document.querySelector('.sheet.open');
   if (!play) return;
   const full = !!photo?.fullAsking;
-  play.uiLock = full || !!photo?.isOpen || input.sheetOpen || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!soijak?.isOpen;
+  play.uiLock = travelBusy || full || !!photo?.isOpen || input.sheetOpen || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!deokjeok?.isOpen || !!soijak?.isOpen;
   if (play.uiLock) { activePierTarget = null; pierHud.render(null); }
-  input.locked = play.missedOpen || full || !started || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!soijak?.isOpen;
+  input.locked = travelBusy || play.missedOpen || full || !started || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!deokjeok?.isOpen || !!soijak?.isOpen;
   // 사진기에서는 F·Escape와 둘러보기를 유지하고 달리기 입력만 별도로 막는다.
   input.runBlocked = play.uiLock || clock.skipping || neighborReading();
   syncRun();
@@ -709,10 +732,11 @@ function syncButtons(): void {
 }
 
 function doAct(): void {
-  if (!started || !play || photo?.isOpen || neighborReading() || soijak?.isOpen || input.locked || input.sheetOpen) return;
+  if (!started || !play || travelBusy || deokjeok?.isOpen || photo?.isOpen || neighborReading() || soijak?.isOpen || input.locked || input.sheetOpen) return;
   const beforeBerth = play.mooring?.berth ?? null;
   const k = play.doAct();
   ijak?.act(k, beforeBerth, play.mooring?.berth.pierId ?? null);
+  deokjeok?.act(k,beforeBerth,play.mooring?.berth.pierId ?? null);
   soijak?.act(k, beforeBerth, play.mooring?.berth.pierId ?? null, play.at);
   if (k) {
     if (settings.value.lever) input.releaseAll();
@@ -786,10 +810,60 @@ function skipTo(kind: 'low' | 'high'): void {
   syncButtons();
 }
 
+/** Explicit, cancelable travel staging. Current document is untouched until target preflight and journal flush pass. */
+async function travelTo(target:TravelRegion):Promise<void> {
+  if (!started || !play || !journal || travelBusy || photo?.isOpen || rollbook.isOpen || search.isOpen || neighborReading()) return;
+  const source=region?.id;
+  if(source!=='ijak' && source!=='deokjeok') { toaster.show(DEOKJEOK_COPY.main_01);return; }
+  const denied=departureAllowed(play,clock.skipping);
+  if(denied){toaster.show(denied,5);return;}
+  if(!journal.ijakPersistent){toaster.show(DEOKJEOK_COPY.main_02,6);return;}
+  const dialog=document.createElement('dialog');
+  dialog.className='card pad';
+  dialog.style.maxWidth='min(420px, 90vw)';
+  const title=document.createElement('h2');
+  title.textContent=TRAVEL_NAMES[target]+DEOKJEOK_COPY.main_03;
+  const msg=document.createElement('p');
+  msg.textContent=DEOKJEOK_COPY.main_04;
+  const panel=document.createElement('div');panel.className='two';
+  const cancel=document.createElement('button');cancel.className='btn';cancel.textContent=DEOKJEOK_COPY.main_05;
+  const go=document.createElement('button');go.className='btn';go.textContent=DEOKJEOK_COPY.main_06;
+  panel.append(cancel,go);dialog.append(title,msg,panel);document.body.append(dialog);
+  const oldFocus=document.activeElement as HTMLElement|null;
+  deokjeok?.cancel();
+  travelBusy=true;syncLocks();input.releaseAll();neutralLeverIfNeeded();
+  const serial=++travelSerial;
+  const finish=()=>{travelSerial++;travelBusy=false;dialog.close();dialog.remove();input.releaseAll();neutralLeverIfNeeded();syncLocks();oldFocus?.focus({preventScroll:true});};
+  cancel.addEventListener('click',finish);
+  dialog.addEventListener('cancel',e=>{e.preventDefault();finish();});
+  go.addEventListener('click',async()=>{
+    if(go.disabled||serial!==travelSerial||!play||!journal)return;
+    go.disabled=true;msg.textContent=DEOKJEOK_COPY.main_07;
+    const departure=clock.t,sourcePose={x:play.boat.x,z:play.boat.z,h:play.boat.h};
+    try{
+      const checked=await prepareArrival(`${import.meta.env.BASE_URL}terrain/${target}`,target,model,departure+.5,DEOKJEOK_TEST_ENABLED);
+      if(serial!==travelSerial)return;
+      if(!(await journal.flushForTravel())||!journal.ijakPersistent)throw new Error(DEOKJEOK_COPY.main_08);
+      if(serial!==travelSerial)return;
+      const handoff:TravelState={schema:1,target,source,sourcePose,sourceTime:departure,pose:checked.pose,t:departure+.5,comp:clock.comp,clockOffset:clock.clockOffset,test:DEOKJEOK_TEST_ENABLED,formWasSpeedboat:play.form.p===1};
+      sessionStorage.setItem(TRAVEL_STORAGE,JSON.stringify(handoff));
+      const url=new URL(location.href);url.searchParams.set('terrain',target);
+      location.replace(url.href);
+    }catch(e){
+      if(serial!==travelSerial)return;
+      try{sessionStorage.removeItem(TRAVEL_STORAGE)}catch{}
+      msg.textContent=DEOKJEOK_COPY.main_09;
+      go.textContent=DEOKJEOK_COPY.main_10;go.disabled=false;
+      console.warn(DEOKJEOK_COPY.main_11,e);
+    }
+  });
+  dialog.showModal();go.focus();
+}
+
 function wireUi(): void {
   $('keys').textContent = FORM_ENABLED ? `${HUD_T.keys} · ${FORM_T.key}` : HUD_T.keys;
   search.beforeOpen = () => {
-    ijak?.cancel(); soijak?.cancel();
+    ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel();
     photo?.cancelPendingJournal(); photo?.close();
     // 지도에서 연 검색은 기존 지도 탭과 시야를 보존한다. dialog가 게임 입력을 차단하고 취소 시 포커스를 되돌린다.
     if (!$('seaMap').classList.contains('open') && !journalUi?.neighborActive) closeSheets();
@@ -850,7 +924,7 @@ function wireUi(): void {
     if (play?.recoverPier()) {
       input.resetRun();
       syncLocks();
-      ijak?.reset(); soijak?.reset();
+      ijak?.reset(); deokjeok?.reset(); soijak?.reset();
       trails.clear(); track.cut(); input.camYaw = 0;
       lookSeen = input.lookMoves;
       camFollow.reset(play.pl.yaw);
@@ -864,7 +938,7 @@ function wireUi(): void {
     openSheet('seaMap'); mapTabs.show('sea'); refreshMap();
     mapSheet.select('pier', id, true);
   };
-  rollbook.beforeOpen = () => { ijak?.cancel(); soijak?.cancel(); photo?.cancelPendingJournal(); closeSheets(); };
+  rollbook.beforeOpen = () => { ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel(); photo?.cancelPendingJournal(); closeSheets(); };
   rollbook.onChange = syncLocks;
   $('go').addEventListener('click', () => {
     started = true;
@@ -937,7 +1011,8 @@ function wireUi(): void {
   onFirstGesture(window, () => audio.unlock(), () => audio.settled);
   document.addEventListener('visibilitychange', () => {
     audio.setHidden(document.hidden);
-    if (document.hidden) { ijak?.cancel(); soijak?.cancel(); }
+    if (document.hidden) { ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel(); }
+    else void journal?.refreshDeokjeok();
     if (document.hidden) input.releaseAll();
     syncRun();
     if (document.hidden && neighborReading()) {
@@ -946,6 +1021,7 @@ function wireUi(): void {
     }
     syncHelm();
   });
+  window.addEventListener('blur',()=>{deokjeok?.pause();input.releaseAll();});
   const rm = watchReducedMotion(window, (r) => {
     osReduceMotion = r;
     applySettings();
@@ -969,7 +1045,7 @@ function wireUi(): void {
     if (neighborReading()) return;
     if (settings.value.lever) input.releaseAll();
     neutralLeverIfNeeded();
-    ijak?.reset(); soijak?.reset();
+    ijak?.reset(); deokjeok?.reset(); soijak?.reset();
     play?.restartFromBoat();
     if (play?.mode === 'boat') input.resetRun();
     syncLocks();
@@ -989,6 +1065,7 @@ function wireUi(): void {
     card: toggleCard,
     map: toggleMap,
     escape: () => {
+      if (deokjeok?.isOpen) { deokjeok.escape(); return; }
       if (soijak?.isOpen) { soijak.panel.escape(); return; }
       if (soijak?.isTelescope || soijak?.isResting) { soijak.leaveView(); return; }
       if (ijak?.isOpen) { ijak.cancel(); return; }
@@ -1041,6 +1118,7 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
     });
     track.record(p.at.x, p.at.z);
     ijak?.tick(p, dt, Math.hypot(p.at.x-at0.x,p.at.z-at0.z)>1e-5, Math.hypot(command.x,command.y)>1e-5);
+    deokjeok?.tick(p,dt,Math.hypot(p.at.x-at0.x,p.at.z-at0.z)>1e-5,Math.hypot(command.x,command.y)>1e-5);
     soijak?.tick(p, dt, rawDt, Math.hypot(p.at.x-at0.x,p.at.z-at0.z)>1e-5, Math.hypot(command.x,command.y)>1e-5);
     if (p.formEnabled && p.form.dir !== wasDir) syncButtons();
   }
@@ -1108,10 +1186,19 @@ function syncWaves(): void {
   audio.setWave(Math.min(1,waveGain(shoreDistance(play.depthAt, at.x, at.z), started)*wind));
 }
 
+function arrivalWindow():[number,number]|null {
+  const p=play;
+  if(!p||region?.id!=='deokjeok'||!DEOKJEOK_TEST_ENABLED||!started||p.mode!=='boat'||p.uiLock||p.warnOn||p.missedOpen||p.boat.grounded||p.boat.push||clock.skipping||travelBusy||lever.step!==0)return null;
+  return departureWait(p.boat,p.boat.v,p.form.p,pierSites,heightAtFn,model,clock.t,clock.comp,worldLimit);
+}
+function syncDepartureWait():void {
+  if(!waitArrivalButton)return;
+  waitArrivalButton.hidden=!arrivalWindow();
+}
 function advancePlayFrame(dt: number,rawDt=dt): { t: number; lv: number } | null {
   // 읽는 사이에 물때가 바뀌거나 배가 표류하지 않도록 게임 전체를 잠시 멈춘다.
-  if (rollbook.isOpen || search.isOpen || neighborReading() || soijak?.paused) {
-    soijak?.pause();
+  if (travelBusy || rollbook.isOpen || search.isOpen || neighborReading() || deokjeok?.isOpen || soijak?.paused) {
+    deokjeok?.pause(); soijak?.pause();
     if (FORM_ENABLED) audio.setSpeedboat(0, 0);
     // 정지 중에도 화면 회전과 카드 크기 변경은 반영한다. 해도 draw는 dirty일 때만 실행된다.
     if (incheon?.neighborActive) refreshMap();
@@ -1151,6 +1238,8 @@ function frame(dt: number,rawDt=dt): void {
   actors.animate(sea.camera.position, dt, simT, play?.mode === 'walk' ? play.walkDepthAt(play.pl.x, play.pl.z) : 0);
   coast?.update(sea.camera.position);
   ijak?.render(sea.camera, dt, clock.hourOfDay(), actors.calm, sea.U.uLight.value);
+  deokjeok?.render(dt);
+  if (boatDecoration && journal && play) { const memory = journal.deokjeokMemory; boatDecoration.update(memory.appearance,activeFlag(memory),play.form.p,actors.calm,simT); }
   soijak?.render(sea.camera, dt, clock.hourOfDay(), actors.calm, sea.U.uLight.value);
   // 불빛은 화면 시간(simT, 실제 초)으로 깜빡인다. 바다 시간은 압축돼 있어 쓰지 않는다.
   lamp?.update(sea.camera, simT, sea.U.uLight.value, actors.calm, sea.renderer.domElement.height);
@@ -1167,6 +1256,7 @@ function frame(dt: number,rawDt=dt): void {
     uiT = 0.25;
     card.update(clock);
     syncButtons();
+    syncDepartureWait();
     syncCard();
     syncGuide();
     maybeShowSlower(simT);
@@ -1219,10 +1309,15 @@ function obsSpotList(gp: Places | null, hAt: (x: number, z: number) => number): 
 
 async function init(): Promise<void> {
   wireUi();
+  if(region?.id === 'deokjeok') {
+    const intro = document.querySelector<HTMLElement>('#start .in > p:not([id])');
+    if(intro) intro.textContent = DEOKJEOK_TEST_ENABLED ? DEOKJEOK_COPY.main_12 : DEOKJEOK_COPY.main_13;
+  }
   const storeP = openJournalStore();
   const base = `${import.meta.env.BASE_URL}terrain/${terrainName}`;
   // 수평선의 먼 섬 파일(.horizon.json)은 없어도 된다(없으면 먼 섬 띠 없이 열린다). 높이 지형과 함께 받는다.
   const [hf, horizon] = await Promise.all([loadHeightfield(base), loadHorizon(base)]);
+  worldLimit = hf.size * BOAT_LIMIT_FRAC;
   sea.setHeightfield(hf);
   sea.setHorizon(horizon);
   trails.setGroundGrid(hf.size, hf.n);
@@ -1233,13 +1328,16 @@ async function init(): Promise<void> {
 
   // 장소 파일(실제 m) → 게임 좌표. 없으면 선착장·이름표 없이 바다만 연다.
   const places = await loadPlaces(base, hf.meta.realSize);
-  const gp = places ? toGamePlaces(places, hf.meta.scale) : null;
+  if (terrainName === 'deokjeok' && !places) throw new Error(DEOKJEOK_COPY.main_14);
+  if (travelState && !travelState.rollback && places) verifyArrival(travelState.target, hf, places, model, clock.t, DEOKJEOK_TEST_ENABLED);
+  const testPlaces = terrainName === 'deokjeok' && DEOKJEOK_TEST_ENABLED && places ? withDeokjeokTestPier(places) : places;
+  const gp = testPlaces ? toGamePlaces(testPlaces, hf.meta.scale) : null;
 
   // 항구 시설(방파제·대합실, 항구 설계서 5장). 장소 파일에 없으면 비어 있고 놀이는 지금과 똑같이 움직인다.
   // 개발 서버에서 주소에 ?harbor=test를 붙이면 시험 항구를 더한다(배포 빌드에는 이 가지와 시험 항구 파일이 들어가지 않는다).
   let harborPlaces = gp;
   let testHarbor: { breakwater: unknown; shelter: unknown; check: unknown } | null = null;
-  if (import.meta.env.DEV && new URLSearchParams(location.search).get('harbor') === 'test') {
+  if (terrainName !== 'deokjeok' && import.meta.env.DEV && new URLSearchParams(location.search).get('harbor') === 'test') {
     const { withTestHarbor } = await import('./world/harbor-fixture');
     const highWater = model.z0 + model.terms.reduce((sum, c) => sum + Math.abs(c.amp), 0);
     const t = withTestHarbor(gp, hAt, { highWater });
@@ -1275,6 +1373,24 @@ async function init(): Promise<void> {
       } catch(e) { console.warn(IJAK_CORE_T.layoutError,e); }
     }
   }
+  // Fictional harbor temporarily omits unvalidated structures. Do not open its pier if either side or the ramp fails.
+  if (terrainName === 'deokjeok' && DEOKJEOK_TEST_ENABLED && !pierSites.some(s=>s.id===DJ_TEST_PIER_ID && s.ramp && s.berths.every(b=>b.enabled))) {
+    if (travelState) throw new Error(DEOKJEOK_COPY.main_15);
+    if (gp) gp.piers.length = 0;
+    pierSites = [];
+    piers.length = 0;
+  }
+  let djLayout: DeokjeokLayout|null=null;
+  let djLayoutApi: typeof import('./deokjeok/layout')|null=null;
+  const djPier = pierSites.find(p=>p.id===DJ_TEST_PIER_ID);
+  if(region?.id==='deokjeok' && DEOKJEOK_TEST_ENABLED && djPier){
+    try{
+      djLayoutApi=await import('./deokjeok/layout');
+      djLayout=djLayoutApi.buildDeokjeokLayout(djPier,surfaceAt,tideEnvelope(model)[1],
+        (x,z)=>isNoLanding(gp?.noLanding,x,z)||harbor.keepOut(x,z),
+        (x0,z0,x1,z1)=>harbor.walkGate(x0,z0,x1,z1),playH);
+    } catch(e){console.warn('deokjeok training layout unavailable',e);}
+  }
   let soijakLayout: SoijakLayout | null=null;
   let soijakScene: SoijakScene | null=null;
   if (region?.id==='ijak'&&SOIJAK_FEATURES.remaster&&!(import.meta.env.DEV&&new URLSearchParams(location.search).get('soijak')==='0')) {
@@ -1304,6 +1420,12 @@ async function init(): Promise<void> {
       }));
     for(const key of ['pine_round','pine_windswept','shore_rock','pebble_patch'] as const) {
       scenery[key]=scenery[key].filter(p=>!clearWalk(p.x,p.z));
+    }
+  }
+  if(djLayout && djLayoutApi){
+    const layout=djLayout,api=djLayoutApi;
+    for(const key of ['pine_round','pine_windswept','shore_rock','pebble_patch'] as const){
+      scenery[key]=scenery[key].filter(p=>!api.deokjeokClearScenery(layout,p.x,p.z));
     }
   }
   pierSignPositions = scenery.pier_sign.flatMap(p => p.pierId ? [{pierId: p.pierId, x: p.x, z: p.z}] : []);
@@ -1339,6 +1461,7 @@ async function init(): Promise<void> {
 
   // 물때 카드의 점선은 권역 설명이 '큰 모래톱'으로 정한 모래톱의 꼭대기를 쓴다(설명이 없는 지형은 첫 모래톱).
   const { bar, road } = pickTidePlaces(hf.meta.sandbars, region);
+  if(region?.id === 'deokjeok') card.crest = null;
   barCrest = bar?.crest ?? null;
   mapSheet = new MapSheet(
     { canvas: $<HTMLCanvasElement>('mapCv'), now: $('mapNow'), legend: $('mapLegend'), spots: $('mapSpots'), note: $('mapNote') },
@@ -1372,6 +1495,11 @@ async function init(): Promise<void> {
     buildItems(registry, loadChart(registry)),
     { areaHalf: hf.size / 2, asOf: registry.asOf, origin: region?.chart ? [region.chart.x, region.chart.z] : null, terrain: { heightAt: hAt },
       onCard: openChartCard, onLocalMap: () => { mapTabs?.show('sea'); refreshMap(); },
+      travelLabel: id => TRAVEL_IDS[id]
+        ? TRAVEL_IDS[id]===region?.id ? DEOKJEOK_COPY.main_16
+          : TRAVEL_IDS[id]==='deokjeok' ? DEOKJEOK_COPY.main_17 : DEOKJEOK_COPY.main_18
+        : null,
+      onTravel: id => { const target=TRAVEL_IDS[id]; if(target===region?.id){mapTabs?.show('sea');refreshMap();return;} if(target)void travelTo(target); },
       neighbors, canOpenNeighbor, onNeighborActive: neighborActivityChanged,
       onNeighborExit: () => { neighborReturnToSea = false; },
       onNeighborBack: () => {
@@ -1433,11 +1561,18 @@ async function init(): Promise<void> {
     pier: { sites: pierSites, terrainSurface: surfaceAt, promenade: soijakLayout?.promenade ?? undefined },
     bar: bar ? { x: bar.x, z: bar.z, crest: bar.crest } : null,
     road: road ? { x: road.x, z: road.z, crest: road.crest } : null,
-    noLanding: harbor.empty ? (x, z) => isNoLanding(gp?.noLanding, x, z) : (x, z) => isNoLanding(gp?.noLanding, x, z) || harbor.keepOut(x, z),
+    noLanding: terrainName === 'deokjeok' ? () => true : harbor.empty ? (x, z) => isNoLanding(gp?.noLanding, x, z) : (x, z) => isNoLanding(gp?.noLanding, x, z) || harbor.keepOut(x, z),
     // 방파제·대합실이 없으면 세 항목을 넘기지 않아 놀이가 지금과 똑같이 움직인다(5-8)
-    gate: harbor.empty && !soijakLayout ? undefined : (x0, z0, x1, z1) => {
-      const k=harbor.walkGate(x0,z0,x1,z1);return k==='ok'&&(soijakScene?.walkGate(x0,z0,x1,z1)==='wall')?'wall':k;
-    },
+    gate: terrainName === 'deokjeok'
+      ? (x0, z0, x1, z1) => {
+          if(!testWalkBounds(x1,z1))return 'wall';
+          const gate=harbor.walkGate(x0,z0,x1,z1);
+          return gate!=='ok'?gate:djLayout&&djLayoutApi?djLayoutApi.deokjeokWalkGate(djLayout,x0,z0,x1,z1):'ok';
+        }
+      : harbor.empty && !soijakLayout ? undefined : (x0, z0, x1, z1) => {
+          const gate=harbor.walkGate(x0,z0,x1,z1);
+          return gate==='ok'&&soijakScene?.walkGate(x0,z0,x1,z1)==='wall'?'wall':gate;
+        },
     pathBlocked: harbor.empty ? undefined : (x0, z0, x1, z1, lv) => harbor.boatPathBlocked(x0, z0, x1, z1, lv),
     structureNear: harbor.empty ? undefined : (x, z, r) => harbor.near(x, z, r),
     stamps,
@@ -1449,7 +1584,7 @@ async function init(): Promise<void> {
       warn: (html) => {
         hud.showWarn(html);
         if (html) {
-          ijak?.cancel(); soijak?.cancel();
+          ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel();
           photo?.close(); // 물이 돌아온다는 경고가 뜨면 사진기를 닫는다
           if ($('seaMap').classList.contains('open')) closeSheets();
         }
@@ -1457,7 +1592,7 @@ async function init(): Promise<void> {
       missed: (open) => {
         hud.showMissed(open);
         if (open) {
-          ijak?.reset(); soijak?.reset();
+          ijak?.reset(); deokjeok?.reset(); soijak?.reset();
           photo?.close();
           if ($('seaMap').classList.contains('open')) closeSheets();
         }
@@ -1471,6 +1606,7 @@ async function init(): Promise<void> {
     capture: (cam) => {
       coast?.update(cam.position, true);
       ijak?.render(cam, 0, clock.hourOfDay(), actors.calm, sea.U.uLight.value);
+      deokjeok?.render(0);
       soijak?.render(cam,0,clock.hourOfDay(),actors.calm,sea.U.uLight.value);
       pierVisual?.update({ target: null, mooring: pl.mooring?.berth ?? null, boatY: actors.boat.position.y, hidden: true, water: pl.lv });
       return sea.capture(cam);
@@ -1494,7 +1630,7 @@ async function init(): Promise<void> {
       audio.shutter();
     },
     beforeOpen: () => {
-      ijak?.cancel(); soijak?.cancel();
+      ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel();
       pl.resetForm();
       setGameFov(55);
     },
@@ -1535,6 +1671,37 @@ async function init(): Promise<void> {
       } catch(e) { islandScene.group.removeFromParent(); islandScene.dispose(); throw e; }
     } catch(e) { console.warn(IJAK_CORE_T.sceneError,e); }
   }
+  if(djLayout&&djPier){
+    try{
+      const [{DeokjeokScene},{DeokjeokController}]=await Promise.all([import('./render/deokjeok-scene'),import('./deokjeok/controller')]);
+      const islandScene=new DeokjeokScene(djLayout,surfaceAt);
+      sea.scene.add(islandScene.group);
+      try{
+        deokjeok=new DeokjeokController({layout:djLayout,scene:islandScene,pier:djPier,journal:jr,audio,camera:sea.camera,surface:surfaceAt,
+          playing:()=>started,
+          blocked:()=>!started||!play||play.warnOn||play.missedOpen||travelBusy||clock.skipping||document.hidden||
+            !!photo?.isOpen||!!photo?.fullAsking||rollbook.isOpen||search.isOpen||!!document.querySelector('.sheet.open'),
+          hour:()=>clock.hourOfDay(),calm:()=>actors.calm,
+          syncLocks:()=>{input.releaseAll();neutralLeverIfNeeded();syncLocks();syncButtons();},
+          toast:msg=>toaster.show(msg,5)});
+      }catch(e){islandScene.group.removeFromParent();islandScene.dispose();throw e;}
+    }catch(e){console.warn('deokjeok activity scene unavailable',e);}
+  }
+  let decorationLoading=false;
+  const maybeDecoration=()=>{
+    const m=jr.deokjeokMemory;
+    if(boatDecoration||decorationLoading||(!deokjeok&&!m.pairId&&!Object.values(m.appearance).some(v=>v!=='original'&&v!=='')))return;
+    decorationLoading=true;
+    void import('./render/boat-decoration').then(({BoatDecoration})=>{boatDecoration=new BoatDecoration(actors.boat);}).catch(e=>console.warn('boat decoration unavailable',e)).finally(()=>{decorationLoading=false;});
+  };
+  jr.onChange(maybeDecoration);maybeDecoration();
+  if(region?.id==='deokjeok'&&DEOKJEOK_TEST_ENABLED){
+    waitArrivalButton=document.createElement('button');waitArrivalButton.type='button';waitArrivalButton.id='dj-arrival-wait';waitArrivalButton.className='btn';
+    waitArrivalButton.textContent=DEOKJEOK_COPY.main_19;waitArrivalButton.hidden=true;
+    Object.assign(waitArrivalButton.style,{position:'fixed',left:'50%',bottom:'max(160px, 20vh)',transform:'translateX(-50%)',zIndex:'12',minHeight:'48px'});
+    waitArrivalButton.addEventListener('click',()=>{const w=arrivalWindow();if(!w||!play?.trySkip(w[0]))return;input.releaseAll();neutralLeverIfNeeded();deokjeok?.pause();clock.skipTo(w[0]);syncLocks();syncDepartureWait();});
+    document.body.append(waitArrivalButton);
+  }
   if(soijakLayout&&soijakScene) {
     const scene=soijakScene;
     try{
@@ -1555,7 +1722,13 @@ async function init(): Promise<void> {
     const a = findDeep(play.depthAt, 0, 0, 3, hf.size * 0.4);
     startPose = { x: a?.x ?? 0, z: a?.z ?? 0, h: 0 };
   }
+  if (travelState) startPose = travelState.pose;
   resetPlay();
+  if (travelState) {
+    const handoff = travelState;
+    pendingNotice = handoff.rollback ? DEOKJEOK_COPY.main_20
+      : DEOKJEOK_COPY.main_21(TRAVEL_NAMES[handoff.target], handoff.formWasSpeedboat ? DEOKJEOK_COPY.arrivalExplorer : DEOKJEOK_COPY.arrivalSteer);
+  }
   applyStart();
 
   // 물때 카드의 글이 채워진 뒤에 알림 자리를 잡는다(카드·단추의 크기가 바뀌면 자리를 다시 잡는다)
@@ -1578,6 +1751,11 @@ async function init(): Promise<void> {
     if (!document.hidden) {
       meter.add(raw);
       frame(dt,raw);
+      // Commit the navigation only after a normal frame. Never add travel time a second time.
+      if (travelState) {
+        try { sessionStorage.removeItem(TRAVEL_STORAGE); } catch { /* this document is already ready */ }
+        travelState = null;
+      }
     }
   });
   if (import.meta.env.DEV) {
@@ -1586,11 +1764,13 @@ async function init(): Promise<void> {
       ready: true,
       renderNow: () => {
         ijak?.render(sea.camera,0,clock.hourOfDay(),actors.calm,sea.U.uLight.value);
+        deokjeok?.render(0);
         soijak?.render(sea.camera,0,clock.hourOfDay(),actors.calm,sea.U.uLight.value);
         coast?.update(sea.camera.position,true);
         sea.render(0,true);
       },
       ijak: ijak ? { layout: ijak.layout, state: ()=>ijak?.state() } : null,
+      deokjeok: deokjeok ? { layout:deokjeok.layout,state:()=>deokjeok?.state() } : null,
       soijak:soijak?{layout:soijak.layout,state:()=>soijak?.state()}:null,
       assetsReady, actors, trails, sea, rig, scenery,
       model,
@@ -1684,6 +1864,17 @@ declare global {
 
 init().catch((e) => {
   console.error(e);
+  if (travelState && !travelState.rollback) {
+    const failed=travelState;
+    const restore:TravelState={...failed,target:failed.source,source:failed.target,pose:failed.sourcePose,sourcePose:failed.pose,t:failed.sourceTime,rollback:true};
+    try {
+      sessionStorage.setItem(TRAVEL_STORAGE,JSON.stringify(restore));
+      const url=new URL(location.href);url.searchParams.set('terrain',restore.target);
+      location.replace(url.href);return;
+    } catch { /* report failed recovery rather than retry indefinitely */ }
+  }
+  if(travelState){try{sessionStorage.removeItem(TRAVEL_STORAGE)}catch{} travelState=null;}
+
   $('toast').textContent = SYS_T.loadFail;
   $('toast').classList.add('on');
 });

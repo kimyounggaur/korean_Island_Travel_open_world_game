@@ -1,0 +1,43 @@
+import { readFileSync } from 'node:fs';
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import { surfaceHeight } from './coastal-grid';
+import { buildPierSites } from '../world/pier-plan';
+import { decodeU16, Heightfield, type HeightfieldMeta } from '../world/heightfield';
+import { buildDeokjeokLayout } from '../deokjeok/layout';
+import { DeokjeokScene } from './deokjeok-scene';
+const meta=JSON.parse(readFileSync('public/terrain/deokjeok.json','utf8')) as HeightfieldMeta;
+const raw=readFileSync('public/terrain/deokjeok.u16');
+const hf=new Heightfield(meta,decodeU16(new Uint16Array(raw.buffer,raw.byteOffset,raw.byteLength/2),meta.hmin,meta.hmax));
+const h=(x:number,z:number)=>hf.heightAt(x,z);
+const surface=(x:number,z:number)=>surfaceHeight(h,hf.size,hf.size/(hf.n-1),x,z);
+const site=buildPierSites([{id:'dj-test-pier',name:'fictional',x:-1022,z:-378,len:70,dirDeg:270}],surface,h,{limit:meta.size*.47,highWater:4.03})[0];
+const layout=buildDeokjeokLayout(site,surface,4.03,()=>false,()=> 'ok',h)!;
+describe('Deokjeok procedural scene',()=>{
+ it('renders the blank mast, raised shared flag, 6 distinct actors and gated hill',()=>{
+  const scene=new DeokjeokScene(layout,surface);
+  const flag=scene.group.getObjectByName('deokjeok-paired-flag') as THREE.Mesh;
+  expect(flag.visible).toBeFalsy();
+  expect(scene.group.children.filter(g=>g.name.startsWith('deokjeok-resident-'))).toHaveLength(6);
+  expect(scene.group.getObjectByName('deokjeok-H')).toBeUndefined();
+  const t=new THREE.Texture();
+  scene.update({hour:12,delta:.016,playerX:-1000,playerZ:-386,walking:true,reducedMotion:true,season:'spring',flag:t,raised:true});
+  expect(flag.visible).toBeTruthy();
+  expect((flag.material as THREE.MeshStandardMaterial).map).toBe(t);
+  expect(scene.nearbyResident(-1001,-388)?.id).toBe('yunseul');
+  scene.update({hour:23,delta:.016,playerX:-1000,playerZ:-386,walking:true,reducedMotion:true,season:'winter',raised:false});
+  expect(flag.visible).toBeFalsy();
+  scene.dispose();
+  expect(scene.group.children).toHaveLength(0);
+  t.dispose();
+ },25000);
+ it('sees the flag from the west approach but not when camera faces away or terrain is blocked',()=>{
+  const scene=new DeokjeokScene(layout,surface),cam=new THREE.PerspectiveCamera(55,16/9,.1,5000);
+  cam.position.set(-1106,7,-378);cam.lookAt(-986,10.5,-397);cam.updateMatrixWorld(true);
+  expect(scene.flagVisible(cam,surface)).toBeTruthy();
+  expect(scene.flagVisible(cam,()=>99)).toBeFalsy();
+  cam.lookAt(-1200,7,-378);cam.updateMatrixWorld(true);
+  expect(scene.flagVisible(cam,surface)).toBeFalsy();
+  scene.dispose();
+ },25000);
+});

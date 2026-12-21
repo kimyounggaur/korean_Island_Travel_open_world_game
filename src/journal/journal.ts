@@ -6,6 +6,7 @@ import type { StampBook } from './stamps';
 import { JOURNAL_T } from '../ui/texts';
 import { MEMORY_NOTICE, StaleJournalError, type JournalStore, type PhotoRecord, type PhotoSlot, type QuizAnswer, type PinCheck, planPhotoWrite, type PhotoPlan } from './store';
 import { clearedIjak, cloneIjak, decodeIjak, defaultIjak, mergeIjak, type IjakChanges, type IjakMemory, type IjakWriteResult } from '../ijak/memory';
+import { cloneDeokjeok, decodeDeokjeok, defaultDeokjeok, mergeDeokjeok, type DeokjeokAction, type DeokjeokMemory, type DeokjeokWriteResult, type DeokjeokReason } from '../deokjeok/memory';
 import { cloneSoijak, decodeSoijak, emptySoijak, mergeSoijak, normalizeSoijakPhotos, sameSoijak, type SoijakMemory } from '../soijak/memory';
 import { availablePhotos, newDisplayTag, normalizeDisplay, proposedTagMatches } from '../ijak/exhibit';
 import { SOIJAK_JOURNAL_T } from '../ui/texts';
@@ -50,6 +51,8 @@ export class Journal {
   private readonly listeners: Array<() => void> = [];
   private memory: IjakMemory = defaultIjak();
   private memoryWritable = true;
+  private djMemory: DeokjeokMemory = defaultDeokjeok();
+  private djWritable = true;
   private soijak = emptySoijak();
   private soijakCanWrite = true;
   private temporary = false;
@@ -73,7 +76,7 @@ export class Journal {
       void this.enqueue(() => this.store.putStamp(s, generation));
       this.emit();
     });
-    if ((ijakEnabled || soijakEnabled) && store.kind === 'idb' && typeof window !== 'undefined') {
+    if (store.kind === 'idb' && typeof window !== 'undefined') {
       window.addEventListener('focus', () => void this.refreshIjak());
       if (typeof BroadcastChannel === 'undefined') return;
       try {
@@ -95,6 +98,49 @@ export class Journal {
   }
   get isClearing(): boolean { return this.clearing; }
   get ijakMemory(): IjakMemory { return cloneIjak(this.memory); }
+  get ijak(): IjakMemory {return this.ijakMemory;}
+  get deokjeokMemory(): DeokjeokMemory { return cloneDeokjeok(this.djMemory); }
+  get deokjeokWritable(): boolean { return this.djWritable && !this.clearing && !this.temporary; }
+  get deokjeokPersistent(): boolean { return this.store.kind==='idb' && !this.temporary; }
+  /** Region handoff must wait for the shared writer. Initial memory-only stores remain
+   * valid for same-page handoff; a failed persistent write is not silently treated as a save. */
+  async flushForTravel(): Promise<boolean> {
+    await this.writeChain;
+    return !this.clearing && !this.temporary;
+  }
+  async refreshDeokjeok():Promise<void> { await this.refreshIjak(); }
+  async updateDeokjeok(action:DeokjeokAction, expected=this.deokjeokMemory):Promise<DeokjeokWriteResult>{
+    const life=this.life,baseline=cloneDeokjeok(expected),request=structuredClone(action);
+    const rejected=(reason:DeokjeokReason):DeokjeokWriteResult=>({ok:false,persisted:false,memory:this.deokjeokMemory,reason});
+    if(!this.deokjeokWritable)return rejected(this.temporary?'save-failed':'readonly');
+    this.mutation++;
+    const task=this.writeChain.then(async():Promise<DeokjeokWriteResult>=>{
+      if(life!==this.life||!this.deokjeokWritable)return rejected('conflict');
+      const preview=mergeDeokjeok(this.djMemory,baseline,request);
+      if(!preview.ok)return rejected(preview.reason??'conflict');
+      try{
+        const stored=await this.store.saveDeokjeok(baseline,request);
+        if(life!==this.life||this.clearing)return rejected('conflict');
+        this.djMemory=stored.memory;this.djWritable=stored.writable;
+        if(stored.memory.generation!==this.memory.generation){
+          this.life++;this.clearViews();
+          this.memory=defaultIjak(this.memory.version,stored.memory.generation);
+          this.emit();void this.refreshIjak();
+          return rejected('conflict');
+        }
+        if(!stored.ok){
+          this.emit();void this.refreshIjak();return rejected(stored.reason??'conflict');
+        }
+        this.emit();this.announce();
+        return {ok:true,persisted:this.deokjeokPersistent,changed:stored.changed,memory:this.deokjeokMemory};
+      }catch{
+        // A quota/I/O failure must retain the last applied state and return failure.
+        return rejected('save-failed');
+      }
+    });
+    this.writeChain=task.then(()=>{},()=>{});
+    return task;
+  }
   get soijakMemory(): SoijakMemory { return cloneSoijak(this.soijak); }
   get soijakExhibited(): boolean { return !!this.soijak.placements.rack; }
   get soijakWritable(): boolean { return this.soijakEnabled && this.soijakCanWrite; }
@@ -119,6 +165,10 @@ export class Journal {
       const newGeneration = memory.generation !== this.memory.generation;
       this.memory = memory;
       this.memoryWritable = writable;
+      const dj=decodeDeokjeok(saved.deokjeok,memory.generation);
+      if(newGeneration||dj.memory.version>=this.djMemory.version){
+        this.djMemory=dj.memory; this.djWritable=dj.writable && this.memoryWritable;
+      }
       this.soijak = so.memory;
       this.soijakCanWrite = so.writable;
       if (newGeneration) this.life++;
@@ -201,6 +251,7 @@ export class Journal {
               this.life++;
               this.clearViews();
               this.memory = stored.memory;
+              this.djMemory=defaultDeokjeok(stored.memory.generation);this.djWritable=false;
               this.soijak = emptySoijak(this.memory.generation);
             } else this.memory = stored.memory;
             this.emit();
@@ -343,6 +394,7 @@ export class Journal {
             this.life++;
             this.clearViews();
             this.memory = defaultIjak(this.memory.version, this.memory.generation);
+            this.djMemory=defaultDeokjeok(this.memory.generation);this.djWritable=false;
             this.soijak = emptySoijak(this.memory.generation);
             this.emit();
             void this.refreshIjak();
@@ -372,6 +424,8 @@ export class Journal {
     const decoded = decodeIjak(saved.ijak);
     this.memory = decoded.memory;
     this.memoryWritable = decoded.writable;
+    const dj=decodeDeokjeok(saved.deokjeok,decoded.memory.generation);
+    this.djMemory=dj.memory;this.djWritable=dj.writable && this.memoryWritable;
     const so=decodeSoijak(saved.soijak,this.memory.generation);
     this.soijak=so.memory; this.soijakCanWrite=so.writable;
     const earned = this.stamps.all().filter((s) => !saved.stamps.some((x) => x.id === s.id));
@@ -490,12 +544,14 @@ export class Journal {
     this.life++;
     this.clearViews();
     this.memory = clearedIjak(this.memory);
+    this.djMemory=defaultDeokjeok(this.memory.generation);this.djWritable=false;
     this.soijak = emptySoijak(this.memory.generation);
     this.emit();
     const task = this.writeChain.then(async () => {
       try {
         const next = await this.store.clear();
         this.memory = next;
+        this.djMemory=defaultDeokjeok(next.generation);this.djWritable=true;
         this.memoryWritable = true;
         this.soijak = emptySoijak(next.generation); this.soijakCanWrite=true;
         this.temporary = false;
@@ -507,11 +563,13 @@ export class Journal {
           const saved = await this.store.load();
           const a=decodeIjak(saved.ijak), b=decodeSoijak(saved.soijak,a.memory.generation);
           this.memory=a.memory; this.memoryWritable=a.writable;
+          const dj=decodeDeokjeok(saved.deokjeok,a.memory.generation);
+          this.djMemory=dj.memory; this.djWritable=dj.writable && a.writable;
           this.soijak=b.memory; this.soijakCanWrite=b.writable;
           this.reconcilePhotos(saved.photos); this.stamps.load(saved.stamps); this.quiz=saved.quiz;
           this.temporary=false;
         } catch {
-          this.temporary=true; this.memoryWritable=false; this.soijakCanWrite=false;
+          this.temporary=true; this.memoryWritable=false; this.soijakCanWrite=false; this.djWritable=false;
           this.notice(SOIJAK_JOURNAL_T.clearAll_task);
         }
         this.notice(JOURNAL_T.clearFailed);

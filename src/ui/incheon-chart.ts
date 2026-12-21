@@ -167,6 +167,9 @@ export class IncheonChart {
       onCard?: (id: CardId) => void;
       onLocalMap?: () => void;
       onSelect?: (id: string | null) => void;
+      /** Separate observation-sea movement from island landing permissions. */
+      travelLabel?: (id: string) => string | null;
+      onTravel?: (id: string) => void;
     },
   ) {
     this.items = items;
@@ -533,6 +536,8 @@ export class IncheonChart {
     const cardId = this.cardIds.get(it.id);
     if (cardId && this.opts.onCard) h += `<div class="chart-card-actions"><button type="button" class="btn" data-card="${esc(cardId)}">${esc(INC_T.openIslandCard)}</button></div>`;
     else if (!cardId) h += `<p class="small">${esc(INC_T.noIslandCard)}</p>`;
+    const travel = this.opts.travelLabel?.(it.id);
+    if (travel && this.opts.onTravel) h += `<div class="chart-card-actions"><button type="button" class="btn" data-travel="${esc(it.id)}">${esc(travel)}</button></div>`;
     if (this.nearCount > 0) {
       h += `<p class="small">${esc(INC_T.near(this.nearCount))}</p>`;
       if (this.nearIds.length) h += `<ul class="inclist" aria-label="${esc(INC_T.nearList)}">${this.nearIds.map((id) => {
@@ -677,7 +682,8 @@ export class IncheonChart {
     });
     e.info.addEventListener('click', (ev) => {
       const b = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>('button');
-      if (b?.dataset.card) this.opts.onCard?.(b.dataset.card as CardId);
+      if (b?.dataset.travel) this.opts.onTravel?.(b.dataset.travel);
+      else if (b?.dataset.card) this.opts.onCard?.(b.dataset.card as CardId);
       else if (b?.dataset.near) this.select(b.dataset.near, true);
     });
 

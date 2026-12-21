@@ -4,6 +4,7 @@
  * 아이폰은 무음 스위치가 켜져 있으면 들리지 않을 수 있다(설정 화면에 안내).
  */
 import { MASTER_GAIN, seaNoise, shutterNoise, toneNotes } from './synth';
+import { concertEvents, isConcertMotif, type ConcertMotif } from '../deokjeok/concert';
 import { SOIJAK_PHRASE } from '../soijak/ambience';
 import { GREETING, greetingEvents, isNoteKey, type GreetingEvent, type GreetingTimbre } from '../ijak/greeting';
 
@@ -87,6 +88,7 @@ export class GameAudio {
   private speedTarget = 0;
   private speedTried = false;
   private greetingVoices = new Set<GreetingVoice>();
+  private musicalOwner: 'greeting' | 'deokjeok' | null = null;
   private soijakVoices = new Set<GreetingVoice>();
   private pencilTimes: number[] = [];
   private beatOscs: { osc: OscLike; until: number }[] = [];
@@ -293,12 +295,14 @@ export class GameAudio {
 
   private releaseGreetingVoice(voice: GreetingVoice): void {
     this.greetingVoices.delete(voice);
+    if (!this.greetingVoices.size) this.musicalOwner = null;
     try { voice.osc.onended = null; voice.osc.disconnect?.(); } catch { /* already disconnected */ }
     try { voice.gain.disconnect?.(); } catch { /* already disconnected */ }
   }
 
   /** Cancel nodes even if their scheduled start time is still in the future. */
   cancelGreeting(): void {
+    this.musicalOwner = null;
     const now = this.ctx?.currentTime ?? 0;
     for (const voice of this.greetingVoices) {
       try {
@@ -332,9 +336,50 @@ export class GameAudio {
       previous = n.startMs;
     }
     try {
+      this.musicalOwner = 'greeting';
       this.cancelSoijak();
       const base = c.currentTime + leadMs / 1000;
       for (const n of events) this.greetingVoice(n.freq, base + n.startMs / 1000, n.durationMs / 1000, timbre);
+      return true;
+    } catch {
+      this.cancelGreeting();
+      return false;
+    }
+  }
+
+  /** Original 12-second D10 performance: single musical owner on the existing master.
+   * Visual timeline is independent, so a failed or muted audio context never blocks play.
+   */
+  playDeokjeokConcert(motif: ConcertMotif = 'default'): boolean {
+    this.cancelGreeting();
+    const c = this.ctx;
+    if (!isConcertMotif(motif) || !this.on || this.hidden || !c || !this.master || c.state !== 'running') return false;
+    try {
+      this.cancelSoijak();
+      this.musicalOwner = 'deokjeok';
+      const base = c.currentTime;
+      for (const event of concertEvents(motif)) {
+        this.greetingVoice(event.freq, base + event.startMs / 1000, event.durationMs / 1000, 'wood');
+      }
+      return true;
+    } catch {
+      this.cancelGreeting();
+      return false;
+    }
+  }
+
+  cancelDeokjeokConcert(): void {
+    if (this.musicalOwner === 'deokjeok') this.cancelGreeting();
+  }
+
+  /** A deliberate D5 stamp press is a short wooden impact; no timer is created. */
+  tapDeokjeokStamp(): boolean {
+    const c = this.ctx;
+    if (!this.on || this.hidden || !c || !this.master || c.state !== 'running') return false;
+    try {
+      this.cancelGreeting();
+      this.musicalOwner = 'greeting';
+      this.greetingVoice(240, c.currentTime, 0.18, 'wood');
       return true;
     } catch {
       this.cancelGreeting();
@@ -349,6 +394,7 @@ export class GameAudio {
     const c = this.ctx;
     if (!isNoteKey(key) || !c || !this.master || !this.on || this.hidden || c.state !== 'running') return false;
     try {
+      this.cancelDeokjeokConcert();
       this.cancelSoijak();
       for (const voice of this.greetingVoices) if (voice.until <= c.currentTime) this.releaseGreetingVoice(voice);
       // Bound the number of nodes if direct input comes from a rapid pointer sequence.
@@ -358,6 +404,7 @@ export class GameAudio {
         try { oldest.osc.stop(c.currentTime); } catch { /* ended */ }
         this.releaseGreetingVoice(oldest);
       }
+      this.musicalOwner = 'greeting';
       const n = greetingEvents({ keys: [key], gapsMs: [0] }, 'wood')[0];
       this.greetingVoice(n.freq, c.currentTime, n.durationMs / 1000, 'wood');
       return true;
@@ -463,6 +510,7 @@ export class GameAudio {
 
   /** 찰칵 */
   shutter(): void {
+    this.cancelDeokjeokConcert();
     const c = this.ctx;
     const m = this.master;
     if (!c || !m || !this.on) return;

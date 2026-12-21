@@ -1,0 +1,242 @@
+import { DEOKJEOK_COPY } from "../ui/deokjeok-wardrobe-copy";
+/** Small, independent editors. Rendering only when the selected content changes,
+ * with owned geometry/materials, one context and no simulation side effects. */
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { BoatFormPose } from './model-library';
+import { BoatDecoration, makeDecorationFlagTexture } from './boat-decoration';
+import { BUILTIN_ITEMS, CABIN_SLOTS, type Cabin, type CabinReference, type CabinSlot, type Appearance } from '../deokjeok/wardrobe';
+import type { FlagDesign, FlagRecord } from '../deokjeok/flag';
+import type { LinkResult } from '../deokjeok/links';
+
+type Resolve=(ref:CabinReference)=>LinkResult|undefined;
+type FlagLookup=(id:string)=>FlagRecord|null|undefined;
+interface Owned {dispose():void}
+function material(color:number,opts:THREE.MeshStandardMaterialParameters={}){
+  return new THREE.MeshStandardMaterial({color,roughness:.84,...opts});
+}
+class Preview {
+  readonly scene=new THREE.Scene();
+  readonly camera=new THREE.PerspectiveCamera(39,1,.05,100);
+  renderer:THREE.WebGLRenderer|null=null;
+  readonly group=new THREE.Group();
+  private resize:ResizeObserver|null=null;
+  private dead=false;
+  constructor(readonly container:HTMLElement,readonly description:string){
+    this.scene.background=new THREE.Color(0xe7e8df);
+    this.scene.add(this.group);
+    this.scene.add(new THREE.HemisphereLight(0xfff9e9,0x719299,2.4));
+    const key=new THREE.DirectionalLight(0xffeac8,2.5);key.position.set(-4,7,6);this.scene.add(key);
+    try{
+      this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'low-power'});
+      const c=this.renderer.domElement;c.style.width='100%';c.style.height='100%';c.setAttribute('role','img');c.setAttribute('aria-label',description);
+      this.renderer.setPixelRatio(Math.min(1.5,window.devicePixelRatio||1));this.renderer.outputColorSpace=THREE.SRGBColorSpace;
+      this.renderer.toneMapping=THREE.ACESFilmicToneMapping;
+      this.container.replaceChildren(c);
+      if(typeof ResizeObserver!=='undefined'){this.resize=new ResizeObserver(()=>this.render());this.resize.observe(container);}
+    }catch{
+      this.renderer=null;
+      this.container.textContent=DEOKJEOK_COPY.deokjeok_preview_01;
+    }
+  }
+  render(){
+    if(!this.renderer||this.dead)return;
+    const w=Math.max(160,this.container.clientWidth),h=Math.max(124,this.container.clientHeight||220);
+    this.camera.aspect=w/h;this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w,h,false);this.renderer.render(this.scene,this.camera);
+  }
+  dispose(){
+    if(this.dead)return;this.dead=true;this.resize?.disconnect();
+    this.renderer?.dispose();this.renderer?.forceContextLoss();this.renderer?.domElement.remove();
+  }
+}
+/** Loaded GLB uses the same socket transforms and decoration geometry as the live boat. */
+export function mountBoatPreview(container:HTMLElement,appearance:Appearance,flag:FlagDesign|null=null,view:'survey'|'speed'='survey'){
+  const preview=new Preview(container,DEOKJEOK_COPY.deokjeok_preview_02), group=preview.group;
+  let current=appearance,active=flag,currentView=view,angle:'back'|'side'|'top'='back',dead=false,pose:BoatFormPose|undefined;
+  let asset:THREE.Group|undefined;
+  const progress=()=>currentView==='speed'?1:0;
+  const decoration=new BoatDecoration(group);
+  const updateView=()=>{
+    pose?.setProgress(progress(),true);
+    decoration.update(current,active,progress(),true);
+    const positions={back:[6,4.1,7.8],side:[9,3.4,2.7],top:[5.4,10,6.2]} as const;const [x,y,z]=positions[angle];preview.camera.position.set(x,y,z);preview.camera.lookAt(0,1.1,0);
+    preview.render();
+  };
+  const disposeAsset=(root:THREE.Object3D)=>{
+    const ds=new Set<Owned>();
+    root.traverse(n=>{
+      if(!(n as THREE.Mesh).isMesh)return;
+      const m=n as THREE.Mesh;ds.add(m.geometry);
+      for(const mat of Array.isArray(m.material)?m.material:[m.material]){
+        ds.add(mat);
+        for(const v of Object.values(mat))if(v instanceof THREE.Texture)ds.add(v);
+      }
+    });
+    for(const d of ds)d.dispose();
+  };
+  if(preview.renderer){
+    const loading=document.createElement('span');loading.className='dj-preview-loading';loading.textContent=DEOKJEOK_COPY.deokjeok_preview_03;container.append(loading);
+    void new GLTFLoader().loadAsync(import.meta.env.BASE_URL+'models/coastal_boat.glb').then(gltf=>{
+      if(dead){disposeAsset(gltf.scene);return;}
+      group.add(gltf.scene);asset=gltf.scene;
+      for(let i=0;i<3;i++){const lod=asset.getObjectByName('LOD'+i);if(lod)lod.visible=i===0;}
+      const clip=gltf.animations.find(c=>c.name==='Transform');
+      if(clip)pose=new BoatFormPose(asset,clip);
+      loading.remove();updateView();
+    }).catch(()=>{if(!dead)loading.textContent=DEOKJEOK_COPY.deokjeok_preview_04;});
+  }
+  updateView();
+  return {
+    update(next:Appearance,nextFlag:FlagDesign|null=active,nextView:'survey'|'speed'=currentView){
+      current=next;active=nextFlag;currentView=nextView;updateView();
+    },
+    angle(next:'back'|'side'|'top'){angle=next;updateView();},
+    dispose(){dead=true;decoration.dispose();pose?.dispose();if(asset)disposeAsset(asset);preview.dispose();}
+  };
+}
+const POSITION:Record<CabinSlot,readonly [number,number,number]> = {
+  wallA:[-1.03,1.55,-.84],wallB:[.92,1.65,-.84],
+  shelfL:[-.93,.94,.36],shelfR:[.93,.94,.36],
+  desk:[-.48,.72,.05],radio:[.72,.72,.05],
+};
+const ARTS:Record<string,number>={beachPrint:0x77afb6,ijakSketchHigh:0x6193a6,ijakSketchLow:0xc9ac72,woodFrame:0xd9e7d6,boatCard:0x84afbd,autumnFrame:0xb28b5a};
+function imageMapForArtwork(key:string):THREE.Texture|null{
+  const c=document.createElement('canvas');c.width=256;c.height=192;
+  const t=c.getContext('2d');if(!t)return null;
+  t.fillStyle='#F2DFC0';t.fillRect(0,0,256,192);
+  t.fillStyle='#D1E8E4';t.fillRect(12,12,232,105);
+  t.fillStyle=new THREE.Color(ARTS[key]??0x5f9eae).getStyle();t.fillRect(12,105,232,69);
+  t.fillStyle='#E5C694';t.beginPath();t.moveTo(12,153);t.quadraticCurveTo(90,122,149,161);t.lineTo(244,174);t.lineTo(12,174);t.fill();
+  t.fillStyle='#426A72';t.beginPath();t.moveTo(12,100);t.lineTo(51,64);t.lineTo(99,101);t.lineTo(155,79);t.lineTo(192,103);t.lineTo(244,92);t.lineTo(244,110);t.lineTo(12,110);t.fill();
+  t.fillStyle='#FCEDC9';t.beginPath();t.arc(185,48,18,0,Math.PI*2);t.fill();
+  const tex=new THREE.CanvasTexture(c);tex.colorSpace=THREE.SRGBColorSpace;return tex;
+}
+/** Isolated cutaway cabin. No claim that the vessel's real collision interior exists. */
+export function mountCabinPreview(container:HTMLElement,cabin:Cabin,resolve?:Resolve,flagLookup?:FlagLookup){
+  const preview=new Preview(container,DEOKJEOK_COPY.deokjeok_preview_05);
+  const shell=preview.group, furnishings=new THREE.Group();shell.add(furnishings);
+  const baseResources:Owned[]=[], dyn:Owned[]=[];
+  let revision=0,disposed=false,yaw=0,pitch=0;
+  const own=<T extends Owned>(x:T,group=baseResources):T=>{group.push(x);return x;};
+  const box=(parent:THREE.Object3D,w:number,h:number,d:number,color:number,x:number,y:number,z:number,owned=baseResources)=>{
+    const mesh=new THREE.Mesh(own(new THREE.BoxGeometry(w,h,d),owned),own(material(color),owned));
+    mesh.position.set(x,y,z);parent.add(mesh);return mesh;
+  };
+  const cylinder=(parent:THREE.Object3D,r1:number,r2:number,height:number,color:number,x:number,y:number,z:number)=>{
+    const m=new THREE.Mesh(own(new THREE.CylinderGeometry(r1,r2,height,20),dyn),own(material(color),dyn));m.position.set(x,y,z);parent.add(m);return m;
+  };
+  // Real furniture surfaces, not a diagram placed on game geometry.
+  if(preview.renderer){
+    box(shell,3.4,.13,2.45,0xa17d5b,0,-.06,.12);
+    box(shell,3.4,2.1,.12,0xf5e8ca,0,1.06,-.99);
+    box(shell,.12,2.1,2.45,0xe7d7ba,-1.69,1.06,.12);
+    box(shell,.09,1.01,2.45,0xc2c3ab,1.69,.51,.12);
+    for(let x=-1.5;x<1.6;x+=.27)box(shell,.01,.003,2.30,0x6f5949,x,0,.12);
+    box(shell,3.2,.11,.40,0xb88c60,0,.84,.37);
+    box(shell,2.0,.12,.66,0xaa784d,0,.61,.13);
+    for(const s of [-1,1])box(shell,.15,.61,.48,0xa77850,s*.9,.30,.11);
+    box(shell,.95,.60,.012,0x73a8b7,0,1.73,-.92);
+    box(shell,.045,.65,.03,0xf3e2bd,0,1.73,-.90);
+    box(shell,1.02,.045,.03,0xf3e2bd,0,1.73-.31,-.90);
+  }
+  const render=()=>{
+    const a=(yaw+22)*Math.PI/180,b=(pitch+22)*Math.PI/180;
+    const r=5.3;preview.camera.position.set(r*Math.sin(a)*Math.cos(b),1+r*Math.sin(b),r*Math.cos(a)*Math.cos(b));
+    preview.camera.lookAt(0,.9,.02);preview.render();
+  };
+  const picture=(g:THREE.Group,texture:THREE.Texture|null,width=.69,height=.51,wall=true)=>{
+    if(texture)own(texture,dyn);
+    if(wall)box(g,width+.06,height+.06,.065,0x815431,0,0,0,dyn);
+    else box(g,width+.06,.024,height+.06,0x99744b,0,.018,0,dyn);
+    const m=new THREE.Mesh(own(new THREE.PlaneGeometry(width,height),dyn),own(material(texture?0xffffff:0xceb998,{map:texture}),dyn));
+    if(wall)m.position.z=.038;else{m.rotation.x=-Math.PI/2;m.position.y=.036;}
+    g.add(m);return m;
+  };
+  const linkPhoto=(ref:CabinReference,g:THREE.Group,slot:CabinSlot,source:LinkResult,seq:number)=>{
+    const m=picture(g,imageMapForArtwork('beachPrint'),slot==='desk'?.57:.72,slot==='desk'?.42:.54,slot==='wallA');
+    const blob=source.photo?.blob??source.artwork;
+    if(!blob||source.status!=='ready')return;
+    // Uses source Blob only in transient view; after async completion trust the
+    // current generation/revision, not the stale previous editor selection.
+    void createImageBitmap(blob).then(bitmap=>{
+      if(disposed||revision!==seq||resolve?.(ref)?.status!=='ready'){bitmap.close();return;}
+      const t=own(new THREE.Texture(bitmap),dyn);t.colorSpace=THREE.SRGBColorSpace;t.needsUpdate=true;
+      own({dispose:()=>bitmap.close()},dyn);
+      const target=m.material as THREE.MeshStandardMaterial;target.map=t;target.needsUpdate=true;
+      // preserve original aspect, never crop
+      const ratio=bitmap.width/bitmap.height,planeRatio=(m.geometry.parameters.width??.72)/(m.geometry.parameters.height??.54);
+      if(ratio>planeRatio)m.scale.y=planeRatio/ratio;else m.scale.x=ratio/planeRatio;
+      render();
+    }).catch(()=>{ /* keep built-in art on decode failure */ });
+  };
+  const rebuild=(next:Cabin)=>{
+    const seq=++revision;
+    furnishings.clear();for(const d of dyn)d.dispose();dyn.length=0;
+    if(!preview.renderer)return;
+    for(const slot of CABIN_SLOTS){
+      const ref=next[slot],g=new THREE.Group();g.position.set(...POSITION[slot]);g.rotation.y=THREE.MathUtils.degToRad(ref?.angle??0);furnishings.add(g);
+      if(slot==='wallB')box(g,.64,.06,.03,0x9d6c42,0,.29,.02,dyn);
+      if(!ref)continue;
+      if(ref.kind==='flag'){
+        const f=flagLookup?.(ref.id);if(f){
+          const t=makeDecorationFlagTexture(f);
+          if(t)own(t,dyn);
+          const m=new THREE.Mesh(own(new THREE.PlaneGeometry(.66,.314),dyn),own(material(0xffffff,{map:t,transparent:true,alphaTest:.12,side:THREE.DoubleSide}),dyn));m.position.z=.022;g.add(m);
+        }continue;
+      }
+      if('generation'in ref){
+        const source=resolve?.(ref);
+        if(slot==='wallA'||slot==='desk')linkPhoto(ref,g,slot,source??{status:'missing',label:DEOKJEOK_COPY.deokjeok_preview_06},seq);
+        else if(source?.status==='ready'&&(ref.kind==='ijakGreeting'||ref.kind==='sound'||ref.kind==='stitch')){
+          if(ref.kind==='stitch'){box(g,.58,.20,.03,0x5d7e76,0,0,.02,dyn);}
+          else if(ref.kind==='sound'){box(g,.50,.21,.32,0x354f53,0,.12,0,dyn);}
+          else marimba(g);
+        }continue;
+      }
+      const item=ref.item;
+      if(item in ARTS||item==='logbook'){
+        picture(g,imageMapForArtwork(item),slot==='desk'?.57:.71,slot==='desk'?.42:.53,slot==='wallA');continue;
+      }
+      if(item==='lighthouse'){
+        cylinder(g,.09,.13,.37,0xece0c7,0,.18,0);
+        cylinder(g,.105,.105,.075,0xb7654d,0,.36,0);
+        cylinder(g,.10,.1,.085,0x89bfc0,0,.42,0);
+        const hat=new THREE.Mesh(own(new THREE.ConeGeometry(.12,.11,20),dyn),own(material(0xa34332),dyn));hat.position.y=.53;g.add(hat);
+      }else if(item==='glassBottle'||item==='flowerVase'||item==='springPot'){
+        cylinder(g,.085,.115,.21,item==='glassBottle'?0x70b9b2:0xb9755a,0,.105,0);
+        cylinder(g,.044,.06,.10,0x8aa993,0,.26,0);
+        if(item!=='glassBottle'){for(let i=0;i<3;i++){const s=(i-1)*.045;const stalk=cylinder(g,.01,.01,.18,0x47754c,s,.35,0);stalk.rotation.z=(i-1)*.25;const bloom=new THREE.Mesh(own(new THREE.SphereGeometry(.05,12,8),dyn),own(material(0xe8b37f),dyn));bloom.position.set(s,.45,0);g.add(bloom);}}
+      }else if(item==='compass'){
+        cylinder(g,.145,.145,.042,0x9b7442,0,.04,0);cylinder(g,.127,.127,.008,0xfff2c5,0,.065,0);
+        const hand=box(g,.025,.007,.18,0x8d4642,0,.074,0,dyn);hand.rotation.y=.6;
+      }else if(item==='marimba')marimba(g);
+      else if(item==='knot'){
+        const torus=new THREE.Mesh(own(new THREE.TorusGeometry(.105,.025,8,24),dyn),own(material(0xbe9c63),dyn));
+        if(slot==='wallB'){torus.position.set(0,0,.025);}else{torus.rotation.x=Math.PI/2;torus.position.y=.052;}
+        g.add(torus);
+      }else if(item==='woodBoat'){
+        box(g,.45,.11,.18,0xb88755,0,.1,0,dyn);box(g,.18,.14,.13,0x567e78,.025,.22,0,dyn);
+        cylinder(g,.011,.011,.31,0x785c36,0,.32,.019);
+      }else if(item==='starLamp'){
+        cylinder(g,.10,.13,.09,0xa9794f,0,.045,0);
+        const glow=new THREE.Mesh(own(new THREE.IcosahedronGeometry(.11,0),dyn),own(material(0xffd27e,{emissive:0xffde85,emissiveIntensity:.45}),dyn));glow.position.y=.21;g.add(glow);
+      }else if(item==='twoCloths'){
+        box(g,.5,.24,.31,0x384e51,0,.12,0,dyn);box(g,.25,.07,.012,0xd2a46b,-.08,.14,.16,dyn);
+      }else if(item in BUILTIN_ITEMS){box(g,.32,.10,.21,0xc39c6e,0,.05,0,dyn);}
+    }
+    // Radio remains physically present but off when there is no record.
+    if(!next.radio)box(furnishings,.43,.21,.31,0x6a665c,POSITION.radio[0],POSITION.radio[1]+.12,POSITION.radio[2],dyn);
+    render();
+  };
+  function marimba(g:THREE.Group){
+    box(g,.53,.08,.25,0x604c3e,0,.065,0,dyn);
+    for(let i=0;i<5;i++)box(g,.087,.035,.27-i*.023,0xb78d59,i*.10-.20,.122,0,dyn);
+  }
+  rebuild(cabin);
+  return {
+    update(next:Cabin){if(!disposed)rebuild(next);},
+    view(y:number,p:number){yaw=THREE.MathUtils.clamp(y,-30,30);pitch=THREE.MathUtils.clamp(p,-12,12);render();},
+    dispose(){disposed=true;revision++;for(const d of [...dyn,...baseResources])d.dispose();preview.dispose();}
+  };
+}

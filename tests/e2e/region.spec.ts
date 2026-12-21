@@ -67,8 +67,8 @@ test('?terrain=practice-sea 는 연습 바다 권역: 연습 모래톱만, 카�
   expect(errors).toEqual([]);
 });
 
-// 설계 07의 R-3: 덕적도 권역은 아직 권역 설명(regions.ts)과 장소 파일이 없다(R-4·R-6에서 더한다). 주소에 ?terrain=deokjeok 을 붙이면 윤곽·높이 지형만으로 열린다.
-// 권역·모래톱·바닷길·카드 구역·선착장·이름표·수평선 띠는 없고, 시작 자리는 깊은 바다이며, 그리기 150번·삼각형 30만 개 안이다.
+// 덕적도 정식 바다의 창작 시험 항구를 끈 상태에서도 해상 탐색은 가능하다.
+// 제안 장소·공식 하선 등급은 확인되지 않았으므로 카드·도장·선착장은 공개하지 않는다.
 type DeokProbe = {
   startPose: { x: number; z: number; h: number };
   play: { depthAt: (x: number, z: number) => number };
@@ -78,12 +78,12 @@ type DeokProbe = {
   sea: { horizonStats: () => unknown };
 };
 
-test('?terrain=deokjeok 은 윤곽·지형만으로 오류 없이 열리고, 깊은 바다에서 시작하며 성능 목표 안이다', async ({ page }) => {
+test('덕적도 공개 바다 모드: 선착장 없이 오류 없이 열리고 깊은 바다에서 시작하며 성능 목표 안이다', async ({ page }) => {
   const errors = watchErrors(page);
-  await page.goto('/?terrain=deokjeok');
+  await page.goto('/?terrain=deokjeok&deokjeok=0');
   await page.waitForFunction(() => (window.__iiv as Probe | undefined)?.ready === true);
   const p = await probe(page);
-  expect(p.region).toBeNull();
+  expect(p.region).toBe('deokjeok');
   expect(p.bar).toBeNull();
   expect(p.road).toBeNull();
   expect(p.zones).toEqual([]);
@@ -93,9 +93,9 @@ test('?terrain=deokjeok 은 윤곽·지형만으로 오류 없이 열리고, 깊
     const w = window.__iiv as unknown as DeokProbe;
     return { places: w.places ?? null, piers: w.pierCount, labels: w.labelCount, horizon: w.sea.horizonStats() ?? null, depth: w.play.depthAt(w.startPose.x, w.startPose.z) };
   });
-  expect(q.places).toBeNull();
+  expect(q.places).not.toBeNull();
   expect(q.piers).toBe(0);
-  expect(q.labels).toBe(0);
+  expect(q.labels).toBe(5);
   expect(q.horizon).toBeNull();
   expect(q.depth).toBeGreaterThan(2); // 배가 뜨고도 남는 깊이(배 흘수 0.7 m)
   expect(errors).toEqual([]);

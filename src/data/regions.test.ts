@@ -50,7 +50,7 @@ describe("해도 '인천 전체' 위의 자리(chart, 구상 08의 M-3)", () => 
   it('대이작도 권역은 (0, 0), 연습 바다는 적지 않았다(그 지도에 그리지 않는다)', () => {
     expect(IJAK.chart).toEqual({ x: 0, z: 0 });
     expect('chart' in PRACTICE).toBe(false);
-    expect(REGIONS.filter((r) => 'chart' in r).map((r) => r.id)).toEqual(['ijak']);
+    expect(REGIONS.filter((r) => 'chart' in r).map((r) => r.id)).toEqual(['ijak', 'deokjeok']);
   });
 
   it('chart를 안 적어도 통과한다(빠진 항목으로 알리지 않는다)', () => {
