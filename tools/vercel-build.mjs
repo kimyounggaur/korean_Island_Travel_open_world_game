@@ -1,14 +1,18 @@
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-const sailingFeatures = ['VITE_SEAMARK', 'VITE_SEAMANSHIP', 'VITE_HAND_MOORING'];
+const productionFeatures = [
+  'VITE_SEAMARK', 'VITE_SEAMANSHIP', 'VITE_HAND_MOORING',
+  'VITE_JOURNAL_TABS', 'VITE_LOOP1_BOARD', 'VITE_LOOP1_TIDES', 'VITE_LOOP1_REST', 'VITE_LOOP1_REWIND',
+  'VITE_VILLAGE_ASKS', 'VITE_VILLAGE_LOOK', 'VITE_VILLAGE_BOOK', 'VITE_VILLAGE_CHAIN', 'VITE_VILLAGE_TUNES',
+];
 
-// A Vercel production build offers the three features. A project setting of 0
-// or 1 still wins, and the player's two switches remain off until selected.
+// Offer the approved village and sailing features in production. Explicit project
+// values still win, and the player's sailing preference switches remain intact.
 export function vercelBuildEnv(source) {
   const env = { ...source };
   if (env.VERCEL_ENV === 'production') {
-    for (const name of sailingFeatures) {
+    for (const name of productionFeatures) {
       if (env[name] === undefined) env[name] = '1';
     }
   }

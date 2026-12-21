@@ -553,6 +553,8 @@ export class PortTravel {
     limit: number,
     private readonly pathBlocked?: PathBlocked,
     private readonly arrivalAllowed?: BerthAllowed,
+    /** A return visit can require a real deck transfer. A beach landing never counts. */
+    private readonly returnPoses?: (id:string)=>readonly {x:number;z:number;h:number}[]|undefined,
   ) {
     this.grid = new SeaGrid(heightAt, limit);
   }
@@ -606,7 +608,7 @@ export class PortTravel {
         t: s.t, lv, lvLater, model: s.levelAt };
       this.cores.set(id, memo);
     }
-    return assemble(port, s, memo.core, () => {
+    const ordinary=assemble(port, s, memo.core, () => {
       let r = this.reopens.get(id);
       const stale = !r || r.key !== cellKey || r.model !== s.levelAt || s.t < r.t ||
         (r.at === null ? s.t - r.t >= 1 : s.t >= r.at || s.t - r.t >= 1);
@@ -616,5 +618,21 @@ export class PortTravel {
       }
       return remainingMinutes(r!.at, s.t);
     });
+    // Only refine a successful, connected local arrival. A refusal, an outer
+    // anchorage or an invalid berth must preserve the ordinary plan.
+    if(!ordinary.ok||ordinary.kind!=='beside'||!this.arrivalAllowed)return ordinary;
+    const poses=this.returnPoses?.(id);
+    if(!poses?.length)return ordinary;
+    const water=this.grid.reachFrom(lv,start,this.pathBlocked);
+    for(const {x,z,h} of poses){
+      if(![x,z,h].every(Number.isFinite)||Math.hypot(x-port.root[0],z-port.root[1])>PORT.radius)continue;
+      const [px,pz]=closest(x,z,...port.root,...port.end),fromPier=Math.hypot(x-px,z-pz);
+      const dist=Math.hypot(x-s.boat.x,z-s.boat.z);
+      if(fromPier<=PORT.clear||fromPier>PORT.beside||dist<PORT.here||this.pathBlocked?.(x,z,px,pz,lv))continue;
+      const cell=this.grid.startCell(lv,x,z,this.pathBlocked);
+      if(cell<0||!water?.mark[cell]||!this.arrivalAllowed(x,z,h,lv,lvLater,s.t))continue;
+      return {ok:true,kind:'beside',x,z,h,dist,fromPier};
+    }
+    return ordinary;
   }
 }

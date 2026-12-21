@@ -33,6 +33,10 @@ export interface SearchEntry {
 export const normalizeSearch = (s: string): string => s.normalize('NFKC').toLocaleLowerCase('ko').replace(/\s+/g, ' ').trim();
 const compact = (s: string) => normalizeSearch(s).replace(/\s/g, '');
 
+export interface VillageSearchFeatures { asks?:boolean;chain?:boolean;tunes?:boolean;book?:boolean }
+export interface TaskSearchEntry {id:string; title:string; detail:string}
+export interface BookSearchEntry {id:string;title:string}
+
 export interface MungapSearchContext {
   readonly enabled: boolean;
   readonly land?: boolean;
@@ -52,7 +56,10 @@ export function buildSearchIndex(
   neighbors: readonly NeighborItem[] = [],
   mungap?: MungapSearchContext,
   village?: VillageContext,
-  sailing?: SailingFeatures,
+  features?:VillageSearchFeatures,
+  books:readonly BookSearchEntry[] = [],
+  tasks:readonly TaskSearchEntry[] = [],
+  sailing?:SailingFeatures,
 ): SearchEntry[] {
   const out: SearchEntry[] = [];
   for (const s of getRollbookSections({ mungap: mungap?.enabled, land: mungap?.land, sailing })) for (const c of s.cards) {
@@ -112,18 +119,26 @@ export function buildSearchIndex(
   if (village) {
     for (const [hint, notes] of revealed(village)) {
       for (const n of notes) {
-        const title = `${VILLAGE_T.noteLabel(n)} · ${noteAuthor(n)}`, description = noteText(n);
+        const title = `${VILLAGE_T.noteLabel(n)} · ${noteAuthor(n)}`, description = noteText(n,village.route);
         out.push({kind:'journal', id:`village-note-${n}`, title, description, text:title+' '+description, villageHint:hint});
       }
     }
   }
+  if(features?.asks)for(const task of tasks) {
+    if(!task.id.startsWith('village-task-'))continue;
+    out.push({kind:'journal',id:task.id,title:task.title,description:task.detail,text:'주민 부탁 '+task.title+' '+task.detail});
+  }
+  if(features?.book)for(const b of books)out.push({kind:'journal',id:'village-book-'+b.id,title:b.title,description:'바다 수첩',text:'바다 수첩 '+b.title});
   if (journal) {
     const visits = new Map(visitedHints(village).map(h => [villageStampId(h),h]));
     for (const stamp of journal.stamps.all()) {
       if (stamp.id.startsWith('village-hint-')) {
         const hint = visits.get(stamp.id);
         if (hint) out.push({...stampEntry(stamp), villageHint:hint});
-      } else out.push(stampEntry(stamp));
+        else if(village?.route==='buoy'&&stamp.id===villageStampId('soijak-lookout')&&village.memory.hints['soijak-lookout']==='visited')out.push(stampEntry(stamp));
+      } else if ((!stamp.id.startsWith('village-ask-')||features?.asks) &&
+        (!stamp.id.startsWith('village-chain-')||features?.chain) &&
+        (!stamp.id.startsWith('village-tune-')||features?.tunes))out.push(stampEntry(stamp));
     }
     for (const vp of journal.pairedIds) {
       const pair = journal.pair(vp); const spot = spots.find(s=>s.id===vp);

@@ -12,3 +12,9 @@ it('prevents target flicker but honors a clear distance change',()=>{
   expect(orderActions([...rows,{...rows[3],distance:.2}],'board')[0].id).toBe('board');
   expect(orderActions([...rows,{...rows[3],distance:.3}],'board')[0].id).toBe('exhibit');
 });
+
+it('keeps all three seated controls above more when rewind is enabled',()=>{
+  const rewind:Candidate={id:'rewind',target:'rewind',label:'rewind',distance:Infinity};
+  expect(orderActions([...rows,rewind]).slice(0,3).map(a=>a.id)).toEqual(['stand','rest','rewind']);
+  expect(orderActions([...rows.filter(a=>a.id!=='rest'),rewind]).slice(0,2).map(a=>a.id)).toEqual(['stand','rewind']);
+});

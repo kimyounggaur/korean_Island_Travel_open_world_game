@@ -344,9 +344,14 @@ export class PhotoFlow {
       this.d.stamps.add({ id: `pair-${sp.id}`, title: `${TEXT.pairStamp} · ${sp.name}`, clock: inp.clock, level: inp.level });
       this.d.tone([523, 659, 784], 0.22);
       this.cancelPendingJournal();
+      const ijGeneration = this.d.journal.ijakMemory.generation;
+      const spotId=sp.id, token=this.gen;
       this.journalTimer = setTimeout(() => {
         this.journalTimer = null;
-        if (this.d.canShoot()) this.d.openJournal(sp.id,generation);
+        const pair=this.d.journal.pair(spotId);
+        if (token===this.gen && ijGeneration===this.d.journal.ijakMemory.generation && !document.hidden &&
+            !this.busy && !this.isOpen && !this.fullAsking && pair.low && pair.high &&
+            this.d.spots().some(s=>s.id===spotId) && this.d.canShoot()) this.d.openJournal(spotId,generation);
       }, 700);
     }
   }

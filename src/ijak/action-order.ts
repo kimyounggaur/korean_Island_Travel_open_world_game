@@ -1,7 +1,7 @@
 import type { IjakAction, IjakActionView } from '../ui/ijak-panel';
 
 export interface Candidate extends IjakActionView { distance:number; target:string }
-const nearby:IjakAction[]=['music','board','exhibit','buoy','map'];
+const nearby:IjakAction[]=['music','board','exhibit','buoy','map','ask-haneul','ask-doyun','ask-yeonok','ask-chorong','ask-lamp'];
 export function orderActions(input:readonly Candidate[],previous?:string):IjakActionView[] {
   const unique=new Map<string,Candidate>();
   for(const c of input) {
@@ -13,7 +13,8 @@ export function orderActions(input:readonly Candidate[],previous?:string):IjakAc
   const first=front.find(x=>x.target===previous && x.distance<=front[0].distance+.25)??front[0];
   const seat=list.find(x=>x.id==='sit'||x.id==='stand');
   const extra=list.find(x=>x.id==='rest')??list.find(x=>x.id==='talk');
-  const fixed=[first,seat,extra];
+  const rewind=list.find(x=>x.id==='rewind');
+  const fixed=rewind?[seat,list.find(x=>x.id==='rest'),rewind].filter(Boolean):[first,seat,extra];
   const others=list.filter(x=>!fixed.includes(x));
   return [...fixed.map(x=>x??others.shift()),...others].filter((x):x is Candidate=>!!x)
     .map(({id,target,label,disabled})=>({id,target,label,disabled}));

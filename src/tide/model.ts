@@ -175,3 +175,28 @@ export function nextSpringNeap(m: TideModel, t: number, kind: 'spring' | 'neap')
   const ahead = (((target - psi) % 360) + 360) % 360;
   return t + ahead / beatSpeed;
 }
+
+/** Past extrema in [t0-hours, t0), latest first. Includes turn points at the left boundary. */
+export function previousExtrema(m: TideModel, t0: number, hours = 13): { t: number; kind: ExtremeKind }[] {
+  if (!Number.isFinite(t0) || !Number.isFinite(hours) || hours <= 0) return [];
+  const from = t0 - hours, step = 1 / 30, out: { t: number; kind: ExtremeKind }[] = [];
+  // An exact zero at the right endpoint belongs to the present, not the past.
+  let b = t0, rb = rate(m,b);
+  for (let i = 1, steps = Math.ceil(hours / step); i <= steps; i++) {
+    const a = Math.max(from,t0 - i * step), ra = rate(m,a);
+    if (!Number.isFinite(ra) || !Number.isFinite(rb)) return [];
+    const kind = ra <= 0 && rb > 0 ? 'low' : ra >= 0 && rb < 0 ? 'high' : null;
+    if (kind !== null) {
+      let lo = a, hi = b;
+      for (let k = 0; k < 24; k++) {
+        const mid = (lo + hi) / 2, r = rate(m, mid);
+        if (kind === 'low' ? r <= 0 : r >= 0) lo = mid;
+        else hi = mid;
+      }
+      const t = Math.max(from,(lo + hi) / 2);
+      if (t < t0 - 1e-8 && (!out.length || Math.abs(out.at(-1)!.t - t) > 1e-6)) out.push({t,kind});
+    }
+    b = a; rb = ra;
+  }
+  return out;
+}

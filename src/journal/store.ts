@@ -8,7 +8,7 @@ import {
   type SeamanshipDelta, type SeamanshipOptions, type StoredSeamanship, type SeamanshipEvidence,
 } from './seamanship';
 import {
-  cloneVillage, decodeVillage, emptyVillage, mergeVillage, recordCounter, villageStampId, VILLAGE_MEMORY_KEY,
+  cloneVillage, decodeVillage, emptyVillage, mergeVillage, recordCounter, actionStampId, villageStorageRecord, VILLAGE_MEMORY_KEY,
   type VillageAction, type VillageMemory, type StoredVillage,
 } from './record-box';
 import { JOURNAL_T } from '../ui/texts';
@@ -284,11 +284,27 @@ function mungapChanged(before: MungapMemory, after: MungapMemory): boolean {
   return before.generation !== after.generation || before.epoch !== after.epoch || before.version !== after.version;
 }
 
-function updateVillageRecord(raw: unknown, ijak: unknown, expected: VillageMemory, action: VillageAction): StoredVillage {
+function updateVillageRecord(raw: unknown, ijak: unknown, expected: VillageMemory, action: VillageAction,
+  photos: readonly PhotoRecord[] = [], quiz: unknown = null): StoredVillage {
   const common = decodeIjak(ijak);
   const village = decodeVillage(raw, common.memory.generation);
   const writable = common.writable && village.writable;
   if (!writable) return { ok: false, changed: false, writable, memory: village.memory };
+  // Check the actual durable evidence in the same transaction as the award.
+  if (action.type === 'tellAsk' && village.memory.asks[action.id]?.state === 'accepted') {
+    const ask = village.memory.asks[action.id]!;
+    let ready = false;
+    if (action.id === 'haneul') ready = !!quiz && typeof (quiz as QuizAnswer).ok === 'boolean';
+    else if (action.id === 'doyun') ready = !!village.memory.lamp.method;
+    else {
+      const routeOK = (vp:string) => vp === ask.route || (ask.route==='soijak-lookout'&&vp==='buoy-keunpulan');
+      const same = (p:PhotoRecord) => routeOK(p.vp) && p.slot === 'low' && p.level <= -2.4;
+      ready = [common.memory.display.left,common.memory.display.right].some(frame =>
+        frame.kind === 'slot' ? routeOK(frame.vp) && frame.slot === 'low' && photos.some(p=>p.vp===frame.vp&&same(p)) :
+        frame.kind === 'pinned' ? photos.some(p => same(p) && p.id === frame.id && p.displayTag === frame.tag) : false);
+    }
+    if (!ready) return {ok:false,changed:false,writable,memory:village.memory};
+  }
   return { ...mergeVillage(village.memory, expected, action), writable };
 }
 
@@ -360,12 +376,12 @@ export class MemoryStore implements JournalStore {
     return result;
   }
   async saveVillage(expected: VillageMemory, action: VillageAction): Promise<StoredVillage> {
-    const result = updateVillageRecord(this.village, this.ijak, expected, action);
+    const result = updateVillageRecord(this.village, this.ijak, expected, action, [...this.photos.values()], this.quiz);
     if (result.changed) {
       this.village = cloneVillage(result.memory);
       if (result.stamp) this.stamps.set(result.stamp.id, { ...result.stamp });
-    } else if (result.ok && action.type === 'visitHint') {
-      result.stamp = structuredClone(this.stamps.get(villageStampId(action.id)));
+    } else if (result.ok && actionStampId(action)) {
+      result.stamp = structuredClone(this.stamps.get(actionStampId(action)!));
     }
     return result;
   }
@@ -581,18 +597,20 @@ class IdbStore implements JournalStore {
     }
   }
   async saveVillage(expected: VillageMemory, action: VillageAction): Promise<StoredVillage> {
-    const tx = this.db.transaction([S_META, S_STAMPS], 'readwrite');
+    const tx = this.db.transaction(action.type==='tellAsk' ? [S_META,S_STAMPS,S_PHOTOS] : [S_META,S_STAMPS], 'readwrite');
     const done = txDone(tx), meta = tx.objectStore(S_META), stamps = tx.objectStore(S_STAMPS);
     try {
-      const [raw, ijak] = await Promise.all([
+      const [raw, ijak, photos, quiz] = await Promise.all([
         asPromise(meta.get(VILLAGE_MEMORY_KEY)), asPromise(meta.get(IJAK_MEMORY_KEY)),
+        action.type==='tellAsk' && action.id==='yeonok' ? asPromise(tx.objectStore(S_PHOTOS).getAll() as IDBRequest<PhotoRecord[]>) : Promise.resolve([]),
+        action.type==='tellAsk' && action.id==='haneul' ? asPromise(meta.get('quiz')) : Promise.resolve(null),
       ]);
-      const result = updateVillageRecord(raw, ijak, expected, action);
+      const result = updateVillageRecord(raw, ijak, expected, action, photos, quiz);
       if (result.changed) {
-        meta.put({ key: VILLAGE_MEMORY_KEY, ...result.memory });
+        meta.put({ key: VILLAGE_MEMORY_KEY, ...villageStorageRecord(result.memory) });
         if (result.stamp) stamps.put(result.stamp);
-      } else if (result.ok && action.type === 'visitHint') {
-        result.stamp = await asPromise(stamps.get(villageStampId(action.id)));
+      } else if (result.ok && actionStampId(action)) {
+        result.stamp = await asPromise(stamps.get(actionStampId(action)!));
       }
       await done;
       return result;

@@ -49,3 +49,5 @@
   #villageBoard .vb-toggle strong{grid-column:1}
   #villageBoard .vb-state{grid-area:1/2/3/3}
 }
+#villageBoard .vb-more{width:100%;margin:10px 0}
+#villageBoard .vb-past{margin-top:3px}

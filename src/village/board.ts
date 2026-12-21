@@ -1,16 +1,16 @@
 import type { Scene } from 'three';
 import type { IjakLayout } from '../ijak/layout';
 import type { Journal } from '../journal/journal';
-import { noteTargets, type HintId, type NoteId } from '../journal/record-box';
+import { noteTarget, type HintId, type NoteId, type RouteProfile } from '../journal/record-box';
 import type { PlaySession } from '../play/session';
 import { WALK } from '../play/walk';
-import { BoardPanel } from '../ui/board-panel';
+import { BoardPanel,type BoardSnapshot } from '../ui/board-panel';
 import type { MapHint } from '../ui/sea-map';
 import { VILLAGE_T as T } from '../ui/texts';
 import { Dwell, makeTargets, visibleHints, type HintTarget, type Point, type Sample } from './hints';
 import { BoardModels } from './models';
 import type { BoardSpot, LoopSpots } from '../ijak/spots';
-import { boardNotes, hintCards, hintName, isZone, type BoardId, type VillageContext } from './notes';
+import { boardNotes, hintCards, hintName, isZone, noteState, type BoardId, type VillageContext } from './notes';
 
 export interface BoardAction {
   id: 'board';
@@ -25,6 +25,11 @@ interface Options {
   viewpoints: readonly (Point & {id:string})[];
   boards: LoopSpots['boards'];
   tides: boolean;
+  asks?:boolean;
+  doyun?:boolean;
+  yeonok?:boolean;
+  chain?:boolean;
+  route?:RouteProfile;
   syncLocks: () => void;
   walkGate: (x:number,z:number,toX:number,toZ:number) => string;
   neap: () => boolean;
@@ -61,21 +66,29 @@ export class VillageController {
   private sample?: Sample;
   private readonly state: VillageContext;
   private life = 0;
+  private restore?: {id:BoardId;generation:number;snapshot:BoardSnapshot};
 
   constructor(private readonly d: Options) {
     this.boards = d.boards;
     this.targets = makeTargets(d.layout,d.viewpoints);
-    this.state = {memory:d.journal.villageMemory,tides:d.tides,available:new Set(this.targets.keys())};
+    this.state = {memory:d.journal.villageMemory,tides:d.tides,asks:d.asks,doyun:d.doyun,yeonok:d.yeonok,chain:d.chain,route:d.route??'buoy',available:new Set(this.targets.keys())};
     this.sites = Object.values(d.boards).filter(b => b.valid && boardNotes(b.id,this.state).length);
     this.models = new BoardModels(d.scene,this.sites);
     this.panel = new BoardPanel({
       syncLocks:d.syncLocks, neap:d.neap,
+      route:this.state.route,
       read:n => this.read(n),
-      map:n => this.openHint(noteTargets[n]),
+      map:n => {
+        const target=noteTarget(n,this.state.route);
+        if(!target||!this.prompt||!this.panel.isOpen)return;
+        this.restore={id:this.prompt.target,generation:this.state.memory.generation,snapshot:this.panel.snapshot(n)};
+        this.openHint(target);
+      },
       card:n => {
-        if (!this.state.memory.read.includes(n)) return;
+        const target=noteTarget(n,this.state.route);
+        if (!target||noteState(n,this.state.memory,this.state.route)==='unread') return;
         this.close();
-        d.card(hintCards[noteTargets[n]]);
+        d.card(hintCards[target]);
       },
     });
     this.index();
@@ -86,13 +99,18 @@ export class VillageController {
       this.state.memory = memory;
       // Resident dialogue and neap reminders use this record too. Keep scroll
       // positions and keyboard focus intact when the visible notes have not changed.
-      if (old.generation === memory.generation && old.read.length === memory.read.length &&
-          old.read.every(n => memory.read.includes(n) && old.hints[noteTargets[n]] === memory.hints[noteTargets[n]])) return;
+      const before={...this.state,memory:old};
+      const changed=this.sites.some(site=>{
+        const a=boardNotes(site.id,before),b=boardNotes(site.id,this.state);
+        return String(a)!==String(b)||b.some(n=>noteState(n,old,this.state.route)!==noteState(n,memory,this.state.route));
+      });
+      if (!changed&&old.generation===memory.generation) return;
+      const oldVisible=new Set(this.annotations.map(h=>h.id));
       this.index();
       for (const p of this.open) {
-        if (!old.hints[p.id]) this.dwell.open(p,this.sample);
+        if (!oldVisible.has(p.id)) this.dwell.open(p,this.sample);
       }
-      this.panel.refresh(memory);
+      this.panel.refresh(memory,this.prompt?boardNotes(this.prompt.target,this.state):undefined);
       d.onChange();
     });
   }
@@ -107,6 +125,7 @@ export class VillageController {
   get isOpen(): boolean { return this.panel.isOpen; }
   get action(): BoardAction | null { return this.isOpen ? null : this.prompt; }
   openBoard(): void {
+    this.restore=undefined;
     const id = this.action?.target;
     if (id) this.panel.open(id,boardNotes(id,this.state),this.state.memory);
   }
@@ -118,7 +137,7 @@ export class VillageController {
   private async read(id: NoteId): Promise<boolean> {
     if (!this.isOpen || !this.prompt || !boardNotes(this.prompt.target,this.state).includes(id)) return false;
     const epoch = this.life;
-    const result = await this.d.journal.updateVillage({type:'readNote',id},this.state.memory);
+    const result = await this.d.journal.updateVillage({type:'readNote',id,target:noteTarget(id,this.state.route)},this.state.memory);
     return epoch === this.life && result.ok && result.memory.read.includes(id);
   }
   private async visit(id: HintId, level: number): Promise<void> {
@@ -141,9 +160,24 @@ export class VillageController {
     sample.blocked ||= this.isOpen || p.uiLock;
     for (const id of this.dwell.tick(sample,dt,this.open)) void this.visit(id,p.lv);
   }
+  /** Consume the original map request. Validate the current walking location even if no frame advanced while it was open. */
+  resumeAfterMap(p:PlaySession,blocked:boolean):boolean {
+    const r=this.restore;this.restore=undefined;
+    if(!r||r.generation!==this.state.memory.generation||blocked||this.isOpen)return false;
+    const support=p.mode==='walk'?p.walkSupport:null;
+    const ground=support?.kind==='ground'&&p.lv-support.y<=WALK.maxDepth;
+    const at:Sample={...p.at,mode:p.mode,ground,blocked:!!p.warnOn||!!p.missedOpen};
+    const prompt=nearbyBoard(this.sites,at,this.d.walkGate,r.id);
+    if(prompt?.target!==r.id)return false;
+    this.prompt=prompt;
+    this.panel.open(r.id,boardNotes(r.id,this.state),this.state.memory,r.snapshot);
+    return this.isOpen;
+  }
+  cancelMapRestore():void {this.restore=undefined;}
   close(): void { this.panel.close(); }
   reset(): void {
     this.life++;
+    this.cancelMapRestore();
     this.close();
     this.prompt = null;
     this.sample = undefined;

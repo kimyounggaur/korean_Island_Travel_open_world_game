@@ -1,0 +1,8 @@
+.village-ask-panel{pointer-events:auto;z-index:8;width:min(330px,calc(100vw - 16px));max-height:min(42dvh,260px);overflow:auto;overscroll-behavior:contain}
+.village-ask-panel[hidden]{display:none}
+.village-ask-panel>div{display:flex;flex-wrap:wrap;gap:6px}
+.village-ask-panel button{min-height:44px;flex:1 1 auto;white-space:normal}
+.village-ask-panel p{white-space:normal;line-height:1.45}
+.village-ask-card{margin-block:10px;padding:10px;border:1px solid #b3a280;border-radius:9px}
+.village-ask-card h3{margin:0 0 8px}
+.village-ask-card button{min-height:44px}

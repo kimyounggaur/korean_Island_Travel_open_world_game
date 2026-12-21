@@ -3,7 +3,10 @@ import { defineConfig, devices } from '@playwright/test';
 // 흐름 시험. 개발 서버(vite)를 띄우고 컴퓨터 화면, 폰 세로, 폰 가로 세 가지로 연다.
 // PW_CHROME_PATH: 설치된 크롬을 쓰고 싶을 때 실행 파일 경로(보통은 비워 둔다).
 // PW_SWIFTSHADER=1: 그래픽 장치가 없는 환경에서 소프트웨어로 3D를 그린다(보통은 비워 둔다).
-const port = 5199;
+// Use an isolated Vite process for regression runs. A source save must not
+// reload the game halfway through a photo, a navigation, or an IDB write.
+const port = Number(process.env.PW_PORT ?? 5199);
+if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error('Invalid PW_PORT');
 const exe = process.env.PW_CHROME_PATH;
 const soft = process.env.PW_SWIFTSHADER === '1';
 
@@ -24,7 +27,8 @@ export default defineConfig({
   webServer: {
     command: `npx vite --port ${port} --strictPort --host 127.0.0.1`,
     url: `http://127.0.0.1:${port}`,
-    reuseExistingServer: !process.env.CI,
+    env: { IIV_TEST_SERVER: '1' },
+    reuseExistingServer: process.env.PW_REUSE_SERVER === '1',
     timeout: 120_000,
   },
   projects: [

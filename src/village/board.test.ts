@@ -28,7 +28,8 @@ function context(ids: readonly NoteId[] = noteIds, visit = false): VillageContex
   let m = emptyVillage();
   for (const id of ids) {
     m = mergeVillage(m,m,{type:'readNote',id}).memory;
-    if (visit) m = mergeVillage(m,m,{type:'visitHint',id:noteTargets[id],stamp}).memory;
+    const target=noteTargets[id];
+    if (visit&&target) m = mergeVillage(m,m,{type:'visitHint',id:target,stamp}).memory;
   }
   return {memory:m,tides:true};
 }
@@ -188,4 +189,40 @@ describe('N04–05 search and island cards', () => {
     expect(visitedSightIndices(['lookout'],['부아산','부아산 휴게소'])).toEqual(new Set());
     expect(visitedSightIndices(['lookout'],['전망대','부 아 산'])).toEqual(new Set([1]));
   });
+});
+
+describe('expanded board route and gating',()=>{
+  it('shows five starting notes at Daeijak and never assigns a false map target',()=>{
+    const ctx:VillageContext={memory:emptyVillage(),tides:true,asks:true,chain:true,route:'buoy',available:new Set(targets.keys())};
+    expect(boardNotes('daeijak',ctx)).toEqual([1,2,3,4,11]);
+    expect(boardNotes('seungbong',ctx)).toEqual([8,9,10]);
+    for (const n of [1,6,9] as const) ctx.memory=mergeVillage(ctx.memory,ctx.memory,{type:'readNote',id:n,target:'buoy-keunpulan'}).memory;
+    ctx.memory=mergeVillage(ctx.memory,ctx.memory,{type:'readNote',id:3}).memory;
+    ctx.memory=mergeVillage(ctx.memory,ctx.memory,{type:'readNote',id:11}).memory;
+    expect(ctx.memory.chain.state).toBe('first');
+    expect(revealed(ctx).get('buoy-keunpulan')).toEqual([1,6,9]);
+    expect(revealed(ctx).size).toBe(1);
+  });
+  it('keeps old lookout visits historical and reopens a changed destination only upon rereading',()=>{
+    const ctx={...context([1,6],true),route:'buoy' as const};
+    expect(noteState(1,ctx.memory,'buoy')).toBe('unread');
+    expect(revealed(ctx).size).toBe(0);
+    ctx.memory=mergeVillage(ctx.memory,ctx.memory,{type:'readNote',id:1,target:'buoy-keunpulan'}).memory;
+    expect(ctx.memory.hints['soijak-lookout']).toBe('visited');
+    expect(ctx.memory.hints['buoy-keunpulan']).toBe('open');
+    expect(revealed(ctx).get('buoy-keunpulan')).toEqual([1]);
+  });
+});
+
+it('omits requests whose underlying activity is unavailable and indexes only accepted tasks',()=>{
+  const memory=emptyVillage();
+  memory.asks.yeonok={state:'changed',revision:1};
+  const context={memory,tides:true,asks:true,chain:true,doyun:false,yeonok:false};
+  expect(boardNotes('daeijak',context)).toEqual([1,2,4,11]);
+  expect(boardNotes('seungbong',context)).not.toContain(10);
+  const tasks=[{id:'village-task-haneul',title:'하늘',detail:'물음 카드'}];
+  const index=(asks:boolean)=>buildSearchIndex(loadRegistry(),loadChart(),loadIslands(),null,[],null,[],[],undefined,context,{asks},[],tasks);
+  expect(index(false).some(x=>x.id===tasks[0].id)).toBe(false);
+  expect(index(true).filter(x=>x.id===tasks[0].id)).toMatchObject([{kind:'journal',title:'하늘'}]);
+  expect(index(true).some(x=>x.id.startsWith('village-task-yeonok'))).toBe(false);
 });

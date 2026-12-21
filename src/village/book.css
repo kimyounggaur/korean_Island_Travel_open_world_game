@@ -1,0 +1,10 @@
+.village-book{margin:16px 0}
+.village-book .book-fact{padding:12px 0;border-bottom:1px solid var(--line);scroll-margin-top:20px}
+.village-book .book-fact h3{margin:4px 0 10px;font-size:calc(17px * var(--rt,1))}
+.book-slots{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr));gap:6px}
+.book-slot{border:1px solid var(--line);padding:8px;border-radius:8px;min-width:0;font-size:calc(13px * var(--rt,1))}
+.book-slot b{display:block;font-size:inherit;margin-bottom:4px}
+.book-state{display:inline-block;border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+.book-slot p{margin:6px 0 0;overflow-wrap:anywhere}
+.book-finish{font-size:calc(14px * var(--rt,1));line-height:1.5;color:var(--sand)}
+@media(max-width:360px){.book-slots{grid-template-columns:1fr}}

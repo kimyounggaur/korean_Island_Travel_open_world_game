@@ -82,6 +82,7 @@ export class SoijakController {
     this.changed();
   }
   get isOpen(){return this.panel.isOpen;}
+  get busyMusic(){return performance.now()<this.playingUntil;}
   get paused(){return this.panel.paused;}
   get isResting(){return this.resting;}
   get isTelescope(){return this.telescope;}

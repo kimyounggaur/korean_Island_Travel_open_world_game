@@ -26,6 +26,25 @@ export interface VisitFrame extends XZ {
   pierId: string | null;
 }
 
+/** Shared geometry for the greeting and resident requests. Each feature keeps
+ * its own timer, revision and durable result. Pauses break the interval without
+ * discarding embarkation. Teleports or leaving the boat invalidate it. */
+export function departureStep(frame:VisitFrame, anchor:XZ, previous:XZ):'cancel'|'pause'|'advance' {
+  if(frame.mode!=='boat'||!Number.isFinite(frame.x)||!Number.isFinite(frame.z))return 'cancel';
+  const dt=frame.dt;
+  const continuous=Number.isFinite(dt)&&dt>0&&dt<=.25;
+  const delta=Math.hypot(frame.x-previous.x,frame.z-previous.z);
+  if(delta>IJAK_VISIT.maxSailingSpeed*(continuous?dt:.25)+.5)return 'cancel';
+  if(!continuous||frame.blocked||!frame.moving||delta<=1e-5)return 'pause';
+  const far=(v:XZ)=>Math.hypot(v.x-anchor.x,v.z-anchor.z)>IJAK_VISIT.departureDistance;
+  return far(frame)&&far(previous)?'advance':'pause';
+}
+
+export function inReturnPlaza(f:VisitFrame):boolean {
+  return f.mode==='walk' && f.pierId===IJAK_PIER_ID && f.ground && f.inPlaza && !f.blocked &&
+    Number.isFinite(f.x) && Number.isFinite(f.z) && Number.isFinite(f.dt) && f.dt>0 && f.dt<=.25;
+}
+
 interface Departure {
   revision: number;
   anchor: XZ;
@@ -77,31 +96,15 @@ export class VisitMachine {
   tick(f: VisitFrame, greeting: Greeting | null): 'away' | 'answer' | null {
     const d = this.departure;
     if (d) {
-      if (!greeting || greeting.revision !== d.revision || greeting.phase !== 'waiting' ||
-          f.mode !== 'boat' || !Number.isFinite(f.x) || !Number.isFinite(f.z)) {
+      const step=departureStep(f,d.anchor,d.last);
+      if (!greeting || greeting.revision !== d.revision || greeting.phase !== 'waiting' || step==='cancel') {
         this.departure = null;
       } else {
-        const previous = d.last;
-        const delta = Math.hypot(f.x - previous.x, f.z - previous.z);
-        const dt = f.dt;
-        // A paused/hidden frame, skipped clock, or a teleport invalidates a continuous segment.
-        // Keep the last location on normal stalling frames; a discontinuity discards the candidate.
-        const continuous = Number.isFinite(dt) && dt > 0 && dt <= 0.25;
-        if (delta > IJAK_VISIT.maxSailingSpeed * (continuous ? dt : .25) + 0.5) {
+        d.last = { x: f.x, z: f.z };
+        d.elapsed = step==='advance' ? d.elapsed+f.dt : 0;
+        if (d.elapsed + 1e-9 >= IJAK_VISIT.departureSeconds) {
           this.departure = null;
-        } else {
-          d.last = { x: f.x, z: f.z };
-          const within = Math.hypot(f.x - d.anchor.x, f.z - d.anchor.z) <= IJAK_VISIT.departureDistance;
-          const previouslyWithin = Math.hypot(previous.x - d.anchor.x, previous.z - d.anchor.z) <= IJAK_VISIT.departureDistance;
-          if (!continuous || f.blocked || !f.moving || delta <= 1e-5 || within || previouslyWithin) {
-            d.elapsed = 0;
-          } else {
-            d.elapsed += dt;
-            if (d.elapsed + 1e-9 >= IJAK_VISIT.departureSeconds) {
-              this.departure = null;
-              return 'away';
-            }
-          }
+          return 'away';
         }
       }
     }
@@ -111,8 +114,7 @@ export class VisitMachine {
       if (!greeting || greeting.revision !== l.revision || greeting.phase !== 'away' ||
           f.mode !== 'walk' || f.pierId !== IJAK_PIER_ID) {
         this.landing = null;
-      } else if (f.blocked || !f.ground || !f.inPlaza || !Number.isFinite(f.dt) ||
-                 !(f.dt > 0 && f.dt <= 0.25)) {
+      } else if (!inReturnPlaza(f)) {
         l.elapsed = 0;
       } else {
         l.elapsed += f.dt;

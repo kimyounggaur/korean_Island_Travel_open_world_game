@@ -2,6 +2,7 @@
  * 항해록 화면(#journal): 발견 도장, 지점별 물때 짝 사진, 물음 카드, 앨범, 내 배, 기록 지우기.
  * 글자는 모두 이 파일에서 만들고, 안에 들어가는 이름은 HTML로 쓰기 전에 걸러 낸다.
  */
+import { VILLAGE_COPY } from "./texts";
 import type { Journal, Pair, PhotoView } from '../journal/journal';
 import type { Skill } from '../journal/seamanship';
 import type { SailingFeatures } from '../play/sailing-features';
@@ -22,6 +23,15 @@ interface JournalLoop {
   tabs: boolean;
   board: boolean;
   tides: boolean;
+  asks?: boolean;
+  chain?: boolean;
+  look?: boolean;
+  book?: boolean;
+  tunes?: boolean;
+  rewind?: boolean;
+  peopleHtml?(): string;
+  notebookHtml?(): string;
+  peopleClick?(button: HTMLButtonElement): void;
   noteText(id: NoteId): string;
   hintName?(id: HintId): string;
 }
@@ -84,6 +94,7 @@ export class JournalUi {
   private boat?: BoatJournal;
   private tabs: Tab[] = [];
   private selected: Tab = 'found';
+  private quizSpot?:string;
   private armed = false;
   private clearTimer: ReturnType<typeof setTimeout> | null = null;
   private clearing = false;
@@ -121,6 +132,7 @@ export class JournalUi {
       else if (b.dataset.neighborSpot !== undefined) this.openNeighbor(b);
       else if (b.dataset.quiz !== undefined) this.answer(b);
       else if (b.id === 'jClear') this.clickClear(b);
+      else this.loop?.peopleClick?.(b);
     });
     body.addEventListener('keydown', (event) => {
       if (!this.loop?.tabs || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -152,11 +164,10 @@ export class JournalUi {
     }
   }
 
-  private quizSpot?: string;
   open(target?: { recordId: string } | { spotId: string }): void {
     this.exitNeighbor();
-    this.quizSpot = target && 'spotId' in target ? target.spotId : undefined;
     this.selected = this.journal.firstUnseenTab;
+    this.quizSpot=target && 'spotId' in target?target.spotId:undefined;
     if (target && 'spotId' in target) this.selected = 'photos';
     else if (target && this.journal.stamps.has(target.recordId)) this.selected = 'found';
     else if (target && this.journal.photos.some(p => p.id === target.recordId)) this.selected = 'photos';
@@ -331,7 +342,8 @@ export class JournalUi {
       const craft = this.journal.seamanship;
       const hasBoat = this.loop?.sailing?.craftAvailable || craft.deeds.length ||
         Object.values(craft.facts).some(fact => fact.length) || !this.journal.seamanshipWritable;
-      b.textContent = JT.clearArmed + (hasBoat ? JT.clearBoatNote : '') + JT.keepPins;
+      b.textContent = JT.clearArmed + (hasBoat ? JT.clearBoatNote : '') +
+        (this.loop?.board||this.loop?.asks||this.loop?.book||this.loop?.chain||this.loop?.tunes?VILLAGE_COPY.journal_ui.text05:JT.keepPins);
       b.classList.add('warn');
       b.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
       this.cancelClearTimer();
@@ -375,11 +387,16 @@ export class JournalUi {
     if (this.clearing || this.journal.isClearing) return;
     this.cancelClearTimer();
     this.armed = false;
-    const sheet = this.loop?.tabs || this.boat ? this.body.closest?.<HTMLElement>('.sheet') : null;
+    const sheet = this.body.closest?.<HTMLElement>('.sheet');
     const scrollTop = sheet?.scrollTop ?? 0;
     const focused = sheet && document.activeElement instanceof HTMLElement &&
       this.body.contains(document.activeElement) ? document.activeElement : null;
-    const content: Pages = { found: this.foundHtml(), photos: this.photosHtml(), boat: this.boat?.render(this.body) };
+    const memory=this.journal.villageMemory;
+    const showPeople=this.loop?.asks || (this.loop?.chain && memory.chain.state!=='hidden') ||
+      (this.loop?.tunes && memory.tunes.heard.length);
+    const content: Pages = {found:this.foundHtml(),photos:this.photosHtml(),boat:this.boat?.render(this.body),
+      people:showPeople?this.loop?.peopleHtml?.():undefined,
+      notebook:this.loop?.book?this.loop.notebookHtml?.():undefined};
     this.tabs = TABS.order.map(([id]) => id).filter(id => !!content[id]);
     if (!this.tabs.includes(this.selected)) this.selected = this.tabs[0];
     let h = this.loop?.tabs ? this.tabsHtml(content)
@@ -395,8 +412,9 @@ export class JournalUi {
         (focused.id && el.id === focused.id) ||
         (['recordId', 'spotId', 'neighborSpot', 'quizIndex'] as const).some(key =>
           focused.dataset[key] !== undefined && el.dataset[key] === focused.dataset[key]));
-      const fallback = focused.id.startsWith('j-skill-') ? this.body.querySelector<HTMLElement>('#jBoat')
-        : this.body.querySelector<HTMLElement>('[data-j-tab][aria-selected="true"]') ?? this.firstHeading();
+      const feedback = this.journal.quiz && focused.dataset.quizIndex !== undefined ? this.body.querySelector<HTMLElement>('#qFb') : null;
+      const fallback = feedback ?? (focused.id.startsWith('j-skill-') ? this.body.querySelector<HTMLElement>('#jBoat')
+        : this.body.querySelector<HTMLElement>('[data-j-tab][aria-selected="true"]') ?? this.firstHeading());
       (match && !match.closest('[hidden], [disabled]') ? match : fallback)?.focus({ preventScroll: true });
     }
     sheet.scrollTop = scrollTop;
@@ -420,8 +438,8 @@ export class JournalUi {
     const visited = new Set<HintId>();
     let rows = '';
     if (this.loop?.board) for (const id of noteIds) {
-      const hint = noteTargets[id];
-      if (!memory.read.includes(id) || memory.hints[hint] !== 'visited' || visited.has(hint) ||
+      const hint = memory.bindings[id] ?? noteTargets[id];
+      if (!hint || !memory.read.includes(id) || memory.hints[hint] !== 'visited' || visited.has(hint) ||
           (hint === 'largeBeach' && !this.loop.tides)) continue;
       const stamp = j.stamps.all().find(s => s.id === villageStampId(hint));
       const title = this.loop.hintName?.(hint) ?? stamp?.title.replace(TABS.stampPrefix, '');
@@ -433,7 +451,13 @@ export class JournalUi {
     }
     let h = `<h3 tabindex="-1">${JT.stampsH}</h3>`;
     const visible = new Set(Array.from(visited, villageStampId));
-    const stamps = j.stamps.all().filter(s => !s.id.startsWith('village-hint-') || visible.has(s.id));
+    if(this.loop?.board) for(const [id,state] of Object.entries(memory.hints)) {
+      if(state==='visited' && (id!=='largeBeach'||this.loop.tides)) visible.add(villageStampId(id as HintId));
+    }
+    const stamps = j.stamps.all().filter(s => (!s.id.startsWith('village-hint-') || visible.has(s.id))
+      && (!s.id.startsWith('village-ask-') || this.loop?.asks)
+      && (!s.id.startsWith('village-chain-') || this.loop?.chain)
+      && (!s.id.startsWith('village-tune-') || this.loop?.tunes));
     h += stamps.length
       ? `<div class="stamps">${stamps.map((s) => `<div class="stamp" data-record-id="${esc(s.id)}" tabindex="-1">${esc(s.title)}<small>${esc(JT.stampMeta(s.clock, fmtLevel(s.level)))}</small></div>`).join('')}</div>`
       : `<p>${JT.stampsEmpty}</p>`;
@@ -445,12 +469,15 @@ export class JournalUi {
     const j = this.journal;
     let h = '';
     let quizShown = false;
-    const preferred = this.quizSpot && j.pair(this.quizSpot);
-    const activePair = preferred && preferred.low && preferred.high ? this.quizSpot : undefined;
     const vps = [...new Map(this.vps().map((v) => [v.id, v])).values()];
     const currentIds = new Set(vps.map((v) => v.id));
     // 다른 권역에서 저장한 짝 사진도 검색 결과에 나오므로 유효한 기록의 진입점을 함께 유지한다.
     const allVps = [...vps, ...j.pairedIds.filter((id) => !currentIds.has(id)).map((id) => ({ id, name: id }))];
+    const complete = allVps.filter(v=>{const p=j.pair(v.id);return !!(p.low&&p.high);});
+    const preferred=complete.find(v=>v.id===this.quizSpot) ?? complete.slice().sort((a,b)=>{
+      const x=j.pair(a.id),y=j.pair(b.id);
+      return Math.max(y.low!.seq,y.high!.seq)-Math.max(x.low!.seq,x.high!.seq);
+    })[0];
     const hasNeighborCard = !!getNeighbor('gp-dokdo');
     for (const v of allVps) {
       const p = j.pair(v.id);
@@ -458,7 +485,7 @@ export class JournalUi {
       if (hasNeighborCard && isNeighborPair(v.id, p)) {
         h += `<div class="journal-neighbor-link"><p>${JOURNAL_NEIGHBOR_T.prompt}</p><button class="btn" type="button" data-neighbor-spot="${esc(v.id)}">${JOURNAL_NEIGHBOR_T.open}</button></div>`;
       }
-      if (p.low && p.high && !quizShown && (!activePair || activePair===v.id)) {
+      if (p.low && p.high && !quizShown && v.id===preferred?.id) {
         quizShown = true;
         h += this.quizHtml(p.low, p.high);
       }
@@ -498,7 +525,7 @@ export class JournalUi {
     const entry = Array.from(this.body.querySelectorAll<HTMLElement>(selector)).find((el) => el.dataset[key] === id);
     if (entry && this.loop?.tabs) {
       const tab = entry.closest<HTMLElement>('[data-j-panel]')?.dataset.jPanel;
-      if (tab === 'found' || tab === 'photos') this.selectTab(tab, false);
+      if (this.tabs.includes(tab as Tab)) this.selectTab(tab as Tab, false);
     }
     const target = entry ?? this.firstHeading();
     target?.scrollIntoView({ block: 'center', behavior: 'auto' });
@@ -515,11 +542,12 @@ export class JournalUi {
         return `<button type="button" data-quiz data-quiz-index="${index}" data-ok="${ok ? 1 : 0}" class="${cls}"${q ? ' disabled' : ''}>${esc(label)}</button>`;
       })
       .join('');
-    const fb = q ? (q.ok ? JT.quizYes : JT.quizNo) : '';
+    const offer = this.loop?.asks && this.journal.villageMemory.asks.haneul?.state==='accepted';
+    const fb = q ? (q.ok ? JT.quizYes : JT.quizNo) + (offer ? ' '+VILLAGE_COPY.journal_ui.haneulReady : '') : '';
     return (
       `<div class="quiz" id="quiz"><strong class="dh" style="font-size:18px">${JT.quizH}</strong>` +
       `<p style="margin:6px 0 0">${JT.pairDiff(dh, hoursText(high.t - low.t))}</p>` +
-      `<p style="margin:6px 0 0;color:var(--ink)">${JT.quizQ}</p><div class="opts">${opts}</div><p id="qFb" class="small" aria-live="polite">${fb}</p></div>`
+      `<p style="margin:6px 0 0;color:var(--ink)">${JT.quizQ}</p><div class="opts">${opts}</div><p id="qFb" tabindex="-1" class="small" aria-live="polite">${fb}</p></div>`
     );
   }
 }

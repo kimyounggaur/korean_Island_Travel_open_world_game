@@ -1,3 +1,4 @@
+import { VILLAGE_COPY } from "./texts";
 import { getRollbookSections, isMungapOptIn, type MungapRollbookOptions, type RollbookSection, type RollbookCard } from '../data/rollbook-content';
 import type {LoopFlags} from '../ijak/loop-flags';
 import { ROLLBOOK_T, LOOP_ACTION_T } from './texts';
@@ -38,7 +39,11 @@ export class Rollbook {
   constructor(options: MungapRollbookOptions = { mungap: isMungapOptIn(location.search) }, loop?:LoopFlags) {
     const sections=getRollbookSections(options);
     const guidance=loop && [loop.board&&LOOP_ACTION_T.notes,loop.tides&&LOOP_ACTION_T.tide,
-      loop.rest&&LOOP_ACTION_T.guide,loop.tabs&&LOOP_ACTION_T.tabs].filter(Boolean).join(' ');
+      loop.rest&&LOOP_ACTION_T.guide,loop.tabs&&LOOP_ACTION_T.tabs,
+      loop.rewind&&VILLAGE_COPY.rollbook.text01,
+      loop.asks&&VILLAGE_COPY.rollbook.text02,
+      loop.look&&VILLAGE_COPY.rollbook.text03,
+      loop.tunes&&VILLAGE_COPY.rollbook.text04].filter(Boolean).join(' ');
     this.sections=guidance ? sections.map(section=>section.id==='ijak-remaster'?{...section,
       cards:section.cards.map(card=>card.id==='ijak-walk'?{...card,body:card.body+' '+guidance}:card)
     }:section):sections;
