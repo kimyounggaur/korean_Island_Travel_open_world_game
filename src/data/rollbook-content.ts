@@ -434,8 +434,8 @@ export const ROLLBOOK_SECTIONS = rollbookSections(enableGimpoObservation, SOIJAK
 
 
 /**
- * 문갑도는 검증 중인 게임 창작 정원이다. 기본 롤북을 변경하지 않고
- * 명시적으로 켠 선상 체험판에서만 기존 장 뒤에 추가한다.
+ * 문갑도는 선상에서 즐기는 게임 창작 정원이다.
+ * 세 장의 선상 안내는 모든 롤북에 제공하고, 육상 안내는 검증 전 숨긴다.
  */
 export const MUNGAP_ROLLBOOK_SECTION: RollbookSection = {
   id: 'mungap-garden',
@@ -446,7 +446,7 @@ export const MUNGAP_ROLLBOOK_SECTION: RollbookSection = {
       id: 'mungap-first-pot',
       title: '배에서 첫 화분 만들기',
       caption: '옹기·모종·물 주기, 작은 해당화 화분을 완성해요',
-      body: '문갑도 선상 작업 수역 안에서 일반 탐사선을 중립에 놓고 충분히 멈추면 작업대를 열 수 있습니다. 둥근 화분 또는 사각 화분을 골라 유약과 무늬를 정한 뒤 분홍 해당화를 심고 물을 주세요. 첫 화분의 짧은 성장 연출은 건너뛸 수 있습니다. 저장에 성공한 작품은 배의 받침에 남습니다. 작업 중에는 항해와 바다의 물때 시간이 멈춥니다. 지금은 하선하지 않고 배에서 체험할 수 있어요.',
+      body: '시작 화면에서 [문갑도 선상 체험]을 누른 뒤 [출항하기]를 선택하세요. 문갑도 앞 작업 수역에서 일반 탐사선을 중립에 놓고 잠시 멈추면 [배에서 화분 만들기]를 열 수 있습니다. 배가 움직이거나 물이 얕으면 열리지 않습니다. 둥근 화분 또는 사각 화분을 골라 유약과 무늬를 정한 뒤 분홍 해당화를 심고 물을 주세요. 첫 화분의 짧은 성장 연출은 건너뛸 수 있습니다. 저장에 성공한 작품은 배의 받침에 남습니다. 작업 중에는 항해와 바다의 물때 시간이 멈춥니다. 지금은 하선하지 않고 배에서 체험할 수 있어요.',
       image: 'mungap-first-pot.webp',
       alt: '배 위 작업대에서 작은 둥근 옹기에 분홍 해당화 모종을 넣고 물을 주는 창작 삽화',
     },
@@ -462,7 +462,7 @@ export const MUNGAP_ROLLBOOK_SECTION: RollbookSection = {
       id: 'mungap-return',
       title: '돌아와서 달라진 곳 찾기',
       caption: '갈림길의 흰 꽃과 옹기, 바다 벤치의 빈 의자를 찾아보세요',
-      body: '모종을 보낸 뒤 배를 직접 몰아 작업 수역을 충분히 벗어났다가 다시 접근하면 선택한 자리에 이웃의 답례가 생깁니다. 갈림길은 분홍 꽃 옆 흰 꽃과 옹기, 바다 벤치는 빈 의자와 흰 꽃으로 달라집니다. 답례를 가까이 확인한 뒤 새 모종 한 포기를 다른 자리에도 나눌 수 있습니다. 단순 새로고침, 화면 이동 또는 기록 검색만으로는 항해·답례·발견 기록이 새로 생기지 않습니다.',
+      body: '모종을 보낸 뒤 게임 안에서 배를 직접 몰아 작업 수역의 북쪽 바다로 충분히 나가 계속 이동한 다음 다시 돌아오면 선택한 자리에 이웃의 답례가 생깁니다. 갈림길은 분홍 꽃 옆 흰 꽃과 옹기, 바다 벤치는 빈 의자와 흰 꽃으로 달라집니다. 답례를 가까이 확인한 뒤 새 모종 한 포기를 다른 자리에도 나눌 수 있습니다. 단순 새로고침, 화면 이동 또는 기록 검색만으로는 항해·답례·발견 기록이 새로 생기지 않습니다.',
       image: 'mungap-return.webp',
       alt: '위쪽 갈림길의 흰 꽃과 옹기, 아래쪽 수평선이 보이는 벤치 곁의 새 의자를 비교한 창작 그림',
     },
@@ -505,7 +505,6 @@ export function isMungapOptIn(
 }
 
 export function getRollbookSections(options: MungapRollbookOptions = {}): readonly RollbookSection[] {
-  if (!options.mungap) return ROLLBOOK_SECTIONS;
-  const cards = options.land ? MUNGAP_ROLLBOOK_SECTION.cards : MUNGAP_ROLLBOOK_SECTION.cards.slice(0, 3);
+  const cards = options.mungap && options.land ? MUNGAP_ROLLBOOK_SECTION.cards : MUNGAP_ROLLBOOK_SECTION.cards.slice(0, 3);
   return [...ROLLBOOK_SECTIONS, { ...MUNGAP_ROLLBOOK_SECTION, cards }];
 }

@@ -110,12 +110,13 @@ describe('문갑도 롤북 검증 범위', () => {
   });
 
   it('기존 장 순서를 보존하고 선상 세 장, 검증된 육상판만 네 장을 제공한다', () => {
-    expect(getRollbookSections()).toBe(ROLLBOOK_SECTIONS);
-    expect(getRollbookSections({land:true})).toBe(ROLLBOOK_SECTIONS);
-    const trial = getRollbookSections({mungap:true});
-    expect(trial.slice(0,-1)).toEqual(ROLLBOOK_SECTIONS);
-    expect(trial.at(-1)?.id).toBe('mungap-garden');
-    expect(trial.at(-1)?.cards.map(card=>card.id)).toEqual(['mungap-first-pot','mungap-share-bud','mungap-return']);
+    const expected = ['mungap-first-pot','mungap-share-bud','mungap-return'];
+    for (const options of [{}, {mungap:false}, {land:true}, {mungap:false,land:true}, {mungap:true}]) {
+      const sections = getRollbookSections(options);
+      expect(sections.slice(0,-1)).toEqual(ROLLBOOK_SECTIONS);
+      expect(sections.at(-1)?.id).toBe('mungap-garden');
+      expect(sections.at(-1)?.cards.map(card=>card.id)).toEqual(expected);
+    }
     expect(getRollbookSections({mungap:true,land:true}).at(-1)?.cards).toEqual(MUNGAP_ROLLBOOK_SECTION.cards);
     for (const card of MUNGAP_ROLLBOOK_SECTION.cards) {
       expect(card.image).toBe(`${card.id}.webp`);
