@@ -1,0 +1,41 @@
+.arch-cabin{margin:auto;border:1px solid #8eb1a2;border-radius:14px;background:#fbf7ed;color:#213c36;color-scheme:light;box-shadow:0 20px 80px #091f29b2;width:min(900px,calc(100vw - 18px));height:min(740px,calc(100dvh - 18px));max-width:none;max-height:none;padding:0;overflow:hidden;box-sizing:border-box;font:1rem/1.45 system-ui,"Noto Sans KR",sans-serif}
+.arch-cabin *{box-sizing:border-box}
+.arch-cabin[open]{display:flex;flex-direction:column}
+.arch-cabin::backdrop{background:#09242b89}
+.arch-cabin header,.arch-cabin footer{position:relative;padding:8px 14px;background:#f7efe0;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.arch-cabin header{border-bottom:1px solid #c4cbb9}.arch-cabin header h2,.arch-cabin h3,.arch-cabin h4{font-size:1.1em;margin:0}
+.arch-cabin footer{border-top:1px solid #c4cbb9;padding-bottom:max(8px,env(safe-area-inset-bottom))}
+.arch-cabin button,.arch-cabin select{min-height:48px;min-width:48px;color:#213c36;font:inherit;max-width:100%;background:#fffdf3;border:1px solid #8fa69b;border-radius:8px;padding:6px 10px;white-space:normal}
+.arch-cabin button:disabled,.arch-cabin select:disabled{opacity:.5}
+.arch-cabin button:focus-visible,.arch-cabin select:focus-visible,.arch-cabin input:focus-visible{outline:3px solid #ae4d2c;outline-offset:2px}
+.arch-cabin button.primary,.arch-cabin button[aria-pressed=true]{background:#2d6255;color:#fffdf3}
+.arch-cabin nav{padding:6px 12px;display:flex;gap:8px;flex-wrap:wrap;background:#e6e9dc;border-bottom:1px solid #c4cbb9}
+.arch-cabin .arch-body{flex:1;overflow:auto;min-height:0;padding:12px;display:block;overscroll-behavior:contain}
+.arch-cabin .arch-panel{display:grid;gap:12px;align-content:start}
+.arch-cabin .arch-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.arch-cabin .arch-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.arch-cabin .arch-block{border:1px solid #cccfbf;background:#fffdf4;padding:10px;border-radius:12px;min-width:0;overflow-wrap:anywhere;display:grid;gap:8px;align-content:start}
+.arch-cabin .arch-block label{display:grid;gap:4px}
+.arch-cabin .arch-preview{min-height:150px;height:min(33dvh,260px);position:relative;overflow:hidden;background:#e9e5d7;border-radius:8px}
+.arch-cabin .arch-preview canvas{display:block;width:100%;height:100%}
+.arch-cabin .arch-picture{display:block;margin:0;max-width:100%;max-height:220px}
+.arch-cabin svg.arch-picture,.arch-cabin .arch-picture svg,.arch-cabin .arch-picture canvas{display:block;max-width:100%;max-height:220px;width:auto;height:auto;margin:auto}
+.arch-cabin .arch-original{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.arch-cabin .arch-drawers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:12px;background:#674d36;border:3px solid #866346;border-radius:7px}
+.arch-cabin .arch-drawers button{min-width:0;background:#dbc6a3;border-color:#9b7650;display:grid;gap:3px;justify-content:center;justify-items:center}
+.arch-cabin .arch-drawers button[aria-pressed=true]{color:#fff7e6;background:#345d51}
+.arch-cabin .arch-drawers span:first-child{font-size:1.4em;line-height:1}
+.arch-cabin .arch-song-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.arch-cabin .arch-song-grid div{padding:8px 4px;min-width:0;border-radius:6px;border:1px solid #b4b7a5;text-align:center;overflow-wrap:anywhere}
+.arch-cabin .arch-song-grid div[data-playing=true]{outline:3px solid #af6b39;background:#f1d9ab}
+.arch-cabin .arch-progress{width:100%;accent-color:#28594f;height:18px}
+.arch-cabin .arch-slot-grid{margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 8px}
+.arch-cabin .arch-slot-grid dt{font-weight:600}
+.arch-cabin .arch-slot-grid dd{margin:0;overflow-wrap:anywhere}
+.arch-cabin p{margin:0}.arch-cabin small{color:#4b6257}.arch-cabin .arch-notice{min-height:1.5em;flex:1;overflow-wrap:anywhere}
+@media(max-width:640px) and (min-height:440px){.arch-cabin .arch-grid{grid-template-columns:1fr}.arch-cabin nav>button{flex:1}.arch-cabin .arch-body{padding:8px}.arch-cabin .arch-drawers{padding:6px;grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-height:430px){.arch-cabin .arch-preview{height:150px}.arch-cabin header,.arch-cabin footer{padding:3px 8px}.arch-cabin nav{padding:3px 8px}.arch-cabin .arch-body{padding:6px 8px}.arch-cabin .arch-drawers{padding:5px}.arch-cabin .arch-picture{max-height:135px}.arch-cabin .arch-picture svg,.arch-cabin .arch-picture canvas{max-height:135px}}
+@media(max-width:340px){.arch-cabin nav,.arch-cabin .arch-original,.arch-cabin .arch-grid{display:grid;grid-template-columns:1fr}.arch-cabin .arch-song-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.arch-cabin .arch-row:has(input[type=checkbox]){min-height:48px}
+.arch-cabin .arch-beats{font-size:.9rem;letter-spacing:.12em;white-space:nowrap}

@@ -117,3 +117,40 @@ describe('Mungap scene MG-2 visual-only layers',()=>{
     stand.dispose();expect(world.children).toEqual([boat]);
   },30_000);
 });
+
+describe('여행 장식의 실물 및 선물 스냅샷',()=>{
+  const ink1=Array.from({length:65},(_,i)=>40+i);
+  const ink2=ink1.map((n,i)=>i===20?250:n);
+  const pot={id:'pot',revision:1,location:'boatStand' as const,plantId:'p',design:defaultPotteryDesign()};
+  const plant={id:'p',species:'rugosa' as const,color:'pink',seed:17,watered:true,growthMs:120_000,firstMatured:true,budSerial:1,availableBudId:'b',pendingGiftId:null};
+  it('repaints the deck model on pattern-only change, restores original ceramic without changing pot id',()=>{
+    const stand=new MungapBoatStand(),read={pots:[pot],plants:[plant]};
+    stand.setMemory(read,{ink:ink1});
+    const first=stand.group.getObjectByName('TravelPattern-ink')!;
+    const disposed=vi.spyOn((first as THREE.Mesh).geometry,'dispose');
+    stand.setMemory(read,{ink:ink2});
+    const next=stand.group.getObjectByName('TravelPattern-ink')!;
+    expect(next.userData.diagram).not.toEqual(first.userData.diagram);
+    expect(disposed).toHaveBeenCalledOnce();
+    stand.setMemory(read,null);
+    expect(stand.group.getObjectByName('TravelPattern-ink')).toBeUndefined();
+    expect(stand.group.getObjectByName('Ceramic')).toBeDefined();
+    expect(pot.revision).toBe(1);expect(plant.availableBudId).toBe('b');
+    stand.dispose();
+  });
+  it('shows the sent pattern in live village and current decoration only in the proposal',()=>{
+    const scene=new MungapScene(illustrativeMungapGround);
+    const record={...memory('fork','seen'),pots:[pot],plants:[plant],
+      gifts:[{...memory('fork','seen').gifts[0],giftId:'gift-1'}],
+      travelPatterns:{pots:{pot:{ink:ink2}},gifts:{'gift-1':{ink:ink1}}}};
+    scene.setMemory(record);
+    const sent=scene.group.getObjectByName('TravelPattern-ink')?.userData.diagram;
+    expect(sent).toHaveLength(65);
+    scene.setPreview('proposal','fork');
+    expect(scene.group.getObjectByName('TravelPattern-ink')?.userData.diagram).not.toEqual(sent);
+    scene.setPreview('live');expect(scene.group.getObjectByName('TravelPattern-ink')?.userData.diagram).toEqual(sent);
+    scene.setMemory({...record,travelPatterns:{pots:{pot:null},gifts:{'gift-1':{ink:ink1}}}});
+    expect(scene.group.getObjectByName('TravelPattern-ink')?.userData.diagram).toEqual(sent);
+    scene.dispose();
+  });
+});

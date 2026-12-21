@@ -15,7 +15,6 @@ import { DeokjeokReturnMachine } from './return';
 import { ConcertTimeline, concertOffer } from './concert';
 import { availableCabinLinks, resolveCabinLink, journalCabinSource } from './links';
 
-const PIER_ID = 'deokjeok-pier';
 const MOB = { W: 'yunseul', D: 'doyun', G: 'naru', C: 'eunha', F: 'danchu', K: 'bori', I: 'bori', H: 'doyun' } as const;
 export interface DeokjeokDeps {
   layout: DeokjeokLayout;
@@ -62,7 +61,7 @@ export class DeokjeokController {
     this.machine = new DeokjeokReturnMachine({
       x: d.pier.root.x + d.pier.forward.x * d.pier.len,
       z: d.pier.root.z + d.pier.forward.z * d.pier.len,
-    });
+    }, [d.pier.id]);
     this.panel = new DeokjeokPanel({
       onOpenChange: open => {
         this.machine.pause();
@@ -88,7 +87,7 @@ export class DeokjeokController {
   private isGround(p: PlaySession): boolean { return p.mode === 'walk' && p.walkSupport.kind === 'ground' && p.walkDepthAt(p.pl.x,p.pl.z) <= 0; }
   private anchored(): boolean {
     const p = this.p;
-    return !!p && this.isGround(p) && p.boat.anchored && p.mooring?.berth.pierId === PIER_ID && p.mooring.berth.enabled;
+    return !!p && this.isGround(p) && p.boat.anchored && p.mooring?.berth.pierId === this.d.pier.id && p.mooring.berth.enabled;
   }
   private currentZone(): DeokjeokZone | null {
     const p = this.p;
@@ -177,7 +176,7 @@ export class DeokjeokController {
   act(kind: ActKind|null,before: Berth|null,after: string|null):void {
     if(!kind)return;
     this.machine.act(kind,before,after,this.m);
-    if(kind==='land'&&after===PIER_ID)this.d.toast(DEOKJEOK_COPY.controller_01);
+    if(kind==='land'&&after===this.d.pier.id)this.d.toast(DEOKJEOK_COPY.controller_01);
     if(kind==='board'||kind==='push'){this.dogFollowing=false;this.cancel();}
   }
   pause(): void { this.machine.pause();this.stopConcert(); }
@@ -231,7 +230,7 @@ export class DeokjeokController {
       if(z==='C')actions.push({id:'cafe',label:DEOKJEOK_COPY.controller_08});
       if(z==='F'||z==='K')actions.push({id:'observe',label:DEOKJEOK_COPY.controller_09});
       if(z&&['I','W','D','G','C'].includes(z))actions.push({id:'talk',label:DEOKJEOK_COPY.controller_10});
-      if(p.mooring?.berth.pierId===PIER_ID)actions.push({id:'return',label:DEOKJEOK_COPY.controller_11});
+      if(p.mooring?.berth.pierId===this.d.pier.id)actions.push({id:'return',label:DEOKJEOK_COPY.controller_11});
     }
     const key=actions.map(a=>a.id+':'+a.label).join('|');
     if(key!==this.actionsKey){this.actionsKey=key;this.panel.setActions(actions);}

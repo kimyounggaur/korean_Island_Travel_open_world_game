@@ -1,6 +1,7 @@
 /** Travel target verification and one-use document handoff. Coordinates are game metres; never navigation advice. */
 import { BOAT_LIMIT_FRAC } from './session';
 import { sweptBoat, nextBerthWindow } from './berthing';
+import { BRIDGE_HULLS, type BridgeSafety } from '../world/deokjeok-bridge';
 import { DRAFT } from './boat';
 import { toGamePlaces, type Places, isNoLanding, loadPlaces } from '../world/places';
 import { loadHeightfield, type Heightfield } from '../world/heightfield';
@@ -43,7 +44,7 @@ export function departureAllowed(p: { mode:string; warnOn:boolean; missedOpen:bo
   return null;
 }
 export interface ArrivalCheck { pose:Pose; berthSites:PierSite[]; window:[number,number]|null }
-export function verifyArrival(target:TravelRegion, hf:Heightfield, places:Places, model:TideModel, t:number, test:boolean): ArrivalCheck {
+export function verifyArrival(target:TravelRegion, hf:Heightfield, places:Places, model:TideModel, t:number, test:boolean, bridge?:BridgeSafety|null): ArrivalCheck {
   if (hf.meta.format!=='iiv-heightfield'|| hf.meta.version!==1 || hf.meta.size !== hf.meta.realSize*hf.meta.scale ||
       hf.meta.name!==TRAVEL_NAMES[target] || !Number.isFinite(t)) throw new Error(T.badTerrain);
   const gp=toGamePlaces(target==='deokjeok'&&test?withDeokjeokTestPier(places):places,hf.meta.scale);
@@ -52,10 +53,12 @@ export function verifyArrival(target:TravelRegion, hf:Heightfield, places:Places
   const [low,high]=tideEnvelope(model);
   const limit=hf.size*BOAT_LIMIT_FRAC;
   const pose={...ARRIVAL_POSES[target]};
+  if(target==='deokjeok'&&bridge?.check(pose,high,BRIDGE_HULLS.survey)==='overhead')throw new Error(T.noHullClearance);
   const pierSites=buildPierSites(gp.piers,surface,nav,{limit,highWater:high,
     blockedGround:(x,z)=>isNoLanding(gp.noLanding,x,z)||harbor.keepOut(x,z),
     harborPathBlocked:harbor.boatPathBlocked});
-  const options={limit,need:DRAFT,harborPathBlocked:harbor.boatPathBlocked};
+  const options={limit,need:DRAFT,harborPathBlocked:harbor.boatPathBlocked,
+    bridgeBlocked:target==='deokjeok'&&bridge?((a:Pose,b:Pose,w:number)=>bridge.sweep(a,b,w,BRIDGE_HULLS.survey)!=='clear'):undefined};
   // 60 m radius around the arrival remains deep at the model lower bound.
   for (let dx=-60; dx<=60; dx+=10) for(let dz=-60; dz<=60; dz+=10) {
     if(Math.max(Math.abs(pose.x+dx),Math.abs(pose.z+dz))>limit || low-nav(pose.x+dx,pose.z+dz)<DRAFT+.2) throw new Error(T.shallowArrival);
@@ -87,11 +90,11 @@ export function verifyArrival(target:TravelRegion, hf:Heightfield, places:Places
   const window = target==='deokjeok' && test ? pierSites.flatMap(s=>s.berths).map(b=>nextBerthWindow(b,model,t)).filter((w):w is [number,number]=>!!w).sort((a,b)=>a[0]-b[0])[0]??null : null;
   return {pose,berthSites:pierSites,window};
 }
-export async function prepareArrival(base:string,target:TravelRegion,model:TideModel,t:number,test:boolean):Promise<ArrivalCheck>{
+export async function prepareArrival(base:string,target:TravelRegion,model:TideModel,t:number,test:boolean,bridge?:BridgeSafety|null):Promise<ArrivalCheck>{
   const hf=await loadHeightfield(base);
   const places=await loadPlaces(base,hf.meta.realSize);
   if(!places)throw new Error(T.badPlaces);
-  return verifyArrival(target,hf,places,model,t,test);
+  return verifyArrival(target,hf,places,model,t,test,bridge);
 }
 export interface TravelState {
   schema:1;

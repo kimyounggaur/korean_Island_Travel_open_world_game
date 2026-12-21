@@ -158,3 +158,50 @@ describe('항해 놀이 롤북의 기능 조합', () => {
     expect(text).toContain('[손으로 배 매기]');
   });
 });
+
+describe('덕적군도 선상 통합 롤북', () => {
+  const options = { enabled: true, meok: true, shore: true, pottery: true, cabin: true, music: true };
+  it('통합판에서는 일곱 장을 제공하고 별도 시험장과 기존 일반판은 섞이지 않는다', () => {
+    const all = getRollbookSections({ mungap: true, archipelago: options });
+    const integrated = all.filter(s => s.id.startsWith('arch-'));
+    expect(integrated.map(s => s.title)).toEqual([
+      '두 산 사이의 물빛', '물이 그린 한 줄', '배 위의 옹기', '나를 알아보는 항구', '내 배의 네 서랍', '네 섬, 네 마디', '다리와 바닷길',
+    ]);
+    const cards = all.flatMap(s => s.cards);
+    expect(new Set(cards.map(c => c.id)).size).toBe(cards.length);
+    expect(all.some(s => s.id === 'deokjeok-travel' || s.id === 'deokjeok-life')).toBe(false);
+    expect(cards.find(c => c.id === 'mungap-first-pot')?.body).toContain('배로 직접 항해');
+    expect(cards.find(c => c.id === 'mungap-first-pot')?.body).not.toContain('[문갑도 선상 체험]');
+    expect(getRollbookSections({archipelago: {...options, enabled: false}})).toEqual(getRollbookSections());
+    expect(integrated.every(s => s.cards.length === 1)).toBe(true);
+    for (const c of integrated.flatMap(s => s.cards)) {
+      expect(c.caption).toContain('참고 삽화');
+      expect(c.alt).toContain('참고 그림');
+      const data = readFileSync(resolve('public/rollbook', c.image));
+      expect(data.subarray(8, 12).toString('ascii')).toBe('WEBP');
+    }
+  });
+  it('켜진 해양 활동만 조작을 안내하며 교량과 바닷길은 독립적으로 닫혀 있다', () => {
+    const sections = getRollbookSections({ archipelago: options });
+    const body = (id: string) => sections.find(s => s.id === id)!.cards[0].body;
+    expect(body('arch-meok')).toContain('[담은 그림 보기]');
+    expect(body('arch-shore')).toContain('[이전 그림과 비교]');
+    expect(body('arch-pot')).toContain('아래 띠');
+    expect(body('arch-harbor')).toContain('[짝으로 남기기]');
+    expect(body('arch-drawers')).toContain('[네 서랍]');
+    expect(body('arch-music')).toContain('[귀항곡 듣기]');
+    expect(body('arch-crossings')).toContain('수로 통과는 현재 열려 있지');
+    expect(body('arch-crossings')).toContain('교량 보행로는 현재 열려 있지');
+    expect(body('arch-crossings')).toContain('바닷길은 현재 열려 있지');
+    const off = getRollbookSections({ archipelago: {enabled: true} }).filter(s => s.id.startsWith('arch-'));
+    expect(off).toHaveLength(7);
+    const text = off.map(s => s.cards[0].body).join(' ');
+    for (const action of ['[담은 그림 보기]', '[이전 그림과 비교]', '아래 띠', '[짝으로 남기기]', '[네 서랍]', '[귀항곡 듣기]']) expect(text).not.toContain(action);
+    for (const flags of [{bridgeNavigation:true}, {bridgeWalk:true}, {tidalWalk:true}]) {
+      const crossing = getRollbookSections({archipelago:{enabled:true,...flags}}).find(s=>s.id==='arch-crossings')!.cards[0].body;
+      expect(crossing.includes('수로 통과는 현재 열려 있지')).toBe(!('bridgeNavigation' in flags));
+      expect(crossing.includes('교량 보행로는 현재 열려 있지')).toBe(!('bridgeWalk' in flags));
+      expect(crossing.includes('바닷길은 현재 열려 있지')).toBe(!('tidalWalk' in flags));
+    }
+  });
+});

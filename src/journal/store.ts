@@ -20,6 +20,9 @@ import { applySoya, decodeSoya, SOYA_MEMORY_KEY, type DecodedSoya, type SoyaMemo
 
 import { DEOKJEOK_MEMORY_KEY, cloneDeokjeok, decodeDeokjeok, mergeDeokjeok, sameDeokjeokValue, type DeokjeokMemory, type DeokjeokAction, type DeokjeokReason } from '../deokjeok/memory';
 import { invalidCabinLinks } from '../deokjeok/links';
+import { ARCHIPELAGO_MEMORY_KEY, ARCHIPELAGO_CHANNEL, applyArchipelago, decodeArchipelago, equal as archEqual,
+  reconcileMungap, selectExisting, type ArchipelagoRead, type ArchipelagoMemory, type ArchipelagoOperation, type ArchipelagoResult } from '../archipelago/memory';
+import { reconcileReferences } from '../archipelago/references';
 
 export type PhotoSlot = 'low' | 'high' | 'free';
 
@@ -78,6 +81,8 @@ export interface JournalStore {
   writePhotoAtomic(input: PhotoWriteInput, plan: PhotoPlan, tag: string): Promise<StorePhotoResult>;
   loadSoya(): Promise<DecodedSoya>;
   saveSoya(expected: SoyaMemory, mutation: SoyaMutation): Promise<StoreSoyaResult>;
+  loadArchipelago(): Promise<ArchipelagoRead>;
+  saveArchipelago(expected:ArchipelagoMemory,operation:ArchipelagoOperation):Promise<ArchipelagoResult>;
   clear(): Promise<IjakMemory>;
 }
 
@@ -284,6 +289,41 @@ function mungapChanged(before: MungapMemory, after: MungapMemory): boolean {
   return before.generation !== after.generation || before.epoch !== after.epoch || before.version !== after.version;
 }
 
+function notifyArchipelago(memory:Pick<ArchipelagoMemory,'generation'|'epoch'|'version'>):void {
+  if(typeof window==='undefined'||typeof BroadcastChannel==='undefined')return;
+  try{const c=new BroadcastChannel(ARCHIPELAGO_CHANNEL);c.postMessage({generation:memory.generation,epoch:memory.epoch,version:memory.version});c.close();}catch{/* next read will verify */}
+}
+function readArchipelago(raw:unknown,shared:unknown,deokjeok:unknown,soya:unknown,mungap:unknown,persisted:boolean,project=true):ArchipelagoRead {
+  const common=decodeIjak(shared),g=common.memory.generation;
+  const a=decodeArchipelago(raw,g),d=decodeDeokjeok(deokjeok,g),s=decodeSoya(soya,g),m=decodeMungap(mungap,g);
+  const read:ArchipelagoRead={...a,writable:a.writable&&common.writable,persisted,
+    owners:{deokjeok:d.memory,soya:s.memory,mungap:m.memory},
+    ownerWritable:{deokjeok:d.writable&&common.writable,soya:s.writable&&common.writable,mungap:m.writable&&common.writable}};
+  if(project){reconcileReferences(read);if(read.writable)selectExisting(read);}
+  return read;
+}
+/** If clients change an island without using the new UI, update only an existing, known
+ * archipelago schema; old clients and opaque newer schemas remain usable/read-only. */
+function legacyArchipelagoChange(raw:unknown,read:ArchipelagoRead,owner:keyof ArchipelagoRead['owners'],after:ArchipelagoRead['owners'][keyof ArchipelagoRead['owners']],
+  op?:MungapOperation):ArchipelagoMemory|undefined {
+  if(raw===undefined||!read.writable)return;
+  const next=structuredClone(read);
+  if(owner==='mungap'){
+    next.owners.mungap=after as MungapMemory;
+    if(op)reconcileMungap(read,next,op);
+  }else if(owner==='deokjeok')next.owners.deokjeok=after as DeokjeokMemory;
+  else next.owners.soya=after as SoyaMemory;
+  reconcileReferences(next);selectExisting(next);
+  if(archEqual(next.memory,read.memory))return;
+  next.memory.version++;
+  if(!decodeArchipelago(next.memory,next.memory.generation).writable)throw new Error('덕적군도 기록 한도를 초과했습니다.');
+  return next.memory;
+}
+const ARCH_META_KEYS=[ARCHIPELAGO_MEMORY_KEY,IJAK_MEMORY_KEY,DEOKJEOK_MEMORY_KEY,SOYA_MEMORY_KEY,MUNGAP_MEMORY_KEY] as const;
+function readArchipelagoMeta(meta:IDBObjectStore,project=true):Promise<ArchipelagoRead>{
+  return Promise.all(ARCH_META_KEYS.map(key=>asPromise(meta.get(key)))).then(([raw,shared,dj,sy,mg])=>readArchipelago(raw,shared,dj,sy,mg,true,project));
+}
+
 function updateVillageRecord(raw: unknown, ijak: unknown, expected: VillageMemory, action: VillageAction,
   photos: readonly PhotoRecord[] = [], quiz: unknown = null): StoredVillage {
   const common = decodeIjak(ijak);
@@ -342,6 +382,7 @@ export class MemoryStore implements JournalStore {
   private mungap: unknown;
   private soijak: unknown;
   private soya: unknown;
+  private archipelago: unknown;
 
   async load(): Promise<Saved> {
     return structuredClone({
@@ -397,7 +438,11 @@ export class MemoryStore implements JournalStore {
   }
   async saveDeokjeok(expected:DeokjeokMemory,action:DeokjeokAction):Promise<StoreDeokjeokResult>{
     const result=updateDeokjeokRecord(this.deokjeok,this.ijak,[...this.photos.values()],expected,action);
-    if(result.ok)this.deokjeok=cloneDeokjeok(result.memory);
+    if(result.ok&&result.changed){
+      const a=this.archipelago===undefined?undefined:legacyArchipelagoChange(this.archipelago,this.archipelagoRead(false),'deokjeok',result.memory);
+      if(a)this.archipelago=a;
+      this.deokjeok=cloneDeokjeok(result.memory);
+    }
     return result;
   }
   async loadMungap(): Promise<MungapRead> { return readMungap(this.mungap, this.ijak); }
@@ -405,7 +450,11 @@ export class MemoryStore implements JournalStore {
     // 메모리 모드도 단일 동기 구간에서 검증하고 불변 스냅샷을 남긴다.
     const decoded = readMungap(this.mungap, this.ijak);
     const result = updateMungap(decoded, expected, operation);
-    if (result.ok && mungapChanged(decoded.memory, result.memory)) this.mungap = structuredClone(result.memory);
+    if(result.ok&&mungapChanged(decoded.memory,result.memory)){
+      const a=this.archipelago===undefined?undefined:legacyArchipelagoChange(this.archipelago,this.archipelagoRead(false),'mungap',result.memory,operation);
+      if(a)this.archipelago=a;
+      this.mungap=structuredClone(result.memory);
+    }
     return result;
   }
   async saveSoijak(expected: SoijakMemory, desired: SoijakMemory, pins: readonly PinCheck[], repair = false): Promise<StoreSoijakResult> {
@@ -436,12 +485,28 @@ export class MemoryStore implements JournalStore {
     const decoded = decodeSoya(this.soya, decodeIjak(this.ijak).memory.generation);
     const change = decoded.writable ? applySoya(decoded.memory, expected, mutation) :
       { status: 'readonly' as const, memory: decoded.memory, changed: false };
-    if(change.changed) this.soya = structuredClone(change.memory);
+    if(change.changed){
+      const a=this.archipelago===undefined?undefined:legacyArchipelagoChange(this.archipelago,this.archipelagoRead(false),'soya',change.memory);
+      if(a)this.archipelago=a;
+      this.soya=structuredClone(change.memory);
+    }
     return { ...change, writable: decoded.writable };
+  }
+  private archipelagoRead(project=true):ArchipelagoRead{return readArchipelago(this.archipelago,this.ijak,this.deokjeok,this.soya,this.mungap,false,project)}
+  async loadArchipelago():Promise<ArchipelagoRead>{return this.archipelagoRead()}
+  async saveArchipelago(expected:ArchipelagoMemory,operation:ArchipelagoOperation):Promise<ArchipelagoResult>{
+    const current=this.archipelagoRead(),result=applyArchipelago(current,expected,operation);
+    if(result.ok&&result.changed){
+      // No await between validation and installation; identical to one meta transaction.
+      this.archipelago=structuredClone(result.memory);
+      if(mungapChanged(current.owners.mungap,result.owners.mungap))this.mungap=structuredClone(result.owners.mungap);
+    }
+    return result;
   }
   async clear(): Promise<IjakMemory> {
     const next = nextDeletion(this.ijak, this.village, this.seamanship);
     this.deokjeok=undefined;
+    this.archipelago=undefined;
     this.soya = undefined;
     this.stamps.clear();
     this.photos.clear();
@@ -655,8 +720,17 @@ class IdbStore implements JournalStore {
         action.type==='cabin'?asPromise(tx.objectStore(S_PHOTOS).getAll() as IDBRequest<PhotoRecord[]>):Promise.resolve([] as PhotoRecord[]),
       ]);
       const result=updateDeokjeokRecord(raw,ijak,photos,expected,action);
-      if(result.ok&&result.changed)meta.put({key:DEOKJEOK_MEMORY_KEY,...result.memory});
-      await done;return result;
+      let arch:ArchipelagoMemory|undefined;
+      if(result.ok&&result.changed){
+        const a=await asPromise(meta.get(ARCHIPELAGO_MEMORY_KEY));
+        if(a!==undefined){
+          const [s,m]=await Promise.all([asPromise(meta.get(SOYA_MEMORY_KEY)),asPromise(meta.get(MUNGAP_MEMORY_KEY))]);
+          arch=legacyArchipelagoChange(a,readArchipelago(a,ijak,raw,s,m,true,false),'deokjeok',result.memory);
+        }
+        if(arch)meta.put(arch);
+        meta.put({key:DEOKJEOK_MEMORY_KEY,...result.memory});
+      }
+      await done;if(arch)notifyArchipelago(arch);return result;
     }catch(e){
       try{tx.abort();}catch{/* already complete */}
       await done.catch(()=>{});throw e;
@@ -682,9 +756,19 @@ class IdbStore implements JournalStore {
       const decoded = readMungap(raw,shared);
       const result = updateMungap(decoded,expected,operation);
       const changed = result.ok && mungapChanged(decoded.memory,result.memory);
-      if (changed) meta.put(result.memory);
+      let arch:ArchipelagoMemory|undefined;
+      if(changed){
+        const a=await asPromise(meta.get(ARCHIPELAGO_MEMORY_KEY));
+        if(a!==undefined){
+          const [d,s]=await Promise.all([asPromise(meta.get(DEOKJEOK_MEMORY_KEY)),asPromise(meta.get(SOYA_MEMORY_KEY))]);
+          arch=legacyArchipelagoChange(a,readArchipelago(a,shared,d,s,raw,true,false),'mungap',result.memory,operation);
+        }
+        if(arch)meta.put(arch);
+        meta.put(result.memory);
+      }
       await done;
-      if (changed) notifyMungap(result.memory.generation,result.memory.epoch,result.memory.version);
+      if(changed)notifyMungap(result.memory.generation,result.memory.epoch,result.memory.version);
+      if(arch)notifyArchipelago(arch);
       return result;
     } catch (e) {
       try {tx.abort();} catch { /* 이미 종료 */ }
@@ -712,8 +796,17 @@ class IdbStore implements JournalStore {
       const decoded = decodeSoya(raw, decodeIjak(ijak).memory.generation);
       const change = decoded.writable ? applySoya(decoded.memory, expected, mutation) :
         { status: 'readonly' as const, memory: decoded.memory, changed: false };
-      if(change.changed) meta.put(change.memory);
-      await done;
+      let arch:ArchipelagoMemory|undefined;
+      if(change.changed){
+        const a=await asPromise(meta.get(ARCHIPELAGO_MEMORY_KEY));
+        if(a!==undefined){
+          const [d,m]=await Promise.all([asPromise(meta.get(DEOKJEOK_MEMORY_KEY)),asPromise(meta.get(MUNGAP_MEMORY_KEY))]);
+          arch=legacyArchipelagoChange(a,readArchipelago(a,ijak,d,raw,m,true,false),'soya',change.memory);
+        }
+        if(arch)meta.put(arch);
+        meta.put(change.memory);
+      }
+      await done;if(arch)notifyArchipelago(arch);
       return { ...change, writable: decoded.writable };
     } catch (e) {
       try { tx.abort(); } catch { /* 이미 종료 */ }
@@ -761,6 +854,26 @@ class IdbStore implements JournalStore {
       throw e;
     }
   }
+  async loadArchipelago():Promise<ArchipelagoRead>{
+    const tx=this.db.transaction(S_META,'readonly'),done=txDone(tx);
+    try{const result=await readArchipelagoMeta(tx.objectStore(S_META));await done;return result;}
+    catch(e){await done.catch(()=>{});throw e;}
+  }
+  async saveArchipelago(expected:ArchipelagoMemory,operation:ArchipelagoOperation):Promise<ArchipelagoResult>{
+    const tx=this.db.transaction(S_META,'readwrite'),done=txDone(tx),meta=tx.objectStore(S_META);
+    try{
+      const current=await readArchipelagoMeta(meta),result=applyArchipelago(current,expected,operation);
+      const changed=result.ok&&result.changed,mungap=changed&&mungapChanged(current.owners.mungap,result.owners.mungap);
+      if(changed){
+        meta.put(result.memory);
+        if(mungap)meta.put(result.owners.mungap);
+      }
+      await done;
+      if(changed)notifyArchipelago(result.memory);
+      if(mungap){const m=result.owners.mungap;notifyMungap(m.generation,m.epoch,m.version);}
+      return result;
+    }catch(e){try{tx.abort();}catch{/* complete */}await done.catch(()=>{});throw e;}
+  }
   async clear(): Promise<IjakMemory> {
     const tx = this.db.transaction([S_STAMPS, S_PHOTOS, S_META], 'readwrite');
     const done = txDone(tx);
@@ -780,6 +893,7 @@ class IdbStore implements JournalStore {
       meta.put({ key: SEAMANSHIP_MEMORY_KEY, ...emptySeamanship(next.generation,true) });
       await done;
       notifyMungap(next.generation, 0, 0);
+      notifyArchipelago({generation:next.generation,epoch:0,version:0});
       return next;
     } catch (e) {
       try { tx.abort(); } catch { /* 이미 종료 */ }

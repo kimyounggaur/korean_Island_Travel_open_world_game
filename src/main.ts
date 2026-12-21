@@ -1,3 +1,4 @@
+import { DJ_ARCH_T } from './ui/texts';
 import { VILLAGE_COPY } from "./ui/texts";
 import { DEOKJEOK_COPY } from "./ui/deokjeok-controller-copy";
 import { SOYA_T_TEXT } from './ui/texts';
@@ -111,11 +112,18 @@ import type { DeokjeokLayout } from './deokjeok/layout';
 import type { BoatDecoration } from './render/boat-decoration';
 import { activeFlag } from './deokjeok/memory';
 import type { MungapAboard } from './mungap/aboard';
+import './archipelago/archipelago.css';
+import { archipelagoGuideSpots, resolveArchipelagoEntry, archipelagoStart } from './archipelago/entry';
+import { minMungapHullDepth } from './mungap/layout';
+import type { MeokPanel } from './archipelago/meok-panel';
+import type { BoatShorePanel } from './archipelago/shore-panel';
+import type { ArchipelagoCabin } from './archipelago/cabin';
+import { encodeU16 } from './world/heightfield';
 import { MUNGAP_ABOARD_T } from './ui/texts';
 import { SOIJAK_MAIN_T } from './ui/texts';
 import { isMungapOptIn, isDeokjeokTestEnabled } from './data/rollbook-content';
 import type { SoyaLayout } from './soya/layout';
-import type { SoyaController } from './soya/controller';
+import type { SoyaController,SoyaCameraPose } from './soya/controller';
 import type { SoyaScene } from './soya/scene';
 import type { SoyaEcology } from './soya/ecology';
 import { CanvasTexture, SRGBColorSpace, type Texture } from 'three';
@@ -142,18 +150,35 @@ function modelFingerprint():string {
  */
 const terrainName = new URLSearchParams(location.search).get('terrain') ?? DEFAULT_REGION.terrain;
 const region = regionForTerrain(terrainName);
-const MUNGAP_ENABLED = isMungapOptIn(location.search);
-const DEOKJEOK_TEST_ENABLED = isDeokjeokTestEnabled(location.search);
-// Unreviewed Soya remains read-only outside an explicit development session. No registry promotion.
-const SOYA_ENABLED = terrainName === 'deokjeok' && !MUNGAP_ENABLED && import.meta.env.VITE_SOYA_CORE !== '0' &&
-  !(import.meta.env.DEV && new URLSearchParams(location.search).get('soya') === '0');
-const SOYA_TRIAL = import.meta.env.DEV && SOYA_ENABLED && new URLSearchParams(location.search).get('soya') === '1';
-let mungap: MungapAboard | undefined;
-let discardMungapFrame = false;
+const DJ_BUILD=import.meta.env.VITE_DJ_ARCHIPELAGO==='1';
+const entryParams=new URLSearchParams(location.search);
+const rawMungap=isMungapOptIn(location.search)&&entryParams.getAll('mungap').length===1;
+const rawSoya=terrainName==='deokjeok'&&!rawMungap&&import.meta.env.DEV&&import.meta.env.VITE_SOYA_CORE!=='0'&&entryParams.getAll('soya').length===1&&entryParams.get('soya')==='1';
 let travelState: TravelState | null = null;
-if (!MUNGAP_ENABLED && !SOYA_TRIAL) {
+if (DJ_BUILD||(!rawMungap&&!rawSoya)) {
   try { travelState = decodeTravelState(sessionStorage.getItem(TRAVEL_STORAGE), terrainName); } catch { /* private browser */ }
 }
+const djEntry=resolveArchipelagoEntry({ terrain:terrainName,search:location.search,enabled:DJ_BUILD,
+  mungapOnly:rawMungap,soyaTrial:rawSoya,deokTrial:isDeokjeokTestEnabled(location.search),handoff:travelState });
+const DJ_INTEGRATED=djEntry.integrated;
+const MUNGAP_ONLY=djEntry.kind==='mungapOnly';
+const MUNGAP_ENABLED=djEntry.boatWorkshop;
+const DEOKJEOK_TEST_ENABLED = !DJ_INTEGRATED&&isDeokjeokTestEnabled(location.search);
+const SOYA_ENABLED = terrainName === 'deokjeok' && !MUNGAP_ONLY && import.meta.env.VITE_SOYA_CORE !== '0' &&
+  !(import.meta.env.DEV && entryParams.get('soya') === '0');
+const SOYA_TRIAL = rawSoya&&!DJ_INTEGRATED;
+const DJ_MEOK=DJ_INTEGRATED&&import.meta.env.VITE_DJ_MEOK!=='0';
+const DJ_SHORE=DJ_INTEGRATED&&import.meta.env.VITE_DJ_SHORE!=='0';
+const DJ_POT=DJ_INTEGRATED&&import.meta.env.VITE_DJ_POT_DECORATION!=='0';
+const DJ_MUSIC=DJ_INTEGRATED&&import.meta.env.VITE_DJ_DRAWER_MUSIC!=='0';
+let mungap: MungapAboard | undefined;
+let meokPanel:MeokPanel|undefined;
+let boatShore:BoatShorePanel|undefined;
+let cabin:ArchipelagoCabin|undefined;
+let discardMungapFrame = false;
+let cabinButton:HTMLButtonElement|undefined;
+let cabinStopped=0;
+function archOpen(){return !!(meokPanel?.isOpen||boatShore?.isOpen||cabin?.isOpen);}
 let travelBusy = false;
 let travelSerial = 0;
 // Island activities are scoped to this region; the old world remains available by build switch.
@@ -168,7 +193,7 @@ const ijakFeatures: IjakFeatures = {
 };
 const loop=loopFlags(import.meta.env,location.search,IJAK_ENABLED,ijakFeatures.walks,ijakFeatures.residents,ijakFeatures.music);
 const sailing = {
-  ...sailingFeatures(import.meta.env,location.search,MUNGAP_ENABLED ? '' : region?.id ?? ''),
+  ...sailingFeatures(import.meta.env,location.search,MUNGAP_ONLY ? '' : region?.id ?? ''),
   residentsAvailable: IJAK_ENABLED && ijakFeatures.residents,
 };
 let voyage: Voyage | undefined;
@@ -227,6 +252,23 @@ function restoreSoyaCamera(): void {
   sea.camera.updateProjectionMatrix();
   rig.snap();
 }
+function applySoyaCamera(pose:SoyaCameraPose):void {
+  if(!soyaCameraActive){soyaCameraActive=true;soyaSavedFov=sea.camera.fov;}
+  const camera=sea.camera;
+  camera.position.set(pose.x,pose.y,pose.z);
+  camera.fov=pose.fov;
+  const {frame:aperture}=pose;
+  if(aperture&&aperture.width>0&&aperture.height>0){
+    camera.setViewOffset(aperture.width,aperture.height,-aperture.left,-aperture.top,innerWidth,innerHeight);
+  }else{
+    camera.clearViewOffset();
+    camera.aspect=innerWidth/innerHeight;
+    camera.updateProjectionMatrix();
+  }
+  camera.lookAt(pose.x+Math.sin(pose.yaw)*Math.cos(pose.pitch),
+    pose.y+Math.sin(pose.pitch),pose.z+Math.cos(pose.yaw)*Math.cos(pose.pitch));
+  sea.setShadowFocus(null);
+}
 
 /**
  * 시작 시각 이동(시간). 놀이를 시작하고 풀등이 드러나기까지 실제 3분 안팎이 되도록 시작을 앞뒤로 옮기는 설정값이다.
@@ -244,14 +286,23 @@ clock.comp = travelState?.comp ?? settings.value.comp;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 // 3D 렌더러를 만들기 전에도 선택한 체험과 도움말을 표시한다.
-if (MUNGAP_ENABLED) {
+if (MUNGAP_ONLY) {
   const intro=$('start').querySelector('p');
   if(intro) intro.textContent=MUNGAP_ABOARD_T.intro;
   $('stMungap').hidden=true;
 }
 // 롤북은 3D 렌더러 초기화 전에도 열 수 있는 독립적인 도움말이다.
-const rollbook = new Rollbook({mungap:MUNGAP_ENABLED,sailing},loop);
+if(DJ_BUILD&&!MUNGAP_ONLY&&!SOYA_TRIAL){
+  const links=document.createElement('nav');links.className='dj-journey-links';links.setAttribute('aria-label',DJ_ARCH_T.main01);
+  for(const [title,query] of [[DJ_ARCH_T.main02,'?terrain=deokjeok&deokjeok=0'],[DJ_ARCH_T.main03,'?terrain=deokjeok&deokjeok=0&entry=meok']]){
+    const link=document.createElement('a');link.href=query;link.textContent=title;links.append(link);
+  }
+  if(!travelState)$('stMungap').before(links);
+}
+const archipelagoGuidance={enabled:DJ_INTEGRATED,meok:DJ_MEOK,shore:DJ_SHORE,pottery:DJ_POT,cabin:DJ_INTEGRATED,music:DJ_MUSIC};
+const rollbook = new Rollbook({mungap:MUNGAP_ENABLED,sailing,archipelago:archipelagoGuidance},loop);
 const search = new UnifiedSearch();
+search.getMungapContext=()=>({enabled:MUNGAP_ENABLED,archipelago:archipelagoGuidance});
 // 그래픽 장치가 없어도 롤북과 섬 명부를 검색할 수 있다.
 search.getData = () => ({ sailing, registry: loadRegistry(), chart: loadChart(), islands: loadIslands(), journal: null, spots: [], neighbors });
 search.canSelect = (item) => item.kind === 'rollbook';
@@ -432,7 +483,7 @@ function closeSheets(): void {
   else if(wasOpen) village?.cancelMapRestore();
 }
 function restBusy():boolean { return !!rest?.isOpen || !!rest?.active || !!rewind?.active; }
-function loopLocked():boolean {return !!hands?.isOpen || restBusy() || !!chain?.isOpen || !!tunes?.isOpen || !!village?.isOpen || !!ijak?.panel.menuOpen;}
+function loopLocked():boolean {return archOpen() || !!hands?.isOpen || restBusy() || !!chain?.isOpen || !!tunes?.isOpen || !!village?.isOpen || !!ijak?.panel.menuOpen;}
 function closeLoop():void {
   photo?.cancelPendingJournal();
   rest?.cancel();
@@ -461,12 +512,12 @@ function loopSync():void {
   syncButtons();
 }
 function loopBlocked():boolean {
-  return !started || document.hidden || !!hands?.isOpen || !!play?.warnOn || !!play?.missedOpen || travelBusy || portTransition.busy ||
+  return archOpen() || !started || document.hidden || !!hands?.isOpen || !!play?.warnOn || !!play?.missedOpen || travelBusy || portTransition.busy ||
     !!photo?.isOpen || !!photo?.fullAsking || !!soijak?.isOpen || !!soijak?.isTelescope || !!soijak?.isResting ||
     rollbook.isOpen || search.isOpen || !!document.querySelector('.sheet.open');
 }
 function openSheet(id: string): void {
-  if (portTransition.busy || hands?.isOpen) return;
+  if (archOpen() || portTransition.busy || hands?.isOpen) return;
   journalSearchBack=undefined;
   closeLoop(); ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel();
   photo?.cancelPendingJournal();
@@ -897,6 +948,7 @@ function resetPlay(): void {
   if (!play) return;
   clearNeighborReading();
   mungap?.forceClose();
+  meokPanel?.interrupt(); boatShore?.reset(); cabin?.close();cabinStopped=0;
   resetLoop(); ijak?.reset(); deokjeok?.reset(); soijak?.reset(); soya?.reset();
   leverNotice.reset();
   input.resetRun();
@@ -930,6 +982,21 @@ function syncRun(): void {
   hud.setRun(started && play?.mode === 'walk', input.running, input.runLatched);
 }
 
+function archSync():void {
+  input.quarantineMovement();input.resetRun();input.releaseAll();neutralLeverIfNeeded();
+  discardMungapFrame=true;syncLocks();syncButtons();
+}
+function archHullDepth():number {
+  if(!play||play.form.p!==0)return -Infinity;
+  return minMungapHullDepth(play.boat,play.lv,heightAtFn,worldLimit);
+}
+function archSafeStopped(allowSheet=false):boolean {
+  const p=play;
+  return !!p&&started&&p.mode==='boat'&&p.form.p===0&&p.form.dir===0&&!p.boat.anchored&&!p.boat.grounded&&!p.boat.push&&!p.transferring&&!p.mooring&&
+    !p.warnOn&&!p.missedOpen&&!clock.skipping&&!document.hidden&&!travelBusy&&!portTransition.busy&&
+    !archOpen()&&!mungap?.isOpen&&!photo?.isOpen&&!photo?.fullAsking&&!rollbook.isOpen&&!search.isOpen&&
+    (allowSheet||!p.uiLock)&&lever.step===0&&Math.hypot(input.read().x,input.read().y)<1e-6&&Math.abs(p.boat.v)<=.10&&archHullDepth()>=.95;
+}
 function syncLocks(): void {
   // 시트가 열려 있으면 이동·시점·행동 키와 끌기는 받지 않는다(J·C·M·Esc만)
   input.sheetOpen = !!document.querySelector('.sheet.open');
@@ -937,13 +1004,14 @@ function syncLocks(): void {
   const full = !!photo?.fullAsking;
   play.uiLock = loopLocked() || portTransition.busy || travelBusy || full || !!photo?.isOpen || input.sheetOpen || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!deokjeok?.isOpen || !!soijak?.isOpen || !!mungap?.isOpen || !!soya?.isOpen;
   if (play.uiLock && !photo?.isOpen) photo?.cancelPendingJournal();
+  if(play.uiLock&&!meokPanel?.isOpen)meokPanel?.interrupt();
   if (play.uiLock) { activePierTarget = null; pierHud.render(null); }
   input.locked = loopLocked() || portTransition.busy || travelBusy || play.missedOpen || full || !started || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!deokjeok?.isOpen || !!soijak?.isOpen || !!mungap?.isOpen || !!soya?.isOpen;
   if (soya?.isOpen) {
     input.resetRun();
     input.releaseAll();
   }
-  if (!soya?.cameraPose) restoreSoyaCamera();
+  if (!soya?.cameraPose&&!boatShore?.cameraPose) restoreSoyaCamera();
   // 사진기에서는 F·Escape와 둘러보기를 유지하고 달리기 입력만 별도로 막는다.
   input.runBlocked = play.uiLock || clock.skipping || neighborReading();
   syncRun();
@@ -1157,7 +1225,7 @@ function toggleView(): void {
 function skipTo(kind: 'low' | 'high'): void {
   if(loopLocked()) return;
   if (neighborReading() || mungap?.isOpen || soijak?.isOpen || soya?.isOpen) return;
-  mungap?.discontinuity();
+  meokPanel?.interrupt();cabinStopped=0;mungap?.discontinuity();
   soijak?.cancel();
   const to = nextExtreme(model, clock.t, kind);
   if (to === null) return;
@@ -1175,7 +1243,7 @@ function skipTo(kind: 'low' | 'high'): void {
 
 /** Explicit, cancelable travel staging. Current document is untouched until target preflight and journal flush pass. */
 async function travelTo(target:TravelRegion):Promise<void> {
-  if (!started || !play || !journal || travelBusy || photo?.isOpen || rollbook.isOpen || search.isOpen || neighborReading()) return;
+  if (!started || !play || !journal || travelBusy || archOpen() || mungap?.isOpen || photo?.isOpen || rollbook.isOpen || search.isOpen || neighborReading()) return;
   const source=region?.id;
   if(source!=='ijak' && source!=='deokjeok') { toaster.show(DEOKJEOK_COPY.main_01);return; }
   const denied=departureAllowed(play,clock.skipping);
@@ -1187,10 +1255,10 @@ async function travelTo(target:TravelRegion):Promise<void> {
   const title=document.createElement('h2');
   title.textContent=TRAVEL_NAMES[target]+DEOKJEOK_COPY.main_03;
   const msg=document.createElement('p');
-  msg.textContent=DEOKJEOK_COPY.main_04;
+  msg.textContent=DEOKJEOK_COPY.main_04+(meokPanel?.pending?DJ_ARCH_T.main04:'');
   const panel=document.createElement('div');panel.className='two';
   const cancel=document.createElement('button');cancel.className='btn';cancel.textContent=DEOKJEOK_COPY.main_05;
-  const go=document.createElement('button');go.className='btn';go.textContent=DEOKJEOK_COPY.main_06;
+  const go=document.createElement('button');go.className='btn';  go.textContent=meokPanel?.pending?DJ_ARCH_T.main05:DEOKJEOK_COPY.main_06;
   panel.append(cancel,go);dialog.append(title,msg,panel);document.body.append(dialog);
   const oldFocus=document.activeElement as HTMLElement|null;
   deokjeok?.cancel(); soya?.cancel(); mungap?.discontinuity(); photo?.cancelPendingJournal();
@@ -1206,11 +1274,12 @@ async function travelTo(target:TravelRegion):Promise<void> {
     try{
       const checked=await prepareArrival(`${import.meta.env.BASE_URL}terrain/${target}`,target,model,departure+.5,DEOKJEOK_TEST_ENABLED);
       if(serial!==travelSerial)return;
-      if(!(await journal.flushForTravel())||!journal.ijakPersistent)throw new Error(DEOKJEOK_COPY.main_08);
+      if((mungap&&!(await mungap.flush()))||!(await journal.flushForTravel())||!journal.ijakPersistent)throw new Error(DEOKJEOK_COPY.main_08);
       if(serial!==travelSerial)return;
       const handoff:TravelState={schema:1,target,source,sourcePose,sourceTime:departure,pose:checked.pose,t:departure+.5,comp:clock.comp,clockOffset:clock.clockOffset,test:DEOKJEOK_TEST_ENABLED,formWasSpeedboat:play.form.p===1};
       sessionStorage.setItem(TRAVEL_STORAGE,JSON.stringify(handoff));
-      const url=new URL(location.href);url.searchParams.delete('mungap');url.searchParams.delete('soya');url.searchParams.delete('harbor');url.searchParams.set('terrain',target);
+      meokPanel?.discard();
+      const url=new URL(location.href);url.searchParams.delete('mungap');url.searchParams.delete('soya');url.searchParams.delete('harbor');url.searchParams.delete('entry');if(DJ_BUILD&&target==='deokjeok')url.searchParams.set('deokjeok','0');url.searchParams.set('terrain',target);
       location.replace(url.href);
     }catch(e){
       if(serial!==travelSerial)return;
@@ -1224,7 +1293,8 @@ async function travelTo(target:TravelRegion):Promise<void> {
 }
 
 function wireUi(): void {
-  if (terrainName === 'deokjeok' && !MUNGAP_ENABLED) {
+  if (DJ_INTEGRATED){const intro=$('start').querySelector('p');if(intro)intro.textContent=DJ_ARCH_T.main06;}
+  else if (terrainName === 'deokjeok' && !MUNGAP_ENABLED) {
     const intro=$('start').querySelector('p');
     if(intro)intro.textContent=SOYA_TRIAL ? SOYA_T_TEXT.main_003 :
       SOYA_T_TEXT.main_004;
@@ -1263,7 +1333,7 @@ function wireUi(): void {
   search.onChange = () => { mungap?.discontinuity(); syncLocks(); };
   search.getData = () => ({ sailing, registry, chart: loadChart(registry), islands, journal, spots: obsSpots, portal, piers: mapSheet?.spec.piers ?? [], neighbors });
   search.getMungapContext = () => ({
-    enabled:MUNGAP_ENABLED,land:false,
+    enabled:MUNGAP_ENABLED,land:false,archipelago:archipelagoGuidance,
     benchReplySeen:!!mungap?.state?.gifts.some(g=>g.slot==='bench'&&g.state==='seen'),
   });
   search.onMungapReply = () => {
@@ -1400,7 +1470,7 @@ function wireUi(): void {
   });
   const jumpSpringNeap = (kind: 'spring' | 'neap') => {
     if (neighborReading() || photo?.isOpen || photo?.fullAsking || soijak?.isOpen || mungap?.isOpen || soya?.isOpen) return;
-    mungap?.discontinuity();
+    meokPanel?.interrupt();cabinStopped=0;mungap?.discontinuity();
     soijak?.cancel();
     const t = nextSpringNeap(model, clock.t, kind);
     if (t === null) return;
@@ -1422,7 +1492,7 @@ function wireUi(): void {
   armAudioGesture();
   document.addEventListener('visibilitychange', () => {
     audio.setHidden(document.hidden);
-    if (document.hidden) { closeLoop(); voyage?.pause(); mapSheet?.ui.cancelPointer(); tideVillage?.silence(); ijak?.cancel(restBusy()); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel(); mungap?.discontinuity(); }
+    if (document.hidden) { meokPanel?.interrupt();boatShore?.reset();cabin?.tick(true);closeLoop(); voyage?.pause(); mapSheet?.ui.cancelPointer(); tideVillage?.silence(); ijak?.cancel(restBusy()); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel(); mungap?.discontinuity(); }
     else { armAudioGesture(); void journal?.refreshDeokjeok(); }
     if (document.hidden) input.releaseAll();
     syncRun();
@@ -1433,7 +1503,7 @@ function wireUi(): void {
     syncHelm();
   });
   canvas.addEventListener('webglcontextlost',()=>{
-    closeLoop();photo?.close();ijak?.cancel();soijak?.cancel();tideVillage?.silence();
+    meokPanel?.interrupt();boatShore?.reset();cabin?.tick(true);closeLoop();photo?.close();ijak?.cancel();soijak?.cancel();tideVillage?.silence();
     input.releaseAll();neutralLeverIfNeeded();syncLocks();
   });
   canvas.addEventListener('webglcontextrestored',()=>{rig.snap();suppressArrival=true;syncLocks();syncButtons();});
@@ -1485,7 +1555,7 @@ function wireUi(): void {
     escape: () => {
       if (hands?.isOpen || travelBusy || document.getElementById('gimpoTraining')?.hasAttribute('open')) return;
       if (deokjeok?.isOpen) { deokjeok.escape(); return; }
-      if (mungap?.isOpen || chain?.isOpen || tunes?.isOpen) return; // native dialogs own Escape
+      if (archOpen() || mungap?.isOpen || chain?.isOpen || tunes?.isOpen) return; // native dialogs own Escape
       if (soijak?.isOpen) { soijak.panel.escape(); return; }
       if (soijak?.isTelescope || soijak?.isResting) { soijak.leaveView(); return; }
       if (ijak?.isOpen) { ijak.cancel(); return; }
@@ -1536,10 +1606,21 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
     const z0 = p.pl.z;
     const at0 = { ...p.at };
     const requestRun = !held && !p.uiLock && !soyaQuiet && input.running;
+    const direct=Math.hypot(command.x,command.y)>1e-5;
+    const normal=p.mode==='boat'&&p.form.p===0&&p.form.dir===0;
+    const archEligible=started&&!held&&!p.uiLock&&p.mode==='boat'&&!p.transferring&&!p.warnOn&&!p.missedOpen&&!p.boat.anchored&&!p.boat.grounded&&!p.boat.push&&!p.mooring&&!document.hidden&&!clock.skipping&&!suppressArrival&&!photo?.isOpen&&!photo?.fullAsking;
+    const stopInput=lever.step===0&&!direct;
+    const nearY=Math.hypot(p.boat.x-460,p.boat.z-180)<=50;
+    const depth=(meokPanel||boatShore&&nearY||cabinButton)&&stopInput&&normal&&Math.abs(p.boat.v)<=.12?archHullDepth():-Infinity;
     for (let i = 0; i < steps; i++) {
       const prevX=p.boat.x, prevZ=p.boat.z;
       const blocked = held || p.transferring || !!p.boat.push || document.hidden || rawDt > .25;
       p.update(dt / steps, command, f.move, requestRun);
+      if(meokPanel){
+        const eligible=archEligible&&!blocked&&!p.boat.grounded&&!p.boat.push&&!p.warnOn&&!p.missedOpen&&!p.transferring&&p.form.dir===0&&(p.form.p===0||p.form.p===1);
+        meokPanel.update({x:p.boat.x,z:p.boat.z,water:lv,dt:dt/steps,rawDt,
+          moving:Math.abs(command.y)>1e-5,eligible,stationary:normal&&stopInput&&Math.abs(p.boat.v)<=.10&&depth>=.95});
+      }
       voyage?.sample(p, dt / steps, clock.t, prevX, prevZ, command.y, useLever, blocked);
     }
     syncRun();
@@ -1579,7 +1660,11 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
     book?.tick(p,rawDt,observeBlocked,placed);
     suppressArrival=false;
     deokjeok?.tick(p,dt,moved,manual);
-    mungap?.tick(dt,moved,manual);
+    mungap?.tick(rawDt>.25?rawDt:dt,moved,manual);
+    if(boatShore)boatShore.update({active:started&&p.mode==='boat',x:p.boat.x,z:p.boat.z,speed:p.boat.v,normalBoat:normal,
+      leverNeutral:lever.step===0,directionActive:direct,minHullDepth:nearY?depth:-Infinity,grounded:p.boat.grounded,pushing:!!p.boat.push,
+      transforming:!!p.form.dir||p.transferring,timeSkipping:clock.skipping,warning:p.warnOn||p.missedOpen,panelOpen:!archEligible,berthing:!!p.mooring||p.boat.anchored},rawDt>.25?rawDt:dt);
+    if(cabinButton){cabinStopped=archSafeStopped(true)&&rawDt<=.25?Math.min(.8,cabinStopped+dt):0;cabinButton.disabled=cabinStopped<.8;}
     soijak?.tick(p, dt, rawDt, moved, manual);
     const speed = dt > 0 ? Math.hypot(p.at.x-at0.x,p.at.z-at0.z)/dt : 0;
     soya?.tick(p, dt, {
@@ -1614,25 +1699,8 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
     return;
   }
   trails.update(dt, simT, lv, actors.calm, b, p.pl, p.mode === 'walk', heightAtFn, visual, p.walkSupport.kind !== 'ground');
-  const soyaPose = soya?.cameraPose;
-  if (soyaPose) {
-    if (!soyaCameraActive) { soyaCameraActive = true; soyaSavedFov = sea.camera.fov; }
-    const camera = sea.camera;
-    camera.position.set(soyaPose.x,soyaPose.y,soyaPose.z);
-    camera.fov = soyaPose.fov;
-    const aperture = soyaPose.frame;
-    if (aperture && aperture.width > 0 && aperture.height > 0) {
-      camera.setViewOffset(aperture.width, aperture.height, -aperture.left, -aperture.top, innerWidth, innerHeight);
-    } else {
-      camera.clearViewOffset();
-      camera.aspect = innerWidth / innerHeight;
-      camera.updateProjectionMatrix();
-    }
-    camera.lookAt(soyaPose.x + Math.sin(soyaPose.yaw)*Math.cos(soyaPose.pitch),
-      soyaPose.y + Math.sin(soyaPose.pitch), soyaPose.z + Math.cos(soyaPose.yaw)*Math.cos(soyaPose.pitch));
-    sea.setShadowFocus(null);
-    return;
-  }
+  const soyaPose = boatShore?.cameraPose??soya?.cameraPose;
+  if (soyaPose) {applySoyaCamera(soyaPose);return;}
   restoreSoyaCamera();
   if (photo?.applyCamera(sea.camera, lv) || rest?.applyCamera(sea.camera,actors.calm)) {
     sea.setShadowFocus(null);
@@ -1703,12 +1771,26 @@ function advancePlayFrame(dt: number,rawDt=dt,draw=true): { t: number; lv: numbe
   }
   // 읽는 사이에 물때가 바뀌거나 배가 표류하지 않도록 게임 전체를 잠시 멈춘다.
   if (hands?.pauseFrame()) {
+    meokPanel?.interrupt();
     voyage?.pause();
     tideVillage?.silence();
     if (FORM_ENABLED) audio.setSpeedboat(0,0);
     return null;
   }
   if (discardMungapFrame) { discardMungapFrame = false; return null; }
+  if(archOpen()){
+    voyage?.pause(); tideVillage?.silence();audio.setSpeedboat(0,0);
+    cabin?.tick(document.hidden||!!play?.warnOn||!!play?.missedOpen);
+    const shorePose=boatShore?.cameraPose;
+    if(shorePose&&play){
+      applySoyaCamera(shorePose);
+      // Static observation uses the captured water/time. No movement or other game ticks.
+      sea.setTide(play.lv,maxOver(model,clock.t));sea.setTimeOfDay(clock.hourOfDay(),moonBrightness(clock.t));
+      if(draw){coast?.update(sea.camera.position);sea.render(0,true);}
+    }
+
+    return null;
+  }
   if (portTransition.busy || travelBusy || rollbook.isOpen || search.isOpen || neighborReading() || deokjeok?.isOpen || mungap?.isOpen || soijak?.paused || soya?.freezeClock) {
     voyage?.pause(); deokjeok?.pause(); soijak?.pause(); tideVillage?.silence(); asks?.pause(); look?.cancel(); book?.pause();
     if (FORM_ENABLED) audio.setSpeedboat(0, 0);
@@ -1756,7 +1838,7 @@ function frame(dt: number,rawDt=dt): void {
   coast?.update(sea.camera.position);
   ijak?.render(sea.camera, dt, clock.hourOfDay(), actors.calm, sea.U.uLight.value);
   deokjeok?.render(dt);
-  if (boatDecoration && journal && play) { const memory = journal.deokjeokMemory; boatDecoration.update(memory.appearance,activeFlag(memory),play.form.p,actors.calm,simT); }
+  if (boatDecoration && journal && play) { const memory = journal.deokjeokMemory; boatDecoration.update(memory.appearance,activeFlag(memory),play.form.p,actors.calm,simT,cabin?.boatFlagPattern); }
   soijak?.render(sea.camera, dt, clock.hourOfDay(), actors.calm, sea.U.uLight.value);
   if (soyaScene && soyaEcology) soyaScene.update(soyaEcology, clock.hourOfDay(), actors.calm, dt, journal?.soyaBook.season ?? 'summer');
   // 불빛은 화면 시간(simT, 실제 초)으로 깜빡인다. 바다 시간은 압축돼 있어 쓰지 않는다.
@@ -1833,7 +1915,7 @@ function obsSpotList(gp: Places | null, hAt: (x: number, z: number) => number): 
 
 async function init(): Promise<void> {
   wireUi();
-  if(region?.id === 'deokjeok' && !MUNGAP_ENABLED && !SOYA_TRIAL) {
+  if(region?.id === 'deokjeok' && !DJ_INTEGRATED && !MUNGAP_ENABLED && !SOYA_TRIAL) {
     const intro = document.querySelector<HTMLElement>('#start .in > p:not([id])');
     if(intro) intro.textContent = DEOKJEOK_TEST_ENABLED ? DEOKJEOK_COPY.main_12 : DEOKJEOK_COPY.main_13;
   }
@@ -2035,7 +2117,7 @@ async function init(): Promise<void> {
   barCrest = bar?.crest ?? null;
   mapSheet = new MapSheet(
     { canvas: $<HTMLCanvasElement>('mapCv'), now: $('mapNow'), legend: $('mapLegend'), spots: $('mapSpots'), note: $('mapNote') },
-    buildMapSpec(verifiedLookout&&harborPlaces?{...harborPlaces,viewpoints:harborPlaces.viewpoints?.map(sp=>sp.id==='soijak-lookout'?{...sp,x:verifiedLookout.x,z:verifiedLookout.z}:sp)}:harborPlaces, hf.meta.sandbars ?? [], hf.size, pierSites),
+    buildMapSpec(verifiedLookout&&harborPlaces?{...harborPlaces,viewpoints:harborPlaces.viewpoints?.map(sp=>sp.id==='soijak-lookout'?{...sp,x:verifiedLookout.x,z:verifiedLookout.z}:sp)}:harborPlaces, hf.meta.sandbars ?? [], hf.size, pierSites,DJ_INTEGRATED?archipelagoGuideSpots(DJ_MEOK,DJ_SHORE):[]),
     hAt,
   );
   mapSheet.setPinRegion(terrainName);
@@ -2173,7 +2255,7 @@ async function init(): Promise<void> {
         hud.showWarn(html);
         if (html) {
           closeLoop(); ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel();
-          mungap?.forceClose();
+          mungap?.forceClose();meokPanel?.interrupt();boatShore?.reset();cabin?.tick(true);
           photo?.close(); // 물이 돌아온다는 경고가 뜨면 사진기를 닫는다
           if ($('seaMap').classList.contains('open')) closeSheets();
         }
@@ -2182,7 +2264,7 @@ async function init(): Promise<void> {
         hud.showMissed(open);
         if (open) {
           resetLoop(); ijak?.reset(); deokjeok?.reset(); soijak?.reset(); soya?.reset();
-          mungap?.forceClose();
+          mungap?.forceClose();meokPanel?.interrupt();boatShore?.reset();cabin?.tick(true);
           photo?.close();
           if ($('seaMap').classList.contains('open')) closeSheets();
         }
@@ -2525,7 +2607,7 @@ async function init(): Promise<void> {
   let decorationLoading=false;
   const maybeDecoration=()=>{
     const m=jr.deokjeokMemory;
-    if(boatDecoration||decorationLoading||(!deokjeok&&!m.pairId&&!Object.values(m.appearance).some(v=>v!=='original'&&v!=='')))return;
+    if(boatDecoration||decorationLoading||(!DJ_INTEGRATED&&!deokjeok&&!m.pairId&&!Object.values(m.appearance).some(v=>v!=='original'&&v!=='')))return;
     decorationLoading=true;
     void import('./render/boat-decoration').then(({BoatDecoration})=>{boatDecoration=new BoatDecoration(actors.boat);}).catch(e=>console.warn('boat decoration unavailable',e)).finally(()=>{decorationLoading=false;});
   };
@@ -2542,9 +2624,10 @@ async function init(): Promise<void> {
       const [{MungapAboard},{minMungapHullDepth}] = await Promise.all([import('./mungap/aboard'),import('./mungap/layout')]);
       const testStart={x:-499,z:1018,h:0};
       // An opt-in test starts at W only if the actual hull is safe at starting tide.
-      if(minMungapHullDepth(testStart,level(model,START),playH,hf.size*BOAT_LIMIT_FRAC)>=.95) {
+      if(DJ_INTEGRATED||minMungapHullDepth(testStart,level(model,START),playH,hf.size*BOAT_LIMIT_FRAC)>=.95) {
         mungap = new MungapAboard({
           store,scene:sea.scene,boat:actors.boat,terrainSurface:surfaceAt,navHeight:playH,
+          archipelago:DJ_POT,shoreDecoration:DJ_SHORE,openCabin:DJ_INTEGRATED?()=>{void cabin?.open();}:undefined,
           limit:hf.size*BOAT_LIMIT_FRAC,play:pl,
           active:()=>started,
           blocked:()=>!!pl.uiLock || !started || !!photo?.isOpen || !!photo?.fullAsking || neighborReading() || rollbook.isOpen || search.isOpen,
@@ -2655,14 +2738,57 @@ async function init(): Promise<void> {
   }
   play.refresh();
   resetGuide();
-  if (mungap) startPose={x:-499,z:1018,h:0};
+  if (mungap&&MUNGAP_ONLY) startPose={x:-499,z:1018,h:0};
   else if (gp) startPose = { x: gp.start.x, z: gp.start.z, h: headingFromBearing(gp.start.heading) };
   else {
     const a = findDeep(play.depthAt, 0, 0, 3, hf.size * 0.4);
     startPose = { x: a?.x ?? 0, z: a?.z ?? 0, h: 0 };
   }
   if (travelState) startPose = travelState.pose;
+  if(DJ_INTEGRATED){
+    const checked=archipelagoStart(djEntry,startPose,p=>minMungapHullDepth(p,level(model,clock.t),playH,worldLimit)>=.95,travelState?.pose);
+    startPose=checked.pose;if(checked.introDenied)pendingNotice=DJ_ARCH_T.main07;
+  }
   resetPlay();
+  if(DJ_INTEGRATED){
+    const terrainRev='dj-hf-efd4d5be';
+    let verified=false;
+    try{
+      const bytes=encodeU16(hf.data,hf.meta.hmin,hf.meta.hmax);
+      const digest=await crypto.subtle.digest('SHA-256',new Uint8Array(bytes.buffer as ArrayBuffer));
+      verified=hf.n===512&&hf.size===4000&&Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')==='efd4d5becaf3e22135c463396551d170036769f001e11444e3f54cd759e0ef71';
+    }catch{}
+    const read=()=>jr.loadArchipelago();
+    const save:typeof jr.saveArchipelago=(expected,op)=>jr.saveArchipelago(expected,op);
+    const minute=()=>Math.min(1439,Math.floor(clock.hourOfDay()*60));
+    const changed=()=>{void cabin?.refresh();void mungap?.refresh();};
+    try{
+      const {ArchipelagoCabin}=await import('./archipelago/cabin');
+      cabin=new ArchipelagoCabin({journal:jr,audio,musicEnabled:DJ_MUSIC,canOpen:()=>archSafeStopped()&&cabinStopped>=.8,onChange:archSync,reducedMotion:()=>actors.calm,canUseFlag:()=>!!play&&Math.hypot(play.boat.x+1750,play.boat.z+375)<=45});
+      await cabin.refresh();
+      cabinButton=document.createElement('button');cabinButton.type='button';cabinButton.className='btn';cabinButton.textContent=DJ_ARCH_T.cabin27;cabinButton.disabled=true;
+      cabinButton.addEventListener('click',()=>{if(!archSafeStopped(true)||cabinStopped<.8)return;closeSheets();void cabin?.open();});
+      $('journal').querySelector('header')?.insertBefore(cabinButton,$('journal').querySelector('[data-close]'));
+      const directCabin=document.createElement('button');directCabin.type='button';directCabin.id='djCabin';directCabin.className='btn';directCabin.textContent=DJ_ARCH_T.cabin27;
+      directCabin.addEventListener('click',()=>{if(archSafeStopped()&&cabinStopped>=.8)void cabin?.open();else toaster.show(DJ_ARCH_T.main08,3);});
+      $('acts').append(directCabin);
+    }catch(e){console.warn(DJ_ARCH_T.main09,e);}
+    if(verified&&DJ_MEOK){
+      try{
+        const [{MeokGeometry},{MeokObservation},{MeokPanel}]=await Promise.all([import('./archipelago/meok-geometry'),import('./archipelago/meok-observation'),import('./archipelago/meok-panel')]);
+        const geometry=new MeokGeometry(hf);geometry.prepare();meokPanel=new MeokPanel({geometry,observation:new MeokObservation(geometry),read,save,gameMinute:minute,modelRef:modelFingerprint,terrainRev,canOpen:()=>archSafeStopped(),lock:archSync,changed,notify:msg=>toaster.show(msg,4)});
+      }catch(e){console.warn(DJ_ARCH_T.main10,e);}
+    }
+    if(verified&&DJ_SHORE){
+      try{
+        const {BoatShorePanel}=await import('./archipelago/shore-panel');
+        boatShore=new BoatShorePanel({read,save:async(expected,op)=>{const r=await save(expected,op);if(r.ok)changed();return r;},
+          snapshot:()=>archSafeStopped()?{surface:surfaceAt,water:play!.lv,gameMinute:minute(),phase:tidePhase(play!.rt,level(model,clock.t-1/60)+level(model,clock.t+1/60)-2*play!.lv),terrainRev,modelRef:modelFingerprint()}:null,
+          onLock:archSync,persistent:()=>jr.ijakPersistent,liveCamera:true});
+      }catch(e){console.warn(DJ_ARCH_T.main11,e);}
+    }
+    if(!verified)pendingNotice=DJ_ARCH_T.main12;
+  }
   if (travelState) {
     const handoff = travelState;
     pendingNotice = handoff.rollback ? DEOKJEOK_COPY.main_20
@@ -2674,6 +2800,8 @@ async function init(): Promise<void> {
   card.update(clock);
   const onResize = () => {
     sea.resize();
+    const observation=boatShore?.cameraPose??soya?.cameraPose;
+    if(observation)applySoyaCamera(observation);
     layoutMsgs();
     if (neighborReading() || sailing.seamarkAvailable) refreshMap();
   };
@@ -2714,6 +2842,7 @@ async function init(): Promise<void> {
       tideVillage:tideVillage?{state:()=>tideVillage?.state()}:null,
       deokjeok: deokjeok ? { layout:deokjeok.layout,state:()=>deokjeok?.state() } : null,
       mungap: mungap ? {state:()=>mungap?.state,open:()=>mungap?.isOpen} : null,
+      archipelago:DJ_INTEGRATED?{entry:djEntry,read:()=>jr.loadArchipelago(),state:()=>({meok:!!meokPanel,shore:!!boatShore,cabin:!!cabin,open:archOpen()})}:null,
       soijak:soijak?{layout:soijak.layout,state:()=>soijak?.state()}:null,
       soya: soya ? {controller:soya,layout:soyaLayout,ecology:soyaEcology,scene:soyaScene} : null,
       assetsReady, actors, trails, sea, rig, scenery,

@@ -10,7 +10,7 @@ import {
   MUNGAP_REGISTRY_ID, isMungapWorkshopEnabled, allowMungapLanding,
   mungapLandingExcluded, minMungapHullDepth, MungapWorksiteGate, type MungapWorksiteInput,
 } from './layout';
-import { MUNGAP_ROUTES, measureMungapRoute, inspectMungapRoutes } from './routes';
+import { MUNGAP_ROUTES, measureMungapRoute, inspectMungapRoutes, reachableMungapRoutes } from './routes';
 
 const meta = JSON.parse(readFileSync('public/terrain/deokjeok.json','utf8')) as HeightfieldMeta;
 const raw = readFileSync('public/terrain/deokjeok.u16');
@@ -120,6 +120,15 @@ describe('MG-3: 길의 폭 방향과 경사 검증 (개방하지 않음)',()=>{
     expect(original.passes).toBe(false);
     expect(original.reason).toBe('cross');
     expect(reports.some(r=>!r.passes)).toBe(true);
+  });
+  it('접안이 검증되기 전이나 떨어진 통로는 열린 것으로 나타내지 않는다',()=>{
+    const opts={ground:()=>6,waterGround:()=>6,highWater:4.03,blocked:()=>false,walkGate:()=>'ok'};
+    const reports=inspectMungapRoutes(opts);
+    expect([...reachableMungapRoutes(reports,false).nodes]).toEqual([]);
+    expect(reachableMungapRoutes(reports,true).nodes.has('O')).toBe(true);
+    const closed=reports.map(r=>r.route.from==='I'||r.route.to==='I'?{...r,passes:false}:r);
+    expect([...reachableMungapRoutes(closed,true).nodes]).toEqual(['I']);
+    expect(reachableMungapRoutes(closed,true).routes).toEqual([]);
   });
   it('평면 지형은 통과하지만 물리 지면이 젖거나 역방향/가로 폭이 막히면 거절한다',()=>{
     const route=MUNGAP_ROUTES[0];

@@ -20,6 +20,7 @@ import { availablePhotos, newDisplayTag, normalizeDisplay, proposedTagMatches } 
 import { SOIJAK_JOURNAL_T } from '../ui/texts';
 
 import { SoyaBook } from '../soya/memory';
+import type { ArchipelagoRead,ArchipelagoMemory,ArchipelagoOperation,ArchipelagoResult } from '../archipelago/memory';
 
 /** 사진은 모두 합쳐 이 장수까지 저장한다 */
 export { MAX_PHOTOS } from './store';
@@ -281,7 +282,42 @@ export class Journal {
    * valid for same-page handoff; a failed persistent write is not silently treated as a save. */
   async flushForTravel(): Promise<boolean> {
     await this.writeChain;
-    return !this.clearing && !this.temporary;
+    const soya=await this.soyaBook.flush();
+    await this.writeChain;
+    return soya&&!this.clearing&&!this.temporary;
+  }
+  /** A single durable snapshot of all source owners, without loading photographs. */
+  async loadArchipelago():Promise<ArchipelagoRead>{
+    await this.writeChain;
+    const life=this.life;
+    if(this.clearing)throw new StaleJournalError(JOURNAL_T.staleGeneration);
+    const read=await this.store.loadArchipelago();
+    if(life!==this.life||this.clearing)throw new StaleJournalError(JOURNAL_T.staleGeneration);
+    if(read.memory.generation!==this.memory.generation)void this.refreshIjak();
+    return {...read,writable:read.writable&&!this.temporary,persisted:read.persisted&&!this.temporary};
+  }
+  saveArchipelago(expected:ArchipelagoMemory,operation:ArchipelagoOperation):Promise<ArchipelagoResult>{
+    const baseline=structuredClone(expected),request=structuredClone(operation),life=this.life;
+    this.mutation++;
+    const task=this.writeChain.then(async():Promise<ArchipelagoResult>=>{
+      if(life!==this.life||this.clearing){
+        const current=await this.store.loadArchipelago();
+        return {...current,ok:false,reason:'conflict'};
+      }
+      if(this.temporary){
+        const current=await this.store.loadArchipelago();
+        return {...current,writable:false,persisted:false,ok:false,reason:'saveFailed'};
+      }
+      // Storage abort is an explicit failure. Do not make an unsaved object a
+      // permanent-looking source or fall back to a separate owner transaction.
+      const result=await this.store.saveArchipelago(baseline,request);
+      if(life!==this.life||this.clearing)return {...result,ok:false,reason:'conflict'};
+      if(result.memory.generation!==this.memory.generation){void this.refreshIjak();return {...result,ok:false,reason:'conflict'};}
+      if(result.ok&&result.changed){this.emit();this.announce();}
+      return result;
+    });
+    this.writeChain=task.then(()=>{},()=>{});
+    return task;
   }
   async refreshDeokjeok():Promise<void> { await this.refreshIjak(); }
   async updateDeokjeok(action:DeokjeokAction, expected=this.deokjeokMemory):Promise<DeokjeokWriteResult>{

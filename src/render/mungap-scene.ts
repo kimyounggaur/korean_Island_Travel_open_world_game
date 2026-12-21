@@ -5,7 +5,8 @@ import { createPotteryModel, defaultPotteryDesign, potterySoilHeight, validatePo
 import { createPlantModel, PLANT_SPECIES, type PlantSpecies } from '../mungap/plants';
 import { MUNGAP_SCENE_TEXT } from '../data/mungap-scene';
 import { growthStage } from '../mungap/growth';
-import type { MungapMemory } from '../mungap/memory';
+import type { MungapMemory, MungapPot, MungapPlant } from '../mungap/memory';
+import type { PotTravelPattern } from '../mungap/travel-pattern';
 
 /** Stage MG-2: a visual-only, fictional coastal village. Nothing in this module
  * authorizes a landing, changes any physics/route, or marks a gift as found. */
@@ -13,6 +14,7 @@ export type MungapSceneSlot = 'fork' | 'bench';
 export type MungapPreviewState = 'live' | 'base' | 'gift' | 'reply' | 'proposal';
 export type MungapGround = (x: number, z: number) => number;
 export interface MungapVisualGift {
+  readonly giftId?: string;
   readonly slot: string;
   readonly state: string;
   readonly snapshot?: unknown;
@@ -25,6 +27,10 @@ export interface MungapVisualMemory {
   readonly decorLevel?: string;
   readonly pots?: readonly Pick<MungapMemory['pots'][number], 'id'|'location'|'plantId'|'design'|'revision'>[];
   readonly plants?: readonly Pick<MungapMemory['plants'][number], 'id'|'species'|'color'|'seed'>[];
+  readonly travelPatterns?: {
+    pots: Readonly<Record<string,PotTravelPattern|null>>;
+    gifts: Readonly<Record<string,PotTravelPattern|null>>;
+  };
 }
 const SLOTS = ['fork', 'bench'] as const;
 const EMPTY_MEMORY: MungapVisualMemory = { gifts: [] };
@@ -283,8 +289,8 @@ export class MungapScene {
     b.column(x,gy+.07,z,.35,.40,.14,C.stone,12);
     this.group.add(b.finish(this.material,'mungap-bench-base'));
   }
-  private makeGift(slot:MungapSceneSlot,snapshot:unknown):void {
-    const fingerprint=stableFingerprint(snapshot);
+  private makeGift(slot:MungapSceneSlot,snapshot:unknown,pattern?:PotTravelPattern|null):void {
+    const fingerprint=JSON.stringify([stableFingerprint(snapshot),pattern]);
     if(this.appearance[slot]===fingerprint)return;
     this.appearance[slot]=fingerprint;
     const target=this.giftGroups[slot];
@@ -298,8 +304,8 @@ export class MungapScene {
     const species=PLANT_SPECIES.includes(a.species as PlantSpecies)?a.species as PlantSpecies:'rugosa';
     const copy=new THREE.Group();copy.name=`mungap-${slot}-gift-copy`;copy.position.set(x,y,z);
     try {
-      const pot=createPotteryModel(design,{lod:1,soil:true,watered:true});
-      pot.scale.setScalar(2.8);copy.add(pot);
+      const pot=createPotteryModel(design,{lod:1,soil:true,watered:true,pattern});
+      pot.rotation.y=-Math.PI/2;pot.scale.setScalar(2.8);copy.add(pot);
       const flower=createPlantModel(species,{lod:1,stage:5,color:a.color,seed:a.seed,miniatureWidth:.25,watered:true});
       const size=new THREE.Box3().setFromObject(flower).getSize(new THREE.Vector3());
       flower.scale.multiplyScalar(.41/Math.max(.001,size.y));flower.position.y=potterySoilHeight(design)*2.8;
@@ -355,7 +361,9 @@ export class MungapScene {
         const pot=this.memory.pots?.find(p=>p.location==='boatStand'),plant=this.memory.plants?.find(p=>p.id===pot?.plantId);
         const previewDraft=pot&&plant?{species:plant.species,color:plant.color,seed:plant.seed,design:pot.design}:undefined;
         const snapshot=this.preview==='proposal'?(previewDraft??gift?.snapshot):(gift?.snapshot??(this.preview!=='live'?previewDraft:undefined));
-        this.makeGift(slot,snapshot);
+        const draft=this.preview==='proposal'||(!gift&&this.preview!=='live');
+        const pat=draft&&pot?this.memory.travelPatterns?.pots[pot.id]:gift?.giftId?this.memory.travelPatterns?.gifts[gift.giftId]:null;
+        this.makeGift(slot,snapshot,pat);
       }
       this.giftGroups[slot].visible=showGift;
       this.replyGroups[slot].visible=showReply;
@@ -383,6 +391,19 @@ export class MungapScene {
 /** Persisted miniatures on the wooden aft deck. Kept out of `actors.boat`
  * because its asynchronous GLB attach replaces children. The root follows the
  * finished visual hull pose, rather than modifying that actor or navigation. */
+/** Shared miniature of the actual saved plant and pottery surface. */
+export function createPlantedPotModel(pot:MungapPot,plant?:MungapPlant,pattern?:PotTravelPattern|null,lod:0|1|2=1):THREE.Group {
+  const design=validatePotDesign(pot.design)?pot.design:defaultPotteryDesign();
+  const model=createPotteryModel(design,{lod,soil:!!plant,watered:plant?.watered,pattern});
+  if(plant){
+    const flower=createPlantModel(plant.species,{lod,stage:growthStage(plant.growthMs),color:plant.color,seed:plant.seed,miniatureWidth:.20,watered:plant.watered});
+    const h=new THREE.Box3().setFromObject(flower).getSize(new THREE.Vector3()).y;
+    if(h>.28)flower.scale.multiplyScalar(.28/h);
+    const bud=flower.getObjectByName('OffsetBud');if(bud)bud.visible=!!plant.availableBudId;
+    flower.position.y=potterySoilHeight(design);model.add(flower);
+  }
+  return model;
+}
 export class MungapBoatStand {
   readonly group=new THREE.Group();
   private readonly stand=new THREE.Group();
@@ -412,28 +433,18 @@ export class MungapBoatStand {
     root.traverse(o=>{if(o instanceof THREE.Mesh){g.add(o.geometry);for(const mat of Array.isArray(o.material)?o.material:[o.material])if(mat!==this.material)m.add(mat);}});
     g.forEach(v=>v.dispose());m.forEach(v=>v.dispose());
   }
-  setMemory(memory:Pick<MungapMemory,'pots'|'plants'>|null|undefined):void {
+  setMemory(memory:Pick<MungapMemory,'pots'|'plants'>|null|undefined,pattern?:PotTravelPattern|null):void {
     if(this.dead)return;
     const pot=memory?.pots.find(p=>p.location==='boatStand');
     const plant=pot?.plantId?memory?.plants.find(p=>p.id===pot.plantId):undefined;
     const stage=plant?growthStage(plant.growthMs):undefined;
-    const fingerprint=pot?JSON.stringify([pot.id,pot.revision,pot.design,plant?.id,plant?.species,stage,plant?.seed,plant?.color,plant?.watered,plant?.availableBudId]):'';
+    const fingerprint=pot?JSON.stringify([pot.id,pot.revision,pot.design,pattern,plant?.id,plant?.species,stage,plant?.seed,plant?.color,plant?.watered,plant?.availableBudId]):'';
     if(fingerprint===this.fingerprint)return;
     this.fingerprint=fingerprint;this.present=!!pot;
     this.release(this.model);this.model.clear();
     if(!pot){this.group.visible=false;return;}
-    const design=validatePotDesign(pot.design)?pot.design:defaultPotteryDesign();
     try {
-      this.model.add(createPotteryModel(design,{lod:1,soil:!!plant,watered:plant?.watered}));
-      if(plant&&stage){
-        const flower=createPlantModel(plant.species,{lod:1,stage,color:plant.color,seed:plant.seed,miniatureWidth:.20,watered:plant.watered});
-        // Keep an originally tiny seed tiny; cap only excessive miniature
-        // stalk height so it cannot exceed the tray area or cabin windows.
-        const h=new THREE.Box3().setFromObject(flower).getSize(new THREE.Vector3()).y;
-        if(h>.28)flower.scale.multiplyScalar(.28/h);
-        const bud=flower.getObjectByName('OffsetBud');if(bud)bud.visible=!!plant.availableBudId;
-        flower.position.y=potterySoilHeight(design);this.model.add(flower);
-      }
+      this.model.add(createPlantedPotModel(pot,plant,pattern));
     }catch{
       this.release(this.model);this.model.clear();const b=new Batch();
       clayPlanter(b,0,0,0,.067,.14,C.clay,'round');if(plant&&stage&&stage>=4)bloom(b,0,.14,0,.078,C.pink,17);

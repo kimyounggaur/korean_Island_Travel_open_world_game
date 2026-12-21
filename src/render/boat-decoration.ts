@@ -3,8 +3,11 @@ import { DEOKJEOK_COPY } from "../ui/deokjeok-wardrobe-copy";
  * GLB parent sockets, so LOD switches, form animation, photo hiding and late model
  * replacement preserve the existing boat behavior. */
 import * as THREE from 'three';
-import { DEFAULT_FLAG, drawFlag, FLAG_COLORS, flagKey, type FlagDesign } from '../deokjeok/flag';
+import { DEFAULT_FLAG, FLAG_COLORS, flagKey, type FlagDesign } from '../deokjeok/flag';
 import { APPEARANCE_OPTIONS, defaultAppearance, normalizeBoatName, type Appearance } from '../deokjeok/wardrobe';
+
+import { drawTravelFlag } from '../archipelago/flag-travel';
+import type { PotTravelPattern } from '../mungap/travel-pattern';
 
 type Resource={dispose():void};
 type ColorArea='hull'|'roof'|'deck';
@@ -54,7 +57,7 @@ function getMask(m:THREE.Mesh,area:ColorArea):{mask:Uint8Array;base:Float32Array
   }
   return count?{mask,base}:null;
 }
-function createFlagMap(flag:FlagDesign, width=420, height=200, side=false):THREE.Texture|null {
+function createFlagMap(flag:FlagDesign, width=420, height=200, side=false, pattern?:PotTravelPattern|null):THREE.Texture|null {
   if(typeof document==='undefined')return null;
   const canvas=document.createElement('canvas'); canvas.width=width;canvas.height=height;
   const ctx=canvas.getContext('2d');
@@ -62,7 +65,7 @@ function createFlagMap(flag:FlagDesign, width=420, height=200, side=false):THREE
   // On the foil a single-colour motif is stamped rather than hanging cloth.
   if(side){
     const design={...flag,shape:'rect',placement:'center',trim:'plain',stitchRef:null} as const;
-    drawFlag(ctx,design);
+    drawTravelFlag(ctx,design,pattern);
     const image=ctx.getImageData(0,0,width,height),p=image.data;
     const hex=FLAG_COLORS[flag.base].slice(1);
     const rgb=[0,2,4].map(i=>parseInt(hex.slice(i,i+2),16));
@@ -72,7 +75,7 @@ function createFlagMap(flag:FlagDesign, width=420, height=200, side=false):THREE
       if(chroma<36)p[i+3]=0;
     }
     ctx.putImageData(image,0,0);
-  }else drawFlag(ctx,flag);
+  }else drawTravelFlag(ctx,flag,pattern);
   const tex=new THREE.CanvasTexture(canvas);tex.colorSpace=THREE.SRGBColorSpace;
   tex.minFilter=THREE.LinearMipmapLinearFilter; tex.magFilter=THREE.LinearFilter;
   return tex;
@@ -155,8 +158,8 @@ export class BoatDecoration {
       this.edits.push({mesh:n,original,area,...info});
     });
   }
-  private addFlag(model:THREE.Object3D,flag:FlagDesign){
-    const texture=createFlagMap(flag), decal=createFlagMap(flag,256,124,true);
+  private addFlag(model:THREE.Object3D,flag:FlagDesign,pattern?:PotTravelPattern|null){
+    const texture=createFlagMap(flag,420,200,false,pattern), decal=createFlagMap(flag,256,124,true,pattern);
     if(texture)this.own(texture);if(decal)this.own(decal);
     const material=this.own(new THREE.MeshStandardMaterial({color:texture?0xffffff:FLAG_COLORS[flag.base],map:texture,transparent:!!texture,alphaTest:.12,side:THREE.DoubleSide,roughness:.88}));
     const flagGeom=()=>{
@@ -243,17 +246,17 @@ export class BoatDecoration {
       }
     }
   }
-  update(appearance:Appearance=defaultAppearance(),flag:FlagDesign|null=null,p=0,calm=false,time=0){
+  update(appearance:Appearance=defaultAppearance(),flag:FlagDesign|null=null,p=0,calm=false,time=0,pattern?:PotTravelPattern|null){
     const model=this.boat.children.find(c=>!!c.getObjectByName('LOD0'));
     if(!model){
       if(this.model){this.clearVisuals();this.model=undefined;this.key='';}
       return;
     }
-    const key=JSON.stringify(appearance)+'|'+(flag?flagKey(flag):'');
+    const key=JSON.stringify(appearance)+'|'+(flag?flagKey(flag)+'|'+JSON.stringify(pattern??null):'');
     if(model!==this.model||key!==this.key){
       this.clearVisuals();this.model=model;this.key=key;
       this.recolor(model,appearance);
-      if(flag)this.addFlag(model,flag);
+      if(flag)this.addFlag(model,flag,pattern);
       this.details(model,appearance);
     }
     const pose=decorationPose(p,calm);

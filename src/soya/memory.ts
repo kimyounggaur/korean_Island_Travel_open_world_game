@@ -10,6 +10,7 @@ export class SoyaBook {
   private current=SoyaMemoryDefault();
   private canWrite=true;
   private temporary=false;
+  private unsaved=false;
   private life=0;
   private clearing=false;
   private chain:Promise<unknown>=Promise.resolve();
@@ -69,7 +70,7 @@ export class SoyaBook {
     this.life++;this.clearing=true;this.emit();
   }
   finishClear(generation:number,success:boolean):void{
-    this.current=defaultSoya(generation);this.canWrite=true;this.temporary=!success;this.clearing=false;this.emit();
+    this.current=defaultSoya(generation);this.canWrite=true;this.temporary=!success;this.unsaved=false;this.clearing=false;this.emit();
     if(success)this.announce();
   }
   mutate(change:SoyaMutation,expected=this.memory):Promise<SoyaWriteResult> {
@@ -93,11 +94,13 @@ export class SoyaBook {
         }
       }
       const result=applySoya(this.current,baseline,action);
-      this.current=result.memory;if(result.changed)this.emit();
+      this.current=result.memory;if(result.changed){this.unsaved=true;this.emit();}
       return {...result,persisted:false};
     });
     this.chain=task.catch(()=>{});return task;
   }
+  /** No persistent transition while an unsaved fallback or clear is in flight. */
+  async flush():Promise<boolean>{await this.chain;return !this.clearing&&!this.unsaved;}
   save(input:SoyaSampleInput,expected=this.memory):Promise<SoyaWriteResult>{return this.mutate({kind:'save',input},expected);}
   replace(input:SoyaSampleInput,replace:SoyaRef,expected=this.memory):Promise<SoyaWriteResult>{return this.mutate({kind:'save',input,replace},expected);}
   setBoard(ref:SoyaRef|null,expected=this.memory):Promise<SoyaWriteResult>{return this.mutate({kind:'board',ref},expected);}

@@ -130,11 +130,15 @@ function imageMapForArtwork(key:string):THREE.Texture|null{
   const tex=new THREE.CanvasTexture(c);tex.colorSpace=THREE.SRGBColorSpace;return tex;
 }
 /** Isolated cutaway cabin. No claim that the vessel's real collision interior exists. */
-export function mountCabinPreview(container:HTMLElement,cabin:Cabin,resolve?:Resolve,flagLookup?:FlagLookup){
+export interface TravelCabinDisplay {
+  mask:number;
+  createExhibit?:()=>THREE.Object3D;
+}
+export function mountCabinPreview(container:HTMLElement,cabin:Cabin,resolve?:Resolve,flagLookup?:FlagLookup,travel?:TravelCabinDisplay){
   const preview=new Preview(container,DEOKJEOK_COPY.deokjeok_preview_05);
   const shell=preview.group, furnishings=new THREE.Group();shell.add(furnishings);
   const baseResources:Owned[]=[], dyn:Owned[]=[];
-  let revision=0,disposed=false,yaw=0,pitch=0;
+  let revision=0,disposed=false,yaw=0,pitch=0,travelDisplay=travel;
   const own=<T extends Owned>(x:T,group=baseResources):T=>{group.push(x);return x;};
   const box=(parent:THREE.Object3D,w:number,h:number,d:number,color:number,x:number,y:number,z:number,owned=baseResources)=>{
     const mesh=new THREE.Mesh(own(new THREE.BoxGeometry(w,h,d),owned),own(material(color),owned));
@@ -191,6 +195,36 @@ export function mountCabinPreview(container:HTMLElement,cabin:Cabin,resolve?:Res
     const seq=++revision;
     furnishings.clear();for(const d of dyn)d.dispose();dyn.length=0;
     if(!preview.renderer)return;
+    if(travelDisplay){
+      // Independent rear cabinet, below the window and away from the desk.
+      // No original six slots are used or changed by these objects.
+      const cupboard=new THREE.Group();cupboard.position.set(0,0,-.73);cupboard.name='DJ_TravelFourDrawers';furnishings.add(cupboard);
+      box(cupboard,1.20,.32,.32,0x583d2d,0,.16,0,dyn);
+      box(cupboard,1.23,.025,.34,0x8d6347,0,.32,0,dyn);
+      for(let i=0;i<4;i++){
+        const x=(i-1.5)*.29,has=!!(travelDisplay.mask&(1<<i));
+        box(cupboard,.269,.248,.025,has?0xa98357:0x70523c,x,.169,.169,dyn);
+        const grip=box(cupboard,.087,.022,.027,0xceae76,x,.17,.190,dyn);
+        grip.name=['PineGrip','WaveGrip','MountainGrip','FlowerGrip'][i];
+        grip.rotation.z=[-.35,.25,-.5,0][i];
+      }
+      if(travelDisplay.createExhibit){
+        const display=new THREE.Group();display.position.set(.38,0,-.40);display.name='DJ_TravelExhibit';furnishings.add(display);
+        box(display,.23,.42,.24,0x856144,0,.21,0,dyn);
+        box(display,.27,.028,.28,0xb28c62,0,.426,0,dyn);
+        const item=travelDisplay.createExhibit();item.position.y=.44;display.add(item);
+        const resources=new Set<Owned>();
+        item.traverse(node=>{
+          const mesh=node as THREE.Mesh;
+          if(!mesh.isMesh)return;
+          resources.add(mesh.geometry);
+          for(const mat of Array.isArray(mesh.material)?mesh.material:[mesh.material]){
+            resources.add(mat);for(const v of Object.values(mat))if(v instanceof THREE.Texture)resources.add(v);
+          }
+        });
+        dyn.push(...resources);
+      }
+    }
     for(const slot of CABIN_SLOTS){
       const ref=next[slot],g=new THREE.Group();g.position.set(...POSITION[slot]);g.rotation.y=THREE.MathUtils.degToRad(ref?.angle??0);furnishings.add(g);
       if(slot==='wallB')box(g,.64,.06,.03,0x9d6c42,0,.29,.02,dyn);
@@ -252,7 +286,7 @@ export function mountCabinPreview(container:HTMLElement,cabin:Cabin,resolve?:Res
   }
   rebuild(cabin);
   return {
-    update(next:Cabin){if(!disposed)rebuild(next);},
+    update(next:Cabin,nextTravel:TravelCabinDisplay|undefined=travelDisplay){travelDisplay=nextTravel;if(!disposed)rebuild(next);},
     view(y:number,p:number){yaw=THREE.MathUtils.clamp(y,-30,30);pitch=THREE.MathUtils.clamp(p,-12,12);render();},
     dispose(){disposed=true;revision++;for(const d of [...dyn,...baseResources])d.dispose();preview.dispose();}
   };

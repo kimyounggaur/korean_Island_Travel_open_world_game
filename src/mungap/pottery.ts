@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { hidesBaseMark, potPatternStrokes, type PotTravelPattern, type PatternPoint, type PotPatternStroke } from './travel-pattern';
 
 export const POTTERY_FORMS = ['round', 'square', 'onggi', 'jar', 'vase', 'plate', 'bell', 'succulent', 'wall', 'cup'] as const;
 export type PotteryForm = typeof POTTERY_FORMS[number];
@@ -159,7 +160,7 @@ export function potterySoilHeight(design:PotteryDesign):number {
   return (design.outerYRmm.at(-1)![0]*.89)/1000;
 }
 
-export interface PotteryModelOptions {lod?:0|1|2;soil?:boolean;watered?:boolean;}
+export interface PotteryModelOptions {lod?:0|1|2;soil?:boolean;watered?:boolean;pattern?:PotTravelPattern|null;}
 function renderMark(design:PotteryDesign, mark:PotteryMark, detail:number, color:string) {
   const points: THREE.Vector3[]=[];
   const yMax=design.outerYRmm.at(-1)![0];
@@ -176,6 +177,53 @@ function renderMark(design:PotteryDesign, mark:PotteryMark, detail:number, color
   }
   const geom=new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points),n,Math.max(.00065,yMax/1000*.0045),detail===0?5:3,false);
   return new THREE.Mesh(geom,new THREE.MeshStandardMaterial({color,roughness:.85}));
+}
+/** Project a travel diagram back to its ceramic profile. Interpolate actual
+ * rendered panel edges (including the rounded square corners) before offsetting
+ * the mark, so it does not float off the shoulder or intersect the pottery. */
+function travelSurface(design:PotteryDesign,point:PatternPoint,segments:number):THREE.Vector3 {
+  const y=design.outerYRmm.at(-1)![0]*point.v;
+  const r=interpolateRadius(design.outerYRmm,y)/1000+.0012;
+  const f=(((1-point.u)%1)+1)%1*segments;
+  const i=Math.floor(f),t=f-i;
+  const a=contour(i*2*Math.PI/segments,r,design.form),b=contour((i+1)*2*Math.PI/segments,r,design.form);
+  return new THREE.Vector3(a[0]+t*(b[0]-a[0]),y/1000,a[1]+t*(b[1]-a[1]));
+}
+function renderTravelStroke(design:PotteryDesign,stroke:PotPatternStroke,segments:number,detail:number,color:string):THREE.Mesh {
+  const points:THREE.Vector3[]=[];
+  // Insert points along each exact diagram segment. This approximates curved
+  // ceramic surface without smoothing or changing the captured ridge peaks.
+  for(let k=1;k<stroke.points.length;k++){
+    const a=stroke.points[k-1],b=stroke.points[k],n=Math.max(1,Math.ceil(Math.max(Math.abs(a.u-b.u),Math.abs(a.v-b.v))*segments*2));
+    for(let j=0;j<n;j++){
+      const t=j/n;points.push(travelSurface(design,{u:a.u+t*(b.u-a.u),v:a.v+t*(b.v-a.v)},segments));
+    }
+  }
+  points.push(travelSurface(design,stroke.points.at(-1)!,segments));
+  // Rings are placed at every exact point (no spline resampling). The
+  // front-facing centreline follows the rendered ceramic face.
+  const rings=detail===0?5:3,positions:number[]=[],indices:number[]=[];
+  const clean=points.filter((p,i)=>i===0||p.distanceToSquared(points[i-1])>1e-14);
+  const radius=.0008;
+  for(let i=0;i<clean.length;i++){
+    const p=clean[i],tangent=new THREE.Vector3().subVectors(clean[Math.min(clean.length-1,i+1)],clean[Math.max(0,i-1)]).normalize();
+    if(tangent.lengthSq()<1e-10)tangent.set(0,1,0);
+    const radial=new THREE.Vector3(p.x,0,p.z).normalize();
+    const side=new THREE.Vector3().crossVectors(radial,tangent).normalize();
+    if(!side.lengthSq())side.set(-Math.sin(2*Math.PI*stroke.points[0].u),0,Math.cos(2*Math.PI*stroke.points[0].u));
+    const up=new THREE.Vector3().crossVectors(tangent,side).normalize();
+    for(let j=0;j<rings;j++){
+      const a=j*2*Math.PI/rings,v=p.clone().addScaledVector(side,radius*Math.cos(a)).addScaledVector(up,radius*Math.sin(a));
+      positions.push(v.x,v.y,v.z);
+      if(i>0){const k=(j+1)%rings,prev=(i-1)*rings,curr=i*rings;indices.push(prev+j,curr+j,prev+k,curr+j,curr+k,prev+k);}
+    }
+  }
+  const geom=new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  geom.setIndex(indices);geom.computeVertexNormals();
+  const mesh=new THREE.Mesh(geom,new THREE.MeshStandardMaterial({color,roughness:.83,side:THREE.DoubleSide}));
+  mesh.name='TravelPattern-'+stroke.kind;
+  mesh.userData.diagram=stroke.points.map(p=>[p.u,p.v]);
+  return mesh;
 }
 function soilDisk(design:PotteryDesign,segments:number,watered:boolean) {
   const y=potterySoilHeight(design), r=interpolateRadius(design.innerYRmm,y*1000)/1000;
@@ -199,7 +247,11 @@ export function createPotteryModel(design:PotteryDesign=defaultPotteryDesign(),o
   const group=new THREE.Group();group.name=`Pottery-${design.form}`;
   const ceramic=new THREE.Mesh(createPotteryGeometry(design,segments),mat);ceramic.name='Ceramic'; ceramic.castShadow=lod===0;ceramic.receiveShadow=true;group.add(ceramic);
   if(options.soil)group.add(soilDisk(design,segments,options.watered===true));
-  if(lod!==2)for(const imprint of design.marks)group.add(renderMark(design,imprint,lod,mark));
+  if(lod!==2){
+    const strokes=potPatternStrokes(options.pattern);
+    for(const imprint of design.marks)if(!hidesBaseMark(strokes,imprint))group.add(renderMark(design,imprint,lod,mark));
+    for(const stroke of strokes)group.add(renderTravelStroke(design,stroke,segments,lod,mark));
+  }
   if(design.form==='jar'&&!options.soil) {
     const top=design.outerYRmm.at(-1)!, lid=new THREE.Mesh(new THREE.CylinderGeometry(top[1]/1000*1.05,top[1]/1000*.9,.014,segments),mat);
     lid.position.y=top[0]/1000+.008;group.add(lid);

@@ -8,7 +8,9 @@ import { MUNGAP_CHANNEL } from './memory';
 import { MungapVisitTracker } from './visit';
 import { MungapWorksiteGate, minMungapHullDepth, type MungapWorksiteState } from './layout';
 import { MungapPanel, mungapOperationId } from '../ui/mungap-panel';
-import { MungapScene, MungapBoatStand } from '../render/mungap-scene';
+import { MungapScene, MungapBoatStand, type MungapVisualMemory } from '../render/mungap-scene';
+import { ARCHIPELAGO_CHANNEL, type ArchipelagoMemory, type ArchipelagoOperation, type ArchipelagoRead, type ArchipelagoResult, type Motifs } from '../archipelago/memory';
+import { patternForGift, patternForTarget,potRef } from '../archipelago/references';
 
 interface AboardOptions {
   store: JournalStore;
@@ -29,6 +31,9 @@ interface AboardOptions {
   onClose: () => void;
   rollbook: (trigger: HTMLElement) => void;
   notify: (message: string) => void;
+  archipelago?: boolean;
+  shoreDecoration?: boolean;
+  openCabin?: () => void;
 }
 const REASONS: Record<MungapWorksiteState['reason'], string> = T.reasons;
 export class MungapAboard {
@@ -43,6 +48,8 @@ export class MungapAboard {
   private memory?: MungapMemory;
   private writable = false;
   private channel?: BroadcastChannel;
+  private archChannel?: BroadcastChannel;
+  private archRead?:ArchipelagoRead;
   private readonly stand = new MungapBoatStand();
   private queue: Promise<void> = Promise.resolve();
   private autoPending = false;
@@ -72,7 +79,8 @@ export class MungapAboard {
     this.entry.addEventListener('click',()=>void this.open(), {signal:this.listeners.signal});
     this.panel = new MungapPanel({
       read: ()=>this.read(),
-      apply: (expected, op)=>this.apply(expected,op),
+      apply: (expected, op, decoration)=>this.apply(expected,op,decoration),
+      archipelago:options.archipelago?{apply:(expected,op)=>this.applyArch(expected,op),shoreDecoration:options.shoreDecoration!==false,onCabin:options.openCabin}:undefined,
       persistent: options.store.kind === 'idb',
       onClose: ()=>this.closed(),
       onRollbook: options.rollbook,
@@ -83,6 +91,10 @@ export class MungapAboard {
       try {
         this.channel = new BroadcastChannel(MUNGAP_CHANNEL);
         this.channel.onmessage = ()=>void this.refresh();
+        if(options.archipelago){
+          this.archChannel=new BroadcastChannel(ARCHIPELAGO_CHANNEL);
+          this.archChannel.onmessage=()=>void this.refresh();
+        }
       } catch { /* CAS remains the authority */ }
     }
     window.addEventListener('focus',()=>void this.refresh(), {signal:this.listeners.signal});
@@ -94,7 +106,7 @@ export class MungapAboard {
   }
   get isOpen(): boolean { return this.opening || this.panel.isOpen; }
   get state(): MungapMemory | undefined { return this.memory; }
-  private setMemory(memory: MungapMemory, writable: boolean): void {
+  private setMemory(memory: MungapMemory, writable: boolean, archRead?: ArchipelagoRead): void {
     if (this.disposed) return;
     const old = this.memory;
     if (!writable) this.writable=false;
@@ -107,13 +119,30 @@ export class MungapAboard {
     }
     this.memory = memory;
     this.writable = writable;
-    const stamp = `${memory.generation}:${memory.epoch}:${memory.version}`;
+    if(archRead){
+      const prior=this.archRead?.memory,m=archRead.memory;
+      if(!prior||m.generation>prior.generation||m.generation===prior.generation&&(m.epoch>prior.epoch||m.epoch===prior.epoch&&m.version>=prior.version))this.archRead=archRead;
+    }
+    const a=this.archRead;
+    const stamp=JSON.stringify([memory.generation,memory.epoch,memory.version,a?.memory.generation,a?.memory.epoch,a?.memory.version,a?.owners.soya.generation,a?.owners.soya.epoch,a?.owners.soya.version,a?.owners.deokjeok.generation,a?.owners.deokjeok.version,a?.ownerWritable]);
     if (stamp === this.versionStamp) return;
     this.versionStamp = stamp;
-    this.scene.setMemory(memory);
-    this.stand.setMemory(memory);
+    let visual:MungapVisualMemory=memory;
+    if(a){
+      const pots=Object.fromEntries(memory.pots.map(p=>[p.id,patternForTarget(a,potRef(memory,p))]));
+      const gifts=Object.fromEntries(memory.gifts.map(g=>[g.giftId,patternForGift(a,g.giftId)]));
+      visual={...memory,travelPatterns:{pots,gifts}};
+    }
+    this.scene.setMemory(visual);
+    const pot=memory.pots.find(p=>p.location==='boatStand');
+    this.stand.setMemory(memory,pot?visual.travelPatterns?.pots[pot.id]:null);
   }
-  async read(): Promise<{memory:MungapMemory;writable:boolean}> {
+  async read(): Promise<{memory:MungapMemory;writable:boolean;archipelago?:ArchipelagoRead}> {
+    if(this.options.archipelago){
+      const a=await this.options.store.loadArchipelago();
+      this.setMemory(a.owners.mungap,a.ownerWritable.mungap,a);
+      return {memory:this.memory??a.owners.mungap,writable:this.writable,archipelago:this.archRead};
+    }
     const saved=await this.options.store.loadMungap();
     this.setMemory(saved.memory,saved.writable);
     return {memory:this.memory??saved.memory,writable:this.writable};
@@ -126,17 +155,44 @@ export class MungapAboard {
       if(this.panel.isOpen) await this.panel.refresh();
     } catch { /* panel reports read/write errors when opened */ }
   }
-  private apply(expected:MungapMemory, op:MungapOperation):Promise<MungapResult> {
+  private apply(expected:MungapMemory,op:MungapOperation,decoration?:{expected:ArchipelagoMemory;motifs:Motifs}):Promise<MungapResult&{archipelago?:ArchipelagoRead}> {
     const result=this.queue.then(async()=>{
-      // The storage transaction remains the single authority for concurrent writes.
       if(this.disposed) throw new Error('Workshop disposed');
+      if(this.options.archipelago&&decoration){
+        const saved=await this.options.store.saveArchipelago(decoration.expected,{id:op.id,action:'mungap',expected,operation:op,motifs:decoration.motifs});
+        this.setMemory(saved.owners.mungap,saved.ownerWritable.mungap,saved);
+        const reason:MungapResult['reason']=saved.reason==='conflict'||saved.reason==='missing'?'conflict':saved.reason==='readOnly'?'readOnly':saved.reason==='limit'?'limit':'invalid';
+        return {ok:saved.ok,memory:saved.owners.mungap,writable:saved.ownerWritable.mungap,reason:saved.ok?undefined:reason,result:saved.resultId,archipelago:saved};
+      }
       const saved=await this.options.store.saveMungap(expected,op);
+      if(this.options.archipelago){
+        try{
+          const a=await this.options.store.loadArchipelago();
+          this.setMemory(a.owners.mungap,a.ownerWritable.mungap,a);
+          return {...saved,archipelago:a};
+        }catch{
+          this.setMemory(saved.memory,saved.writable);
+          return saved;
+        }
+      }
       this.setMemory(saved.memory,saved.writable);
       return saved;
     });
     this.queue=result.then(()=>undefined,()=>undefined);
     return result;
   }
+  private applyArch(expected:ArchipelagoMemory,op:ArchipelagoOperation):Promise<ArchipelagoResult>{
+    const result=this.queue.then(async()=>{
+      if(this.disposed)throw new Error('Workshop disposed');
+      const saved=await this.options.store.saveArchipelago(expected,op);
+      this.setMemory(saved.owners.mungap,saved.ownerWritable.mungap,saved);
+      return saved;
+    });
+    this.queue=result.then(()=>undefined,()=>undefined);
+    return result;
+  }
+  /** Resolve queued writes before a region transition. */
+  async flush():Promise<boolean>{await this.queue;return !this.isOpen&&!this.autoPending;}
   private evaluate(dt:number): MungapWorksiteState {
     const o=this.options,p=o.play,b=p.boat;
     const dir=o.direction();
@@ -219,7 +275,7 @@ export class MungapAboard {
   dispose():void {
     this.forceClose();
     this.disposed=true;
-    this.listeners.abort(); this.channel?.close(); this.card.remove();
+    this.listeners.abort(); this.channel?.close(); this.archChannel?.close(); this.card.remove();
     this.stand.dispose();
     this.scene.dispose();
   }

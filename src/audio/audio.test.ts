@@ -31,7 +31,7 @@ function fakeCtx(state = 'running') {
   const log = {
     oscs: [] as { freq: number; type: string; start?: number; stops: (number | undefined)[] }[],
     gains: [] as (GainLike & { gain: ReturnType<typeof param> })[], sources: 0,
-    sourceNodes: [] as SrcLike[], filters: [] as { type: string; frequency: { value: number } }[],
+    sourceNodes: [] as SrcLike[], sourceStarts: [] as (number|undefined)[], sourceStops: [] as (number|undefined)[], filters: [] as { type: string; frequency: { value: number } }[],
     resumed: 0, suspended: 0, closed: 0,
   };
   const ctx: CtxLike & { _state: string } = {
@@ -76,7 +76,7 @@ function fakeCtx(state = 'running') {
     createBuffer: (_c: number, len: number) => ({ getChannelData: () => new Float32Array(len) }),
     createBufferSource: () => {
       log.sources++;
-      const source = { buffer: null, loop: false, connect: () => undefined, start: () => undefined };
+      const source = { buffer: null, loop: false, connect: () => undefined, start: (t?:number) => {log.sourceStarts.push(t);}, stop: (t?:number) => {log.sourceStops.push(t);} };
       log.sourceNodes.push(source);
       return source;
     },
@@ -627,5 +627,32 @@ describe('소이작도 네 음과 짧은 종이 효과', () => {
     expect(log.oscs.slice(-3).map(o=>+(o.stops[0]!-o.start!).toFixed(2))).toEqual([.22,.08,.2]);
     a.setHidden(true);
     expect(log.oscs.slice(-4).every(o=>o.stops.at(-1)===2)).toBe(true);
+  });
+});
+
+describe('덕적군도 귀항곡(Q65–68)',()=>{
+  it('uses the same master and schedules all 16 masks with exactly the selected wave bars',()=>{
+    for(let mask=0;mask<16;mask++){
+      const {ctx,log}=fakeCtx();const a=new GameAudio(true,()=>ctx);a.unlock();
+      expect(a.playArchipelagoReturn(mask)).toBe(1);
+      const waveCount=4-[0,1,2,3].filter(i=>mask&(1<<i)).length;
+      expect(log.sources).toBe(1+waveCount);
+      expect(log.sourceStarts.slice(1)).toEqual([0,1,2,3].filter(i=>!(mask&(1<<i))).map(i=>1+i*3));
+      expect(log.sourceStops).toEqual([0,1,2,3].filter(i=>!(mask&(1<<i))).map(i=>1+i*3+(i===3?2.85:3)));
+      expect(log.oscs.length).toBeGreaterThanOrEqual(mask===0?0:2);
+      for(const voice of log.oscs){expect(voice.start).toBeGreaterThanOrEqual(1);expect(voice.stops[0]).toBeLessThanOrEqual(12.85+1e-8);}
+      a.cancelArchipelagoReturn();expect(a.archipelagoAudioTime).toBeNull();
+      expect(log.oscs.every(v=>v.stops.at(-1)!<=1.025+1e-8)).toBe(true);
+      expect(log.sourceStops.slice(waveCount).every(t=>t!<=1.025+1e-8)).toBe(true);
+    }
+  });
+  it('visual fallback stays silent when disabled hidden or locked; other songs cancel future notes',()=>{
+    const {ctx,log}=fakeCtx();const a=new GameAudio(false,()=>ctx);a.unlock();
+    expect(a.playArchipelagoReturn(15)).toBeNull();expect(log.oscs).toHaveLength(0);
+    a.setEnabled(true);expect(a.playArchipelagoReturn(15)).toBe(1);
+    const old=[...log.oscs];expect(a.playDeokjeokConcert()).toBe(true);
+    expect(old.every(v=>v.stops.at(-1)!<=1.025+1e-8)).toBe(true);
+    expect(a.archipelagoAudioTime).toBeNull();
+    a.setHidden(true);expect(a.playArchipelagoReturn(3)).toBeNull();
   });
 });
