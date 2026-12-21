@@ -4,6 +4,7 @@
  */
 import type { Stamp } from './stamps';
 import { JOURNAL_T } from '../ui/texts';
+import { applyMungapOperation, decodeMungap, MUNGAP_CHANNEL, MUNGAP_MEMORY_KEY, type MungapMemory, type MungapOperation, type MungapRead, type MungapResult } from '../mungap/memory';
 import { letterTemplate } from '../soijak/letters';
 import { emptySoijak, cloneSoijak, decodeSoijak, mergeSoijak, normalizeSoijakPhotos, sameSoijak, SOIJAK_MEMORY_KEY, type SoijakMemory } from '../soijak/memory';
 import { clearedIjak, cloneIjak, decodeIjak, IJAK_MEMORY_KEY, mergeIjak, type IjakChanges, type IjakMemory } from '../ijak/memory';
@@ -51,6 +52,8 @@ export interface JournalStore {
   deletePhoto(id: string, generation?: number): Promise<void>;
   setQuiz(q: QuizAnswer, generation?: number): Promise<void>;
   saveIjak(expected: IjakMemory, changes: IjakChanges, pins: readonly PinCheck[]): Promise<StoreIjakResult>;
+  loadMungap(): Promise<MungapRead>;
+  saveMungap(expected: MungapMemory, operation: MungapOperation): Promise<MungapResult>;
   saveSoijak(expected: SoijakMemory, desired: SoijakMemory, pins: readonly PinCheck[], repair?: boolean): Promise<StoreSoijakResult>;
   writePhotoAtomic(input: PhotoWriteInput, plan: PhotoPlan, tag: string): Promise<StorePhotoResult>;
   clear(): Promise<IjakMemory>;
@@ -219,12 +222,35 @@ function prepareSoijak(raw:unknown, rawIjak:unknown, photos:PhotoRecord[], expec
 /** 저장소가 메모리로만 돌 때 한 번 알리는 안내 */
 export const MEMORY_NOTICE = JOURNAL_T.memoryNotice;
 
+/** 메시지에는 내용/사진이 아니라 저장된 세대와 버전만 넣는다. */
+function notifyMungap(generation: number, epoch: number, version: number): void {
+  if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return;
+  try {
+    const channel = new BroadcastChannel(MUNGAP_CHANNEL);
+    channel.postMessage({generation, epoch, version});
+    channel.close();
+  } catch { /* CAS가 늦은 쓰기는 계속 차단한다. */ }
+}
+function readMungap(raw: unknown, shared: unknown): MungapRead {
+  const common = decodeIjak(shared);
+  const decoded = decodeMungap(raw, common.memory.generation);
+  return { ...decoded, writable: decoded.writable && common.writable };
+}
+function updateMungap(decoded: MungapRead, expected: MungapMemory, operation: MungapOperation): MungapResult {
+  if (!decoded.writable) return { ...decoded, ok: false, reason: 'readOnly' };
+  return applyMungapOperation(decoded.memory, expected, operation);
+}
+function mungapChanged(before: MungapMemory, after: MungapMemory): boolean {
+  return before.generation !== after.generation || before.epoch !== after.epoch || before.version !== after.version;
+}
+
 export class MemoryStore implements JournalStore {
   readonly kind = 'memory' as const;
   private stamps = new Map<string, Stamp>();
   private photos = new Map<string, PhotoRecord>();
   private quiz: QuizAnswer | null = null;
   private ijak: unknown;
+  private mungap: unknown;
   private soijak: unknown;
 
   async load(): Promise<Saved> {
@@ -256,6 +282,14 @@ export class MemoryStore implements JournalStore {
     this.ijak = cloneIjak(next);
     return { ok: true, memory: next, writable };
   }
+  async loadMungap(): Promise<MungapRead> { return readMungap(this.mungap, this.ijak); }
+  async saveMungap(expected: MungapMemory, operation: MungapOperation): Promise<MungapResult> {
+    // 메모리 모드도 단일 동기 구간에서 검증하고 불변 스냅샷을 남긴다.
+    const decoded = readMungap(this.mungap, this.ijak);
+    const result = updateMungap(decoded, expected, operation);
+    if (result.ok && mungapChanged(decoded.memory, result.memory)) this.mungap = structuredClone(result.memory);
+    return result;
+  }
   async saveSoijak(expected: SoijakMemory, desired: SoijakMemory, pins: readonly PinCheck[], repair = false): Promise<StoreSoijakResult> {
     const result = prepareSoijak(this.soijak,this.ijak,[...this.photos.values()],expected,desired,pins,repair);
     if (result.ok) {
@@ -280,6 +314,7 @@ export class MemoryStore implements JournalStore {
     this.stamps.clear();
     this.photos.clear();
     this.quiz = null;
+    this.mungap = undefined;
     const next = clearedIjak(decodeIjak(this.ijak).memory);
     this.ijak = cloneIjak(next);
     this.soijak = emptySoijak(next.generation);
@@ -416,6 +451,36 @@ class IdbStore implements JournalStore {
       throw e;
     }
   }
+  async loadMungap(): Promise<MungapRead> {
+    const tx = this.db.transaction(S_META, 'readonly');
+    const done = txDone(tx);
+    const meta = tx.objectStore(S_META);
+    try {
+      const [raw, shared] = await Promise.all([asPromise(meta.get(MUNGAP_MEMORY_KEY)), asPromise(meta.get(IJAK_MEMORY_KEY))]);
+      await done;
+      return readMungap(raw, shared);
+    } catch (e) { await done.catch(() => {}); throw e; }
+  }
+  async saveMungap(expected: MungapMemory, operation: MungapOperation): Promise<MungapResult> {
+    // 공통 세대·초기화·수정 번호·소비/발급·요청 장부의 검증과 쓰기가 한 거래다.
+    const tx = this.db.transaction(S_META, 'readwrite');
+    const done = txDone(tx);
+    const meta = tx.objectStore(S_META);
+    try {
+      const [raw, shared] = await Promise.all([asPromise(meta.get(MUNGAP_MEMORY_KEY)), asPromise(meta.get(IJAK_MEMORY_KEY))]);
+      const decoded = readMungap(raw,shared);
+      const result = updateMungap(decoded,expected,operation);
+      const changed = result.ok && mungapChanged(decoded.memory,result.memory);
+      if (changed) meta.put(result.memory);
+      await done;
+      if (changed) notifyMungap(result.memory.generation,result.memory.epoch,result.memory.version);
+      return result;
+    } catch (e) {
+      try {tx.abort();} catch { /* 이미 종료 */ }
+      await done.catch(() => {});
+      throw e;
+    }
+  }
   async saveSoijak(expected: SoijakMemory, desired: SoijakMemory, pins: readonly PinCheck[], repair = false): Promise<StoreSoijakResult> {
     const tx = this.db.transaction([S_META,S_PHOTOS],'readwrite'), done = txDone(tx);
     const meta = tx.objectStore(S_META), photos = tx.objectStore(S_PHOTOS);
@@ -468,6 +533,7 @@ class IdbStore implements JournalStore {
       // 개인정보가 아닌 삭제 버전만 남겨 다른 탭의 늦은 쓰기를 차단한다.
       meta.put({ key: IJAK_MEMORY_KEY, ...next });
       await done;
+      notifyMungap(next.generation, 0, 0);
       return next;
     } catch (e) {
       try { tx.abort(); } catch { /* 이미 종료 */ }

@@ -181,3 +181,30 @@ describe('이웃 섬 검색', () => {
     }
   });
 });
+
+describe('문갑도 선상 체험판 검색', () => {
+  const build = (enabled: boolean, benchReplySeen = false, land = false) =>
+    buildSearchIndex(registry, chart, islands, null, [], null, [], [], {enabled, benchReplySeen, land});
+  it('꺼진 기능은 이전 색인과 동일하고 섬 명부에서 문갑도 자체는 유지한다', () => {
+    const original = buildSearchIndex(registry, chart, islands, null);
+    expect(build(false, true, true)).toEqual(original);
+    expect(searchEntries(original, '문갑도')[0]).toMatchObject({kind:'island',id:'287201010',hasPoint:true});
+  });
+  it('선상 체험판의 설명 세 장만 추가하며 섬 이름의 지도 결과를 우선한다', () => {
+    const index = build(true);
+    expect(index.filter(entry=>entry.section === 'mungap-garden').map(entry=>entry.id)).toEqual([
+      'mungap-first-pot', 'mungap-share-bud', 'mungap-return',
+    ]);
+    expect(searchEntries(index, '문갑도')[0]).toMatchObject({kind:'island',id:'287201010'});
+    for (const term of ['해당화', '꽃길', '모종', '옹기', '정원', '선물', '빈 의자']) {
+      expect(searchEntries(index, term, 'rollbook').some(entry=>entry.section === 'mungap-garden'), term).toBe(true);
+    }
+    expect(searchEntries(index,'빈 의자','journal')).toEqual([]);
+  });
+  it('답례를 확인한 기록만 빈 의자 검색의 맨 앞에 나오고 육상 도움말은 별도 검증 뒤 열린다', () => {
+    expect(searchEntries(build(true,true), '빈 의자')[0]).toMatchObject({
+      kind:'journal', id:'mungap-bench-reply', mungapReply:true,
+    });
+    expect(build(true,false,true).filter(entry=>entry.section === 'mungap-garden')).toHaveLength(4);
+  });
+});

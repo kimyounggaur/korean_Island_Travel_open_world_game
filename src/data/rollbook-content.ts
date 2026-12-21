@@ -400,3 +400,69 @@ export function rollbookSections(gimpo: boolean, features: SoijakFeatures): read
   ] as const;
 }
 export const ROLLBOOK_SECTIONS = rollbookSections(enableGimpoObservation, SOIJAK_FEATURES);
+
+
+/**
+ * 문갑도는 검증 중인 게임 창작 정원이다. 기본 롤북을 변경하지 않고
+ * 명시적으로 켠 선상 체험판에서만 기존 장 뒤에 추가한다.
+ */
+export const MUNGAP_ROLLBOOK_SECTION: RollbookSection = {
+  id: 'mungap-garden',
+  title: '문갑도의 꽃과 정원',
+  summary: '배에서 작은 화분을 만들고 모종을 나눈 곳에 다시 찾아가 보세요. 문갑도의 정원과 인물은 게임을 위한 상상입니다.',
+  cards: [
+    {
+      id: 'mungap-first-pot',
+      title: '배에서 첫 화분 만들기',
+      caption: '옹기·모종·물 주기, 작은 해당화 화분을 완성해요',
+      body: '문갑도 선상 작업 수역 안에서 일반 탐사선을 중립에 놓고 충분히 멈추면 작업대를 열 수 있습니다. 둥근 화분 또는 사각 화분을 골라 유약과 무늬를 정한 뒤 분홍 해당화를 심고 물을 주세요. 첫 화분의 짧은 성장 연출은 건너뛸 수 있습니다. 저장에 성공한 작품은 배의 받침에 남습니다. 작업 중에는 항해와 바다의 물때 시간이 멈춥니다. 지금은 하선하지 않고 배에서 체험할 수 있어요.',
+      image: 'mungap-first-pot.webp',
+      alt: '배 위 작업대에서 작은 둥근 옹기에 분홍 해당화 모종을 넣고 물을 주는 창작 삽화',
+    },
+    {
+      id: 'mungap-share-bud',
+      title: '화분은 두고 모종 나누기',
+      caption: '꽃길 갈림길과 바다 벤치 중 한 곳을 선택하거나 나중에 정해요',
+      body: '배에 남는 내 화분을 먼저 확인하고 나눌 모종 한 포기를 골라 보세요. 보낼 곳은 꽃길 갈림길 또는 바다 벤치입니다. 장소와 보낼 모종을 확인하고 보내기를 확정해야 기록이 남습니다. 선택을 취소하거나 미리보기만 하면 선물 수량과 마을 모습은 달라지지 않습니다. 한 모종을 두 자리에 동시에 보낼 수 없고, 내 화분의 색을 나중에 바꾸어도 이웃에게 보낸 꽃은 그대로입니다.',
+      image: 'mungap-share-bud.webp',
+      alt: '한 포기는 배의 화분에 남고 작은 모종을 갈림길이나 바다 벤치 한 곳에 나누는 개념 그림',
+    },
+    {
+      id: 'mungap-return',
+      title: '돌아와서 달라진 곳 찾기',
+      caption: '갈림길의 흰 꽃과 옹기, 바다 벤치의 빈 의자를 찾아보세요',
+      body: '모종을 보낸 뒤 배를 직접 몰아 작업 수역을 충분히 벗어났다가 다시 접근하면 선택한 자리에 이웃의 답례가 생깁니다. 갈림길은 분홍 꽃 옆 흰 꽃과 옹기, 바다 벤치는 빈 의자와 흰 꽃으로 달라집니다. 답례를 가까이 확인한 뒤 새 모종 한 포기를 다른 자리에도 나눌 수 있습니다. 단순 새로고침, 화면 이동 또는 기록 검색만으로는 항해·답례·발견 기록이 새로 생기지 않습니다.',
+      image: 'mungap-return.webp',
+      alt: '위쪽 갈림길의 흰 꽃과 옹기, 아래쪽 수평선이 보이는 벤치 곁의 새 의자를 비교한 창작 그림',
+    },
+    {
+      id: 'mungap-back-to-boat',
+      title: '정원에서 다시 배로',
+      caption: '정원 길을 걸을 때도 물때와 실제로 돌아갈 수 있는 길을 먼저 확인해요',
+      body: '검증된 육상 경로가 열렸을 때만 정원을 산책합니다. 하선했던 배와 같은 선석 면으로 돌아와 사다리의 높이와 승선 안내를 확인하세요. 길이 막혔거나 물이 높고 낮아 승선할 수 없다면 안내에 따라 안전한 곳에서 기다립니다. 게임용 잔교와 물때는 실제 문갑도의 항해·접안·방문 가능 여부를 판단하는 자료가 아닙니다.',
+      image: 'mungap-back-to-boat.webp',
+      alt: '작은 정원에서 꽃길과 경사판을 거쳐 정박한 배의 올바른 사다리 쪽으로 돌아가는 개념 그림',
+    },
+  ],
+};
+
+export interface MungapRollbookOptions {
+  readonly mungap?: boolean;
+  /** 실제 육상 경로 검수 완료 후에만 true로 제공한다. */
+  readonly land?: boolean;
+}
+
+/** 명시적 진입만 허용하며 위치 해시 또는 겉보기 비슷한 값은 허용하지 않는다. */
+export function isMungapOptIn(
+  search: string,
+  buildEnabled = import.meta.env.DEV || import.meta.env.VITE_MUNGAP_WORKSHOP === '1',
+): boolean {
+  const params = new URLSearchParams(search);
+  return buildEnabled && params.get('terrain') === 'deokjeok' && params.get('mungap') === '1';
+}
+
+export function getRollbookSections(options: MungapRollbookOptions = {}): readonly RollbookSection[] {
+  if (!options.mungap) return ROLLBOOK_SECTIONS;
+  const cards = options.land ? MUNGAP_ROLLBOOK_SECTION.cards : MUNGAP_ROLLBOOK_SECTION.cards.slice(0, 3);
+  return [...ROLLBOOK_SECTIONS, { ...MUNGAP_ROLLBOOK_SECTION, cards }];
+}

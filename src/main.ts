@@ -74,6 +74,8 @@ import type { SoijakController } from './soijak/controller';
 import type { SoijakScene } from './render/soijak-scene';
 import { SOIJAK_FEATURES } from './data/soijak-content';
 import { islandWeather, weatherFog } from './ijak/ambience';
+import type { MungapAboard } from './mungap/aboard';
+import { MUNGAP_ABOARD_T } from './ui/texts';
 import { SOIJAK_MAIN_T } from './ui/texts';
 
 
@@ -91,6 +93,13 @@ const model: TideModel = tideFile?.model ?? PROTOTYPE_MODEL;
  */
 const terrainName = new URLSearchParams(location.search).get('terrain') ?? DEFAULT_REGION.terrain;
 const region = regionForTerrain(terrainName);
+// Unreviewed Deokjeok terrain is a test sea, never a permission to land.
+// Mungap is off in normal builds and requires explicit opt-in even in a test build.
+const MUNGAP_ENABLED = terrainName === 'deokjeok' &&
+  new URLSearchParams(location.search).get('mungap') === '1' &&
+  (import.meta.env.DEV || import.meta.env.VITE_MUNGAP_WORKSHOP === '1');
+let mungap: MungapAboard | undefined;
+let discardMungapFrame = false;
 // Island activities are scoped to this region; the old world remains available by build switch.
 const IJAK_ENABLED = region?.id === 'ijak' && import.meta.env.VITE_IJAK_REMASTER !== '0' &&
   !(import.meta.env.DEV && new URLSearchParams(location.search).get('ijak') === '0');
@@ -195,7 +204,7 @@ function neighborReading(): boolean {
 }
 function canOpenNeighbor(): boolean {
   return started && !!play && !play.missedOpen && !play.warnOn && !clock.skipping &&
-    !photo?.isOpen && !photo?.fullAsking && !rollbook.isOpen && !soijak?.isOpen;
+    !photo?.isOpen && !photo?.fullAsking && !rollbook.isOpen && !soijak?.isOpen && !mungap?.isOpen;
 }
 function neighborActivityChanged(active: boolean): void {
   if (active) {
@@ -547,6 +556,7 @@ function tone(freqs: number[], dur?: number, type?: 'sine' | 'square' | 'triangl
 function resetPlay(): void {
   if (!play) return;
   clearNeighborReading();
+  mungap?.forceClose();
   ijak?.reset(); soijak?.reset();
   leverNotice.reset();
   input.resetRun();
@@ -577,9 +587,9 @@ function syncLocks(): void {
   input.sheetOpen = !!document.querySelector('.sheet.open');
   if (!play) return;
   const full = !!photo?.fullAsking;
-  play.uiLock = full || !!photo?.isOpen || input.sheetOpen || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!soijak?.isOpen;
+  play.uiLock = full || !!photo?.isOpen || input.sheetOpen || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!soijak?.isOpen || !!mungap?.isOpen;
   if (play.uiLock) { activePierTarget = null; pierHud.render(null); }
-  input.locked = play.missedOpen || full || !started || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!soijak?.isOpen;
+  input.locked = play.missedOpen || full || !started || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!soijak?.isOpen || !!mungap?.isOpen;
   // 사진기에서는 F·Escape와 둘러보기를 유지하고 달리기 입력만 별도로 막는다.
   input.runBlocked = play.uiLock || clock.skipping || neighborReading();
   syncRun();
@@ -759,19 +769,20 @@ function canOpenSoijakCabin():boolean{
     p.lv>=berth.minWater&&p.lv<=berth.maxWater;
 }
 function doPhoto():void {
-  if(soijak?.isOpen)return;
+  if(soijak?.isOpen || mungap?.isOpen)return;
   if(soijak?.isTelescope||soijak?.isResting){soijak.leaveView();setGameFov(55);rig.snap();if(play)updatePlay(0,play.lv,0);}
   photo?.doShot();
 }
 function toggleView(): void {
-  if (!started || photo?.isOpen || neighborReading() || soijak?.isOpen) return;
+  if (!started || photo?.isOpen || neighborReading() || soijak?.isOpen || mungap?.isOpen) return;
   soijak?.leaveView();
   high = !high;
   hud.setView(high);
 }
 
 function skipTo(kind: 'low' | 'high'): void {
-  if (neighborReading() || soijak?.isOpen) return;
+  if (neighborReading() || mungap?.isOpen || soijak?.isOpen) return;
+  mungap?.discontinuity();
   soijak?.cancel();
   const to = nextExtreme(model, clock.t, kind);
   if (to === null) return;
@@ -795,8 +806,18 @@ function wireUi(): void {
     if (!$('seaMap').classList.contains('open') && !journalUi?.neighborActive) closeSheets();
   };
   $('mapSearch').addEventListener('click', () => search.open($('mapSearch')));
-  search.onChange = syncLocks;
+  search.onChange = () => { mungap?.discontinuity(); syncLocks(); };
   search.getData = () => ({ registry, chart: loadChart(registry), islands, journal, spots: obsSpots, portal, piers: mapSheet?.spec.piers ?? [], neighbors });
+  search.getMungapContext = () => ({
+    enabled:MUNGAP_ENABLED,land:false,
+    benchReplySeen:!!mungap?.state?.gifts.some(g=>g.slot==='bench'&&g.state==='seen'),
+  });
+  search.onMungapReply = () => {
+    // Search is read-only: never acknowledge a gift or start a visit.
+    if(mungap?.state?.gifts.some(g=>g.slot==='bench'&&g.state==='seen')) {
+      toaster.show(MUNGAP_ABOARD_T.benchReply,6);
+    }
+  };
   search.canSelect = (item) => item.kind === 'rollbook' || (!!started && !!play && !!mapSheet && !!cardUi && !!journalUi && (item.kind !== 'neighbor' || canOpenNeighbor()));
   search.onSelect = (item) => {
     if (item.kind === 'rollbook' && item.section) {
@@ -865,7 +886,7 @@ function wireUi(): void {
     mapSheet.select('pier', id, true);
   };
   rollbook.beforeOpen = () => { ijak?.cancel(); soijak?.cancel(); photo?.cancelPendingJournal(); closeSheets(); };
-  rollbook.onChange = syncLocks;
+  rollbook.onChange = () => { mungap?.pauseReading(); syncLocks(); };
   $('go').addEventListener('click', () => {
     started = true;
     meter.reset();
@@ -916,7 +937,8 @@ function wireUi(): void {
     if (e.detail === 0) chooseLever(e);
   });
   const jumpSpringNeap = (kind: 'spring' | 'neap') => {
-    if (neighborReading() || photo?.isOpen || photo?.fullAsking || soijak?.isOpen) return;
+    if (neighborReading() || photo?.isOpen || photo?.fullAsking || soijak?.isOpen || mungap?.isOpen) return;
+    mungap?.discontinuity();
     soijak?.cancel();
     const t = nextSpringNeap(model, clock.t, kind);
     if (t === null) return;
@@ -937,7 +959,7 @@ function wireUi(): void {
   onFirstGesture(window, () => audio.unlock(), () => audio.settled);
   document.addEventListener('visibilitychange', () => {
     audio.setHidden(document.hidden);
-    if (document.hidden) { ijak?.cancel(); soijak?.cancel(); }
+    if (document.hidden) { ijak?.cancel(); soijak?.cancel(); mungap?.discontinuity(); }
     if (document.hidden) input.releaseAll();
     syncRun();
     if (document.hidden && neighborReading()) {
@@ -966,7 +988,8 @@ function wireUi(): void {
   hud.onForm(doForm);
   hud.onShot(doPhoto);
   hud.onRestartFromBoat(() => {
-    if (neighborReading()) return;
+    if (neighborReading() || mungap?.isOpen || soijak?.isOpen) return;
+    mungap?.discontinuity();
     if (settings.value.lever) input.releaseAll();
     neutralLeverIfNeeded();
     ijak?.reset(); soijak?.reset();
@@ -989,6 +1012,7 @@ function wireUi(): void {
     card: toggleCard,
     map: toggleMap,
     escape: () => {
+      if (mungap?.isOpen) return; // native workshop dialog owns Escape
       if (soijak?.isOpen) { soijak.panel.escape(); return; }
       if (soijak?.isTelescope || soijak?.isResting) { soijak.leaveView(); return; }
       if (ijak?.isOpen) { ijak.cancel(); return; }
@@ -1040,8 +1064,11 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
       boatSpeed: p.boat.v, steer: command.x, look: input.camYaw,
     });
     track.record(p.at.x, p.at.z);
-    ijak?.tick(p, dt, Math.hypot(p.at.x-at0.x,p.at.z-at0.z)>1e-5, Math.hypot(command.x,command.y)>1e-5);
-    soijak?.tick(p, dt, rawDt, Math.hypot(p.at.x-at0.x,p.at.z-at0.z)>1e-5, Math.hypot(command.x,command.y)>1e-5);
+    const moved = Math.hypot(p.at.x-at0.x,p.at.z-at0.z)>1e-5;
+    const manual = Math.hypot(command.x,command.y)>1e-5;
+    ijak?.tick(p, dt, moved, manual);
+    mungap?.tick(dt,moved,manual);
+    soijak?.tick(p, dt, rawDt, moved, manual);
     if (p.formEnabled && p.form.dir !== wasDir) syncButtons();
   }
   const b = p.boat;
@@ -1049,6 +1076,7 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
     ? { p: p.form.p, mix: p.formMix, v: b.v, steer: command.x }
     : undefined;
   const by = actors.placeBoat(b.x, b.z, b.h, p.boatWaterY, heightAtFn(b.x, b.z), simT, visual);
+  mungap?.followBoat();
   pierVisual?.update({ target: activePierTarget, mooring: p.mooring?.berth ?? null, boatY: by,
     hidden: !started || p.uiLock || p.missedOpen || !!photo?.isOpen, water: lv });
   actors.setPersonVisible(p.mode === 'walk');
@@ -1110,7 +1138,8 @@ function syncWaves(): void {
 
 function advancePlayFrame(dt: number,rawDt=dt): { t: number; lv: number } | null {
   // 읽는 사이에 물때가 바뀌거나 배가 표류하지 않도록 게임 전체를 잠시 멈춘다.
-  if (rollbook.isOpen || search.isOpen || neighborReading() || soijak?.paused) {
+  if (discardMungapFrame) { discardMungapFrame = false; return null; }
+  if (rollbook.isOpen || search.isOpen || neighborReading() || mungap?.isOpen || soijak?.paused) {
     soijak?.pause();
     if (FORM_ENABLED) audio.setSpeedboat(0, 0);
     // 정지 중에도 화면 회전과 카드 크기 변경은 반영한다. 해도 draw는 dirty일 때만 실행된다.
@@ -1254,7 +1283,8 @@ async function init(): Promise<void> {
   heightAtFn = playH;
   shelterNearFn = harbor.shelterNear;
   surfaceAt = (x, z) => Math.max(terrainSurface(x, z), harbor.raisedAt(x, z));
-  const trees = planTrees(hAt, { size: hf.size, scale: hf.meta.scale });
+  const inMungapVillage = (x:number,z:number) => MUNGAP_ENABLED && x>=-526&&x<=-472&&z>=1189&&z<=1252;
+  const trees = planTrees(hAt, { size: hf.size, scale: hf.meta.scale }).filter(p=>!inMungapVillage(p.x,p.z));
   const piers = (gp?.piers ?? []).map((p) => planPier(p, hAt));
   const harborPlan = planHarbor(harborPlaces, hAt);
   pierSites = buildPierSites(gp?.piers ?? [], surfaceAt, playH, {
@@ -1304,6 +1334,11 @@ async function init(): Promise<void> {
       }));
     for(const key of ['pine_round','pine_windswept','shore_rock','pebble_patch'] as const) {
       scenery[key]=scenery[key].filter(p=>!clearWalk(p.x,p.z));
+    }
+  }
+  if(MUNGAP_ENABLED) {
+    for(const key of ['pine_round','pine_windswept','shore_rock','pebble_patch'] as const) {
+      scenery[key]=scenery[key].filter(p=>!inMungapVillage(p.x,p.z));
     }
   }
   pierSignPositions = scenery.pier_sign.flatMap(p => p.pierId ? [{pierId: p.pierId, x: p.x, z: p.z}] : []);
@@ -1398,7 +1433,8 @@ async function init(): Promise<void> {
   }
 
   // 항해록: 저장된 도장·사진을 먼저 불러온 뒤에 놀이를 만든다(이미 받은 도장은 다시 주지 않는다).
-  const jr = new Journal(await storeP, stamps, (m) => {
+  const store = await storeP;
+  const jr = new Journal(store, stamps, (m) => {
     if (started) toaster.show(m, 6);
     else pendingNotice = m;
   }, !!ijakLayout, !!soijakLayout);
@@ -1430,10 +1466,11 @@ async function init(): Promise<void> {
     size: hf.size,
     formEnabled: FORM_ENABLED,
     slowZone: FORM_ENABLED ? puldeungSlowZone(region?.id ?? null, bar, hAt) : undefined,
-    pier: { sites: pierSites, terrainSurface: surfaceAt, promenade: soijakLayout?.promenade ?? undefined },
+    pier: { sites: terrainName === 'deokjeok' ? [] : pierSites, terrainSurface: surfaceAt, promenade: soijakLayout?.promenade ?? undefined },
     bar: bar ? { x: bar.x, z: bar.z, crest: bar.crest } : null,
     road: road ? { x: road.x, z: road.z, crest: road.crest } : null,
-    noLanding: harbor.empty ? (x, z) => isNoLanding(gp?.noLanding, x, z) : (x, z) => isNoLanding(gp?.noLanding, x, z) || harbor.keepOut(x, z),
+    noLanding: terrainName === 'deokjeok' ? () => true :
+      harbor.empty ? (x, z) => isNoLanding(gp?.noLanding, x, z) : (x, z) => isNoLanding(gp?.noLanding, x, z) || harbor.keepOut(x, z),
     // 방파제·대합실이 없으면 세 항목을 넘기지 않아 놀이가 지금과 똑같이 움직인다(5-8)
     gate: harbor.empty && !soijakLayout ? undefined : (x0, z0, x1, z1) => {
       const k=harbor.walkGate(x0,z0,x1,z1);return k==='ok'&&(soijakScene?.walkGate(x0,z0,x1,z1)==='wall')?'wall':k;
@@ -1450,6 +1487,7 @@ async function init(): Promise<void> {
         hud.showWarn(html);
         if (html) {
           ijak?.cancel(); soijak?.cancel();
+          mungap?.forceClose();
           photo?.close(); // 물이 돌아온다는 경고가 뜨면 사진기를 닫는다
           if ($('seaMap').classList.contains('open')) closeSheets();
         }
@@ -1458,6 +1496,7 @@ async function init(): Promise<void> {
         hud.showMissed(open);
         if (open) {
           ijak?.reset(); soijak?.reset();
+          mungap?.forceClose();
           photo?.close();
           if ($('seaMap').classList.contains('open')) closeSheets();
         }
@@ -1486,7 +1525,7 @@ async function init(): Promise<void> {
       const v=soijakLayout?.zones.lookout;
       return !!v&&!!soijak&&Math.hypot(sp.x-v.x,sp.z-v.z)<.05&&pl.mode==='walk'&&pl.walkSupport.kind==='ground'&&Math.hypot(pl.at.x-v.x,pl.at.z-v.z)<3;
     },
-    canShoot: () => started && !neighborReading() && !clock.skipping && !pl.missedOpen && !pl.warnOn && !soijak?.isOpen,
+    canShoot: () => started && !mungap?.isOpen && !neighborReading() && !clock.skipping && !pl.missedOpen && !pl.warnOn && !soijak?.isOpen,
     toast: (msg, sec) => toaster.show(msg, sec),
     tone,
     shutter: () => {
@@ -1495,6 +1534,7 @@ async function init(): Promise<void> {
     },
     beforeOpen: () => {
       ijak?.cancel(); soijak?.cancel();
+      mungap?.discontinuity();
       pl.resetForm();
       setGameFov(55);
     },
@@ -1535,6 +1575,37 @@ async function init(): Promise<void> {
       } catch(e) { islandScene.group.removeFromParent(); islandScene.dispose(); throw e; }
     } catch(e) { console.warn(IJAK_CORE_T.sceneError,e); }
   }
+  if (MUNGAP_ENABLED) {
+    try {
+      const [{MungapAboard},{minMungapHullDepth}] = await Promise.all([import('./mungap/aboard'),import('./mungap/layout')]);
+      const testStart={x:-499,z:1018,h:0};
+      // An opt-in test starts at W only if the actual hull is safe at starting tide.
+      if(minMungapHullDepth(testStart,level(model,START),playH,hf.size*BOAT_LIMIT_FRAC)>=.95) {
+        mungap = new MungapAboard({
+          store,scene:sea.scene,boat:actors.boat,terrainSurface:surfaceAt,navHeight:playH,
+          limit:hf.size*BOAT_LIMIT_FRAC,play:pl,
+          active:()=>started,
+          blocked:()=>!!pl.uiLock || !started || !!photo?.isOpen || !!photo?.fullAsking || neighborReading() || rollbook.isOpen || search.isOpen,
+          timeSkipping:()=>clock.skipping,
+          reading:()=>rollbook.isOpen || search.isOpen,
+          direction:()=>input.read(),
+          leverNeutral:()=>lever.step===0,
+          lock:()=>{syncLocks();syncButtons();},
+          neutral:()=>{input.releaseAll();neutralLeverIfNeeded();},
+          onClose:()=>{discardMungapFrame=true;syncLocks();syncButtons();},
+          rollbook:trigger=>rollbook.openChapter(trigger,'mungap-garden','mungap-first-pot'),
+          notify:(msg)=>toaster.show(msg,4),
+        });
+        await mungap.refresh();
+      } else {
+        pendingNotice=MUNGAP_ABOARD_T.unsafe;
+      }
+    } catch(e) {
+      mungap?.dispose();
+      mungap=undefined;
+      console.warn(MUNGAP_ABOARD_T.initFailed, e);
+    }
+  }
   if(soijakLayout&&soijakScene) {
     const scene=soijakScene;
     try{
@@ -1550,7 +1621,8 @@ async function init(): Promise<void> {
   }
   play.refresh();
   resetGuide();
-  if (gp) startPose = { x: gp.start.x, z: gp.start.z, h: headingFromBearing(gp.start.heading) };
+  if (mungap) startPose={x:-499,z:1018,h:0};
+  else if (gp) startPose = { x: gp.start.x, z: gp.start.z, h: headingFromBearing(gp.start.heading) };
   else {
     const a = findDeep(play.depthAt, 0, 0, 3, hf.size * 0.4);
     startPose = { x: a?.x ?? 0, z: a?.z ?? 0, h: 0 };
@@ -1591,6 +1663,7 @@ async function init(): Promise<void> {
         sea.render(0,true);
       },
       ijak: ijak ? { layout: ijak.layout, state: ()=>ijak?.state() } : null,
+      mungap: mungap ? {state:()=>mungap?.state,open:()=>mungap?.isOpen} : null,
       soijak:soijak?{layout:soijak.layout,state:()=>soijak?.state()}:null,
       assetsReady, actors, trails, sea, rig, scenery,
       model,
