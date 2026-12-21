@@ -7,7 +7,7 @@ import type { MungapMemory, MungapOperation, MungapResult } from './memory';
 import { MUNGAP_CHANNEL } from './memory';
 import { MungapVisitTracker } from './visit';
 import { MungapWorksiteGate, minMungapHullDepth, type MungapWorksiteState } from './layout';
-import { MungapPanel } from '../ui/mungap-panel';
+import { MungapPanel, mungapOperationId } from '../ui/mungap-panel';
 import { MungapScene, MungapBoatStand } from '../render/mungap-scene';
 
 interface AboardOptions {
@@ -46,6 +46,7 @@ export class MungapAboard {
   private readonly stand = new MungapBoatStand();
   private queue: Promise<void> = Promise.resolve();
   private autoPending = false;
+  private autoCooldown = 0;
   private opening = false;
   private disposed = false;
   private versionStamp = '';
@@ -161,18 +162,19 @@ export class MungapAboard {
   tick(dt:number, moved:boolean, manual:boolean):void {
     const g=this.evaluate(dt);
     this.display(g);
+    this.autoCooldown = Math.max(0, this.autoCooldown - (Number.isFinite(dt) && dt > 0 ? dt : 0));
     const p=this.options.play, b=p.boat;
-    if(!this.memory||this.autoPending||!this.writable) return;
+    if(!this.memory||this.autoPending||!this.writable||this.autoCooldown>0) return;
     const e=this.voyage.update({x:b.x,z:b.z,dt,moving:moved&&manual,
       eligible:this.options.active()&&!this.options.blocked()&&!this.isOpen&&!this.options.timeSkipping()&&
         p.mode==='boat'&&p.form.p===0&&p.form.dir===0&&!p.mooring&&!p.warnOn&&!p.missedOpen&&!b.grounded&&!b.anchored&&!b.push&&!document.hidden},this.memory);
     if(!e) return;
+    const op:MungapOperation={id:mungapOperationId(),action:e};
     this.autoPending=true;
     const expected=this.memory;
-    const op:MungapOperation={id:crypto.randomUUID(),action:e};
     void this.apply(expected,op).then(result=>{
-      if(!result.ok) this.options.notify(T.conflict);
-    }).catch(()=>this.options.notify(T.saveFailed)).finally(()=>{this.autoPending=false;});
+      if(!result.ok) { this.autoCooldown=2; this.options.notify(T.conflict); }
+    }).catch(()=>{ this.autoCooldown=2; this.options.notify(T.saveFailed); }).finally(()=>{this.autoPending=false;});
   }
   async open():Promise<void> {
     if(this.isOpen) return;

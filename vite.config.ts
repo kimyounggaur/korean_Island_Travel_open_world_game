@@ -12,7 +12,7 @@ export default defineConfig(({ mode }) => ({
   build: {
     chunkSizeWarningLimit: 800,
     // The normal web build keeps island chunks lazy. A portable HTML needs one JS module.
-    ...(mode === 'offline' ? { rollupOptions: { output: { inlineDynamicImports: true } } } : {}),
+    ...(mode === 'offline' ? { outDir: 'dist-offline', rollupOptions: { output: { inlineDynamicImports: true } } } : {}),
   },
   test: {
     include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],

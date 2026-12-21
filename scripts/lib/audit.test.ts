@@ -101,6 +101,9 @@ describe('배포 파일 점검(audit)', () => {
   describe('실제 날짜(규칙 10)', () => {
     it('연-월-일 모양은 실패', () => {
       expect(checkDates([file('a.json', '{"start":"2027-04-01"}')]).level).toBe('fail');
+      expect(checkDates([file('a.js', 'x="2027-04-01T00:00:00+09:00"')]).level).toBe('fail');
+      expect(checkDates([file('a.js', 'x="2026-12-21T00:00:00Z"')]).level).toBe('fail');
+      expect(checkDates([file('a.js', 'x="date_2026-12-21"')]).level).toBe('fail');
       expect(checkDates([file('a.js', 'x="2026.12.03"')]).level).toBe('fail');
       expect(checkDates([file('a.js', 'x="2026년 12월 3일"')]).level).toBe('fail');
     });

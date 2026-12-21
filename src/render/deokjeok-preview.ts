@@ -22,6 +22,9 @@ class Preview {
   readonly group=new THREE.Group();
   private resize:ResizeObserver|null=null;
   private dead=false;
+  private lost=false;
+  private readonly onContextLost=(e:Event):void=>{e.preventDefault();this.lost=true;};
+  private readonly onContextRestored=():void=>{this.lost=false;this.render();};
   constructor(readonly container:HTMLElement,readonly description:string){
     this.scene.background=new THREE.Color(0xe7e8df);
     this.scene.add(this.group);
@@ -30,24 +33,38 @@ class Preview {
     try{
       this.renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'low-power'});
       const c=this.renderer.domElement;c.style.width='100%';c.style.height='100%';c.setAttribute('role','img');c.setAttribute('aria-label',description);
+      c.addEventListener('webglcontextlost',this.onContextLost);
+      c.addEventListener('webglcontextrestored',this.onContextRestored);
       this.renderer.setPixelRatio(Math.min(1.5,window.devicePixelRatio||1));this.renderer.outputColorSpace=THREE.SRGBColorSpace;
       this.renderer.toneMapping=THREE.ACESFilmicToneMapping;
       this.container.replaceChildren(c);
       if(typeof ResizeObserver!=='undefined'){this.resize=new ResizeObserver(()=>this.render());this.resize.observe(container);}
     }catch{
-      this.renderer=null;
+      this.resize?.disconnect();this.resize=null;
+      if(this.renderer){
+        const c=this.renderer.domElement;
+        c.removeEventListener('webglcontextlost',this.onContextLost);
+        c.removeEventListener('webglcontextrestored',this.onContextRestored);
+        this.renderer.dispose();this.renderer.forceContextLoss();c.remove();
+        this.renderer=null;
+      }
       this.container.textContent=DEOKJEOK_COPY.deokjeok_preview_01;
     }
   }
   render(){
-    if(!this.renderer||this.dead)return;
+    if(!this.renderer||this.dead||this.lost)return;
     const w=Math.max(160,this.container.clientWidth),h=Math.max(124,this.container.clientHeight||220);
     this.camera.aspect=w/h;this.camera.updateProjectionMatrix();
     this.renderer.setSize(w,h,false);this.renderer.render(this.scene,this.camera);
   }
   dispose(){
     if(this.dead)return;this.dead=true;this.resize?.disconnect();
-    this.renderer?.dispose();this.renderer?.forceContextLoss();this.renderer?.domElement.remove();
+    if(this.renderer){
+      const c=this.renderer.domElement;
+      c.removeEventListener('webglcontextlost',this.onContextLost);
+      c.removeEventListener('webglcontextrestored',this.onContextRestored);
+      this.renderer.dispose();this.renderer.forceContextLoss();c.remove();
+    }
   }
 }
 /** Loaded GLB uses the same socket transforms and decoration geometry as the live boat. */
@@ -159,9 +176,9 @@ export function mountCabinPreview(container:HTMLElement,cabin:Cabin,resolve?:Res
     if(!blob||source.status!=='ready')return;
     // Uses source Blob only in transient view; after async completion trust the
     // current generation/revision, not the stale previous editor selection.
-    void createImageBitmap(blob).then(bitmap=>{
+    void createImageBitmap(blob,{imageOrientation:'flipY'}).then(bitmap=>{
       if(disposed||revision!==seq||resolve?.(ref)?.status!=='ready'){bitmap.close();return;}
-      const t=own(new THREE.Texture(bitmap),dyn);t.colorSpace=THREE.SRGBColorSpace;t.needsUpdate=true;
+      const t=own(new THREE.Texture(bitmap),dyn);t.colorSpace=THREE.SRGBColorSpace;t.flipY=false;t.needsUpdate=true;
       own({dispose:()=>bitmap.close()},dyn);
       const target=m.material as THREE.MeshStandardMaterial;target.map=t;target.needsUpdate=true;
       // preserve original aspect, never crop

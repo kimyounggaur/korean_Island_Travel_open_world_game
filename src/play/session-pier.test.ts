@@ -365,4 +365,13 @@ describe('전용 선착장 왕복 세션', () => {
     play.refresh();
     expect(play.trySkip(clock.t + 6, true)).toBe(false);
   });
+
+  it('얕은 물 반동과 선착장 충돌이 같은 프레임에 겹쳐도 속도를 두 번 뒤집지 않는다', () => {
+    const shore = (_x: number, z: number) => z >= -10 ? 0 : -5;
+    const { play } = make({ z0: 0, terms: [] }, false, shore);
+    // 잔교 끝단 가까이 얕은 경계에서 선수를 돌려 stepBoat 반동 + sweptBoat 차단이 동시에 일어나게 한다.
+    Object.assign(play.boat, { x: 4.5, z: -10.05, h: -0.25, v: 6, grounded: false, anchored: false, push: null });
+    play.update(0.05, { x: 1, y: 1 }, 0);
+    expect(play.boat.v).toBeLessThanOrEqual(0);
+  });
 });

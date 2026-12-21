@@ -133,13 +133,7 @@ export class Journal {
       }
       if (life !== this.life || this.clearing) return reject();
       if (stored.memory.generation !== this.memory.generation) {
-        this.life++;
-        this.clearViews();
-        const generation = stored.memory.generation;
-        this.memory = defaultIjak(0, generation);
-        this.djMemory = defaultDeokjeok(generation);
-        this.soijak = emptySoijak(generation);
-        this.village = emptyVillage(generation);
+        this.resetForGeneration(stored.memory.generation);
         this.emit();
         void this.refreshIjak();
         return reject();
@@ -189,9 +183,8 @@ export class Journal {
         if(life!==this.life||this.clearing)return rejected('conflict');
         this.djMemory=stored.memory;this.djWritable=stored.writable;
         if(stored.memory.generation!==this.memory.generation){
-          this.life++;this.clearViews();
-          this.memory=defaultIjak(this.memory.version,stored.memory.generation);
-          this.village=emptyVillage(stored.memory.generation);
+          this.resetForGeneration(stored.memory.generation);
+          this.djMemory=stored.memory;this.djWritable=stored.writable;
           this.emit();void this.refreshIjak();
           return rejected('conflict');
         }
@@ -237,7 +230,7 @@ export class Journal {
       this.memoryWritable = writable;
       this.village = village.memory; this.villageCanWrite = village.writable;
       const dj=decodeDeokjeok(saved.deokjeok,memory.generation);
-      if(newGeneration||dj.memory.version>=this.djMemory.version){
+      if(newGeneration||dj.memory.generation!==this.djMemory.generation||dj.memory.version>=this.djMemory.version){
         this.djMemory=dj.memory; this.djWritable=dj.writable && this.memoryWritable;
       }
       this.soijak = so.memory;
@@ -319,12 +312,8 @@ export class Journal {
           if (!stored.ok) {
             if (stored.memory.generation !== this.memory.generation) {
               // 오래된 탭의 사진과 인사를 즉시 숨기고 최신 세대를 읽는다.
-              this.life++;
-              this.clearViews();
+              this.resetForGeneration(stored.memory.generation);
               this.memory = stored.memory;
-              this.village = emptyVillage(stored.memory.generation);
-              this.djMemory=defaultDeokjeok(stored.memory.generation);this.djWritable=false;
-              this.soijak = emptySoijak(this.memory.generation);
             } else this.memory = stored.memory;
             this.emit();
             void this.refreshIjak();
@@ -386,9 +375,7 @@ export class Journal {
         this.soijakCanWrite = result.writable;
         if (!result.ok) {
           if (this.soijak.generation!==result.memory.generation) {
-            this.life++; this.clearViews();
-            this.memory = defaultIjak(0,result.memory.generation);
-            this.village = emptyVillage(result.memory.generation);
+            this.resetForGeneration(result.memory.generation);
           }
           this.soijak = result.memory;
           this.emit();
@@ -555,7 +542,7 @@ export class Journal {
         const saved=await this.store.writePhotoAtomic(input,plan,newDisplayTag());
         if(life!==this.life||this.clearing) return {status:'cancelled'};
         const generationChanged=saved.ijak.generation!==this.memory.generation;
-        if(generationChanged) { this.life++; this.clearViews(); this.village = emptyVillage(saved.ijak.generation); }
+        if(generationChanged) { this.resetForGeneration(saved.ijak.generation); }
         this.memory=saved.ijak; this.soijak=saved.soijak;
         this.memoryWritable=saved.ijakWritable; this.soijakCanWrite=saved.soijakWritable;
         this.reconcilePhotos(saved.photos);
@@ -613,6 +600,16 @@ export class Journal {
     this.unseenFound = false;
     this.village = emptyVillage(this.memory.generation);
     this.stamps.clear();
+  }
+
+  private resetForGeneration(generation: number): void {
+    this.life++;
+    this.clearViews();
+    this.memory = defaultIjak(0, generation);
+    this.village = emptyVillage(generation);
+    this.djMemory = defaultDeokjeok(generation);
+    this.djWritable = false;
+    this.soijak = emptySoijak(generation);
   }
 
   /** 지우기 시작 즉시 사진·연주를 무효화한다. 실제 저장소 삭제 실패는 성공으로 보고하지 않는다. */

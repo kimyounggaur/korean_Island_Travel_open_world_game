@@ -479,14 +479,17 @@ export interface MungapPreviewOptions {ground?:MungapGround;water?:number;}
 export class MungapPreview {
   readonly canvas:HTMLCanvasElement;
   readonly scene=new THREE.Scene();
-  readonly village:MungapScene;
-  readonly camera:THREE.PerspectiveCamera;
+  readonly village!:MungapScene;
+  readonly camera!:THREE.PerspectiveCamera;
   private readonly renderer:THREE.WebGLRenderer;
-  private readonly terrain:THREE.Mesh;
-  private readonly waterPlane:THREE.Mesh;
+  private readonly terrain?:THREE.Mesh;
+  private readonly waterPlane?:THREE.Mesh;
   private readonly observer?:ResizeObserver;
   private dead=false;
+  private lost=false;
   private water:number;
+  private readonly onContextLost=(e:Event):void=>{e.preventDefault();this.lost=true;};
+  private readonly onContextRestored=():void=>{this.lost=false;this.draw();};
   constructor(private readonly container:HTMLElement, options:MungapPreviewOptions={}) {
     this.water=options.water??0;
     this.canvas=document.createElement('canvas');
@@ -495,22 +498,29 @@ export class MungapPreview {
     // Construct renderer before allocating buffers or adding canvas, in case
     // the browser does not provide a second WebGL context.
     this.renderer=new THREE.WebGLRenderer({canvas:this.canvas,antialias:true,powerPreference:'low-power',alpha:false});
-    this.renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio||1,1.5));
-    this.scene.background=new THREE.Color(0xd7e6e4);
-    this.scene.fog=new THREE.Fog(0xcadfdd,350,680);
-    this.scene.add(new THREE.HemisphereLight(0xeaf4ec,0xb6a17e,2));
-    const sun=new THREE.DirectionalLight(0xffe8b4,2.4);sun.position.set(-530,120,1050);this.scene.add(sun);
-    const ground=options.ground??illustrativeMungapGround;
-    this.village=new MungapScene(ground);this.scene.add(this.village.group);
-    this.terrain=previewTerrain(ground);this.scene.add(this.terrain);
-    this.waterPlane=new THREE.Mesh(new THREE.PlaneGeometry(800,560),new THREE.MeshStandardMaterial({color:0x7caab0,roughness:.53,metalness:.1}));
-    this.waterPlane.rotateX(-Math.PI/2);this.waterPlane.position.set(VILLAGE_X,this.water,1045);this.scene.add(this.waterPlane);
-    this.camera=createMungapViewCamera(this.water);
-    this.container.appendChild(this.canvas);
-    if(typeof ResizeObserver!=='undefined'){
-      this.observer=new ResizeObserver(()=>this.draw());this.observer.observe(container);
+    try{
+      this.canvas.addEventListener('webglcontextlost',this.onContextLost);
+      this.canvas.addEventListener('webglcontextrestored',this.onContextRestored);
+      this.renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio||1,1.5));
+      this.scene.background=new THREE.Color(0xd7e6e4);
+      this.scene.fog=new THREE.Fog(0xcadfdd,350,680);
+      this.scene.add(new THREE.HemisphereLight(0xeaf4ec,0xb6a17e,2));
+      const sun=new THREE.DirectionalLight(0xffe8b4,2.4);sun.position.set(-530,120,1050);this.scene.add(sun);
+      const ground=options.ground??illustrativeMungapGround;
+      this.village=new MungapScene(ground);this.scene.add(this.village.group);
+      this.terrain=previewTerrain(ground);this.scene.add(this.terrain);
+      this.waterPlane=new THREE.Mesh(new THREE.PlaneGeometry(800,560),new THREE.MeshStandardMaterial({color:0x7caab0,roughness:.53,metalness:.1}));
+      this.waterPlane.rotateX(-Math.PI/2);this.waterPlane.position.set(VILLAGE_X,this.water,1045);this.scene.add(this.waterPlane);
+      this.camera=createMungapViewCamera(this.water);
+      this.container.appendChild(this.canvas);
+      if(typeof ResizeObserver!=='undefined'){
+        this.observer=new ResizeObserver(()=>this.draw());this.observer.observe(container);
+      }
+      this.draw();
+    }catch(err){
+      this.dispose();
+      throw err;
     }
-    this.draw();
   }
   update(memory:MungapVisualMemory|null|undefined,preview:MungapPreviewState='live',slot?:MungapSceneSlot):void {
     if(this.dead)return;
@@ -518,20 +528,23 @@ export class MungapPreview {
   }
   setWater(water:number):void {
     if(this.dead||!Number.isFinite(water))return;
-    this.water=water;this.waterPlane.position.y=water;
+    this.water=water;if(this.waterPlane)this.waterPlane.position.y=water;
     this.camera.position.set(W.x,water+MUNGAP_VIEW.waterOffset,W.z);
     const target=MUNGAP_VIEW.target;this.camera.lookAt(target.x,target.y,target.z);this.camera.updateMatrixWorld(true);this.draw();
   }
   private draw():void {
-    if(this.dead)return;
+    if(this.dead||this.lost)return;
     const cw=this.container.clientWidth||640,ch=this.container.clientHeight||cw*.75;
     const width=Math.max(1,Math.round(Math.min(cw,ch*4/3))),height=Math.max(1,Math.round(width*3/4));
     this.renderer.setSize(width,height,false);this.renderer.render(this.scene,this.camera);
   }
   dispose():void {
-    if(this.dead)return;this.dead=true;this.observer?.disconnect();this.village.dispose();
-    this.terrain.geometry.dispose();(this.terrain.material as THREE.Material).dispose();
-    this.waterPlane.geometry.dispose();(this.waterPlane.material as THREE.Material).dispose();
+    if(this.dead)return;this.dead=true;this.observer?.disconnect();
+    this.canvas.removeEventListener('webglcontextlost',this.onContextLost);
+    this.canvas.removeEventListener('webglcontextrestored',this.onContextRestored);
+    this.village?.dispose();
+    this.terrain?.geometry.dispose();(this.terrain?.material as THREE.Material|undefined)?.dispose();
+    this.waterPlane?.geometry.dispose();(this.waterPlane?.material as THREE.Material|undefined)?.dispose();
     this.scene.clear();this.renderer.dispose();this.renderer.forceContextLoss();this.canvas.remove();
   }
 }

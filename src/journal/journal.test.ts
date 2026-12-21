@@ -245,4 +245,23 @@ describe('항해록: 비동기 쓰기 완료와 clearAll 직렬화', () => {
     expect(loaded.stamps).toEqual([]);
     expect(loaded.photos).toEqual([]);
   });
+
+  it('다른 탭의 clearAll 뒤 updateSoijak 세대 충돌이 발생해도 djMemory가 구세대에 고착되지 않는다', async () => {
+    const store = new MemoryStore();
+    const { j } = await make(store);
+    const savedDj = await j.updateDeokjeok({ type: 'observe', variation: 'fan' });
+    expect(savedDj.ok).toBe(true);
+    expect(j.deokjeokMemory.version).toBeGreaterThan(0);
+
+    const staleSoijak = j.soijakMemory;
+    await store.clear();
+    const ok = await j.updateSoijak(staleSoijak, (d) => { d.metMinseo = true; });
+    expect(ok).toBe(false);
+    await new Promise((r) => setTimeout(r, 10));
+    await j.refreshIjak();
+    expect(j.deokjeokMemory.generation).toBe(1);
+    expect(j.deokjeokMemory.version).toBe(0);
+    expect(j.deokjeokMemory.seenPatterns).toEqual([]);
+    expect(j.deokjeokWritable).toBe(true);
+  });
 });

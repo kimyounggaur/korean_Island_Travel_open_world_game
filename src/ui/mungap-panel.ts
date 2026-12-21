@@ -119,23 +119,34 @@ class PotPreview {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(34,4/3,0.01,10);
   private readonly renderer: THREE.WebGLRenderer;
-  private readonly observer: ResizeObserver;
+  private observer: ResizeObserver | null = null;
   private readonly stage = new THREE.Group();
   private model: THREE.Group | null = null;
+  private lost = false;
+  private readonly onContextLost = (e: Event): void => { e.preventDefault(); this.lost = true; };
+  private readonly onContextRestored = (): void => { this.lost = false; this.render(); };
   constructor(private readonly container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'low-power'});
-    this.renderer.setPixelRatio(Math.min(1.5,window.devicePixelRatio||1));
-    this.renderer.outputColorSpace=THREE.SRGBColorSpace;
-    this.scene.background=new THREE.Color('#ded7b9');
-    this.camera.position.set(.49,.32,.62);this.camera.lookAt(0,.15,0);
-    this.scene.add(new THREE.HemisphereLight('#fff9dd','#526f63',2.0));
-    const key=new THREE.DirectionalLight('#fff2d5',2.0);key.position.set(2,3,2);this.scene.add(key);
-    const fill=new THREE.DirectionalLight('#c5e0e6',.8);fill.position.set(-2,1,-1);this.scene.add(fill);
-    const base=new THREE.Mesh(new THREE.CylinderGeometry(.24,.27,.018,64),new THREE.MeshStandardMaterial({color:'#9b8060',roughness:.98})); base.position.y=-.014;
-    this.stage.add(base);this.scene.add(this.stage);
-    this.renderer.domElement.setAttribute('role','img');this.renderer.domElement.setAttribute('aria-label',T.potAlt);
-    this.container.replaceChildren(this.renderer.domElement);
-    this.observer=new ResizeObserver(()=>this.render());this.observer.observe(this.container);
+    try {
+      const el = this.renderer.domElement;
+      el.addEventListener('webglcontextlost', this.onContextLost);
+      el.addEventListener('webglcontextrestored', this.onContextRestored);
+      this.renderer.setPixelRatio(Math.min(1.5,window.devicePixelRatio||1));
+      this.renderer.outputColorSpace=THREE.SRGBColorSpace;
+      this.scene.background=new THREE.Color('#ded7b9');
+      this.camera.position.set(.49,.32,.62);this.camera.lookAt(0,.15,0);
+      this.scene.add(new THREE.HemisphereLight('#fff9dd','#526f63',2.0));
+      const key=new THREE.DirectionalLight('#fff2d5',2.0);key.position.set(2,3,2);this.scene.add(key);
+      const fill=new THREE.DirectionalLight('#c5e0e6',.8);fill.position.set(-2,1,-1);this.scene.add(fill);
+      const base=new THREE.Mesh(new THREE.CylinderGeometry(.24,.27,.018,64),new THREE.MeshStandardMaterial({color:'#9b8060',roughness:.98})); base.position.y=-.014;
+      this.stage.add(base);this.scene.add(this.stage);
+      el.setAttribute('role','img');el.setAttribute('aria-label',T.potAlt);
+      this.container.replaceChildren(el);
+      if (typeof ResizeObserver !== 'undefined') { this.observer=new ResizeObserver(()=>this.render());this.observer.observe(this.container); }
+    } catch (err) {
+      this.dispose();
+      throw err;
+    }
   }
   update(design:PotteryDesign, stage:number, watered:boolean, rotation:number, hasBud=true):void {
     if(this.model){this.stage.remove(this.model);disposeModel(this.model);}
@@ -143,13 +154,21 @@ class PotPreview {
     if(stage>0){const plant=createPlantModel('rugosa',{stage:stage as 1|2|3|4|5|6,color:'pink',seed:17,lod:0,miniatureWidth:.24,watered});plant.position.y=potterySoilHeight(design);const bud=plant.getObjectByName('OffsetBud');if(bud)bud.visible=hasBud;this.model.add(plant);}
     this.model.rotation.y=rotation;this.stage.add(this.model);this.render();
   }
-  render():void { const w=this.container.clientWidth,h=this.container.clientHeight;if(w<1||h<1)return;this.renderer.setSize(w,h,false);this.camera.aspect=w/h;this.camera.updateProjectionMatrix();this.renderer.render(this.scene,this.camera); }
-  dispose():void {this.observer.disconnect();disposeModel(this.stage);this.renderer.dispose();this.renderer.forceContextLoss();this.renderer.domElement.remove();}
+  setRotation(rotation:number):void { if (this.model) { this.model.rotation.y = rotation; this.render(); } }
+  render():void { if(this.lost)return;const w=this.container.clientWidth,h=this.container.clientHeight;if(w<1||h<1)return;this.renderer.setSize(w,h,false);this.camera.aspect=w/h;this.camera.updateProjectionMatrix();this.renderer.render(this.scene,this.camera); }
+  dispose():void {
+    this.observer?.disconnect();this.observer=null;
+    const el=this.renderer.domElement;
+    el.removeEventListener('webglcontextlost',this.onContextLost);
+    el.removeEventListener('webglcontextrestored',this.onContextRestored);
+    disposeModel(this.stage);this.renderer.dispose();this.renderer.forceContextLoss();el.remove();
+  }
 }
 
 export function firstGrowthStage(ms:number): 3 | 4 | 5 | 6 { return ms>=4500?6:ms>=3000?5:ms>=1500?4:3; }
 export function boatGiftState(memory:MungapMemory,slot:BoatSlot): 'empty'|'sent'|'away'|'replied'|'seen' {return memory.gifts.find(g=>g.slot===slot)?.state??'empty';}
-function operationId():string {return `mg-${typeof crypto!=='undefined'&&typeof crypto.randomUUID==='function'?crypto.randomUUID():`${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`}`;}
+export function mungapOperationId():string {return `mg-${typeof crypto!=='undefined'&&typeof crypto.randomUUID==='function'?crypto.randomUUID():`${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`}`;}
+const operationId = mungapOperationId;
 
 export class MungapPanel {
   readonly dialog=el('dialog','mg-dialog');
@@ -292,7 +311,7 @@ export class MungapPanel {
     if(!this.potPreview&&!this.fallbackPot){try{this.potPreview=new PotPreview(this.preview);}catch{this.fallbackPot=true;}}
     if(this.potPreview){try{this.potPreview.update(design,stage,watered,this.rotation,hasBud);}catch{this.potPreview.dispose();this.potPreview=null;this.fallbackPot=true;}}
     if(!this.potPreview)this.preview.replaceChildren(potIllustration(design,stage,watered,hasBud));
-    this.tools.replaceChildren();if(this.potPreview)this.tools.append(button('rotate',T.rotate,()=>{this.rotation+=Math.PI/12;this.updatePreview();},'mg-btn mg-small'));
+    this.tools.replaceChildren();if(this.potPreview)this.tools.append(button('rotate',T.rotate,()=>{this.rotation+=Math.PI/12;this.potPreview?.setRotation(this.rotation);},'mg-btn mg-small'));
     this.caption.textContent=this.potPreview?T.potCaption:T.potFallbackCaption;
   }
   private drawChoice(id:string,label:string,selected:boolean,choose:()=>void,mark?:string,swatch?:string):HTMLButtonElement {

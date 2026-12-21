@@ -31,4 +31,15 @@ describe('Mungap continuous voyage tracking',()=>{
     tick(tracker,m,1018,false);for(let z=1019;z<1023;z++)expect(tick(tracker,m,z)).toBeNull();
     tick(tracker,m,950,true);for(let z=951;z<993;z++)expect(tick(tracker,m,z)).toBeNull();expect(tick(tracker,m,993)).toBe('return');
   });
+  it('disarms leave and return immediately so unchanged memory never loops per frame',()=>{
+    const tracker=new MungapVisitTracker();let m=make();
+    tick(tracker,m,1018,false);
+    for(let z=1017;z>=920;z--)expect(tick(tracker,m,z)).toBeNull();
+    expect(tick(tracker,m,919)).toBe('leave');
+    for(let z=918;z>=910;z--)expect(tick(tracker,m,z)).toBeNull();
+    m=applyMungapOperation(m,m,{id:'c',action:'leave'}).memory;
+    for(let z=920;z<993;z++)expect(tick(tracker,m,z)).toBeNull();
+    expect(tick(tracker,m,993)).toBe('return');
+    for(let z=994;z<=1000;z++)expect(tick(tracker,m,z)).toBeNull();
+  });
 });

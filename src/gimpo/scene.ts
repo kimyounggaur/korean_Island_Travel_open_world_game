@@ -327,45 +327,50 @@ export class TrainingScene {
 
   constructor(private readonly container: HTMLElement, config: TrainingConfig) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'low-power' });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.6));
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
-    const canvas = this.renderer.domElement;
-    canvas.setAttribute('aria-label', T.canvasLabel);
-    canvas.setAttribute('role', 'img');
-    Object.assign(canvas.style, { width:'100%', height:'100%', display:'block', touchAction:'none' });
-    this.scene.background = color(0xd4e9e7);
-    this.scene.add(makeSky());
-    this.scene.fog = new THREE.Fog(0xd4e9e7,config.limit*.7,config.limit*2.7);
-    this.scene.add(new THREE.HemisphereLight(0xf3f7ee,0x799486,2.0));
-    const sun = new THREE.DirectionalLight(0xffedc8,2.4);
-    sun.position.set(-60,90,-35); this.scene.add(sun);
-    this.scene.add(makeIsland(config));
-    this.clockWater = makeWater(config.limit); this.scene.add(this.clockWater);
-    addNature(this.scene,config);
-    this.mooring = addDock(this.scene,config);
-    this.scene.add(this.boat,this.walker.g);
-    this.walkerShade.rotation.x = -Math.PI/2;
-    this.scene.add(this.walkerShade);
-    for(const side of [-1,1]){
-      const geom = new THREE.BufferGeometry();
-      geom.setAttribute('position',new THREE.Float32BufferAttribute([side*.35,.035,-1.5,side*1.0,.035,-2.2,side*3.4,.035,-9.0,side*3.0,.035,-8.6],3));
-      geom.setIndex([0,1,2,0,2,3]); geom.computeVertexNormals();
-      const mesh = new THREE.Mesh(geom,this.wakeMat); mesh.material.side = THREE.DoubleSide;
-      this.wake.add(mesh);
+    try {
+      this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.6));
+      this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.toneMappingExposure = 1.1;
+      const canvas = this.renderer.domElement;
+      canvas.setAttribute('aria-label', T.canvasLabel);
+      canvas.setAttribute('role', 'img');
+      Object.assign(canvas.style, { width:'100%', height:'100%', display:'block', touchAction:'none' });
+      this.scene.background = color(0xd4e9e7);
+      this.scene.add(makeSky());
+      this.scene.fog = new THREE.Fog(0xd4e9e7,config.limit*.7,config.limit*2.7);
+      this.scene.add(new THREE.HemisphereLight(0xf3f7ee,0x799486,2.0));
+      const sun = new THREE.DirectionalLight(0xffedc8,2.4);
+      sun.position.set(-60,90,-35); this.scene.add(sun);
+      this.scene.add(makeIsland(config));
+      this.clockWater = makeWater(config.limit); this.scene.add(this.clockWater);
+      addNature(this.scene,config);
+      this.mooring = addDock(this.scene,config);
+      this.scene.add(this.boat,this.walker.g);
+      this.walkerShade.rotation.x = -Math.PI/2;
+      this.scene.add(this.walkerShade);
+      for(const side of [-1,1]){
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute('position',new THREE.Float32BufferAttribute([side*.35,.035,-1.5,side*1.0,.035,-2.2,side*3.4,.035,-9.0,side*3.0,.035,-8.6],3));
+        geom.setIndex([0,1,2,0,2,3]); geom.computeVertexNormals();
+        const mesh = new THREE.Mesh(geom,this.wakeMat); mesh.material.side = THREE.DoubleSide;
+        this.wake.add(mesh);
+      }
+      this.scene.add(this.wake);
+      // Distant, abstract hills complete the little practice-world horizon; not other mapped islands.
+      const silhouette = material(0x98b7ae);
+      for(let i=0;i<4;i++) {
+        const angle = .55 + i*1.6, r=config.limit*2.2;
+        const island = addMesh(this.scene,new THREE.SphereGeometry(1,12,6),silhouette,Math.cos(angle)*r,-2,Math.sin(angle)*r);
+        island.scale.set(config.limit*.45,config.limit*.08,config.limit*.26);
+      }
+      this.container.appendChild(canvas);
+      this.resize();
+      this.config = config;
+    } catch (err) {
+      this.dispose();
+      throw err;
     }
-    this.scene.add(this.wake);
-    // Distant, abstract hills complete the little practice-world horizon; not other mapped islands.
-    const silhouette = material(0x98b7ae);
-    for(let i=0;i<4;i++) {
-      const angle = .55 + i*1.6, r=config.limit*2.2;
-      const island = addMesh(this.scene,new THREE.SphereGeometry(1,12,6),silhouette,Math.cos(angle)*r,-2,Math.sin(angle)*r);
-      island.scale.set(config.limit*.45,config.limit*.08,config.limit*.26);
-    }
-    this.container.appendChild(canvas);
-    this.resize();
-    this.config = config;
   }
 
   private readonly config: TrainingConfig;
@@ -424,6 +429,7 @@ export class TrainingScene {
     this.disposed=true;
     const geoms=new Set<THREE.BufferGeometry>(),mats=new Set<THREE.Material>();
     this.scene.traverse(obj=>{
+      if(obj instanceof THREE.InstancedMesh)obj.dispose();
       if(obj instanceof THREE.Mesh){geoms.add(obj.geometry);for(const m of Array.isArray(obj.material)?obj.material:[obj.material])mats.add(m);}
     });
     geoms.forEach(g=>g.dispose());mats.forEach(m=>m.dispose());

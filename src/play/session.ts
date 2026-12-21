@@ -497,9 +497,11 @@ export class PlaySession {
           this.hullOptions(wasPushing ? -Infinity : DRAFT));
         if (result.blocked) {
           // 기존 얕은 물 충돌과 같은 반동을 주되, 선체가 장애물 안으로 이동하지 않게 한다.
+          // stepBoat에서 이미 얕은 물 반동이 적용됐으면 부호를 한 번 더 뒤집지 않는다.
           const impactSpeed = b.v;
           Object.assign(b, from);
-          b.v = wasPushing ? 0 : impactSpeed * BOAT.bounce;
+          b.v = wasPushing ? 0 : r.bounced ? impactSpeed : impactSpeed * BOAT.bounce;
+          if (this.lastApproachSpeed === null) this.lastApproachSpeed = Math.abs(impactSpeed);
           b.push = null;
           b.grounded = isGrounded(this.depthAt(b.x, b.z));
           r.bounced = true;

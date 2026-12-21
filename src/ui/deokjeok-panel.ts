@@ -181,7 +181,7 @@ export class DeokjeokPanel {
   open(mode:DeokjeokMode,memory:DeokjeokMemory,options:DeokjeokPanelOptions={}):void {
     if(this.isOpen)this.close(true,false);
     this.mode=mode;this.opts=options;this.memory=clone(memory);this.expected=clone(memory);
-    this.life++;this.busy=false;this.dirty=false;this.notice.textContent='';this.dismissConfirm();
+    this.life++;this.busy=false;this.dirty=false;this.closeButton.disabled=false;this.notice.textContent='';this.dismissConfirm();
     this.opener=document.activeElement instanceof HTMLElement?document.activeElement:null;
     this.title.textContent=TITLES[mode];
     this.draft=clone(DEFAULT_FLAG);this.undo=[];this.stamped=false;this.stage='make';
@@ -216,7 +216,7 @@ export class DeokjeokPanel {
   private finishClose(restoreFocus:boolean):void {
     if(!this.mode)return;
     const opener=this.opener,action=opener?.dataset.action;
-    this.life++;this.mode=null;this.busy=false;this.dirty=false;this.opener=null;
+    this.life++;this.mode=null;this.busy=false;this.dirty=false;this.closeButton.disabled=false;this.opener=null;
     this.dialog.removeAttribute('aria-busy');this.dismissConfirm();
     this.clearModel();this.preview.replaceChildren();this.content.replaceChildren();this.footer.replaceChildren();this.notice.textContent='';
     this.updateContext();this.hooks.onOpenChange(false);
@@ -429,7 +429,7 @@ export class DeokjeokPanel {
       const titles={hull:DEOKJEOK_COPY.deokjeok_panel_154,roof:DEOKJEOK_COPY.deokjeok_panel_155,nameplate:DEOKJEOK_COPY.deokjeok_panel_156,deck:DEOKJEOK_COPY.deokjeok_panel_157,rope:DEOKJEOK_COPY.deokjeok_panel_158,lamp:DEOKJEOK_COPY.deokjeok_panel_159};
       const f=group(titles[key]),row=el('div','dj-choices');
       for(const o of APPEARANCE_OPTIONS[key]){
-        const b=pressed(btn(o.label,()=>{this.appearance={...a,[key]:o.id};this.dirty=true;this.render();}),a[key]===o.id);
+        const b=pressed(btn(o.label,()=>{this.appearance={...this.appearance!,[key]:o.id};this.dirty=true;this.render();}),a[key]===o.id);
         if(o.color){const sw=el('span','dj-swatch');sw.style.backgroundColor=o.color;b.prepend(sw);}
         row.append(b);
       }f.append(row);this.content.append(f);

@@ -70,12 +70,24 @@ export class SeaScene {
   private readonly terrainMat: THREE.ShaderMaterial;
   private readonly waterMat: THREE.ShaderMaterial;
   private rt: THREE.WebGLRenderTarget | null = null;
+  private contextLost = false;
+  private readonly onContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.contextLost = true;
+  };
+  private readonly onContextRestored = (): void => {
+    this.contextLost = false;
+    if (this.heightTex) this.heightTex.needsUpdate = true;
+    this.resize();
+  };
   /** 그림자 영역의 가운데. null이면 카메라 자리 */
   private shadowFocus: THREE.Vector3 | null = null;
   size = 2000;
 
   constructor(canvas: HTMLCanvasElement, pixelRatio = Math.min(devicePixelRatio || 1, 2)) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored);
     this.renderer.setPixelRatio(pixelRatio);
     this.scene.fog = new THREE.Fog(0xcfe7ea, 300, 1100);
     this.scene.add(this.hemi, this.sunL, this.sunL.target);
@@ -237,7 +249,7 @@ export class SeaScene {
   render(dt: number, draw = true): void {
     this.U.uTime.value += dt;
     // 불투명한 전체 해도가 열려 있을 때만 화면 밖 WebGL 그리기를 생략한다. 바다 시간은 유지한다.
-    if (!draw) return;
+    if (!draw || this.contextLost) return;
     this.sky.position.copy(this.camera.position);
     this.horizon?.follow(this.camera.position);
     this.props?.updatePierEffects(this.camera.position);
@@ -254,24 +266,29 @@ export class SeaScene {
    * sRGB 렌더 타깃은 저장할 때 색을 한 번 더 바꾸므로, 그리는 동안만 uLin = 1로 둔다.
    */
   capture(cam: THREE.Camera, w = 960, h = 720, quality = 0.86): string {
+    if (this.contextLost) throw new Error('WebGL context lost');
     if (!this.rt || this.rt.width !== w || this.rt.height !== h) {
       this.rt?.dispose();
       this.rt = new THREE.WebGLRenderTarget(w, h, { depthBuffer: true });
       this.rt.texture.colorSpace = THREE.SRGBColorSpace;
     }
     const sp = this.sky.position.clone();
-    this.sky.position.copy(cam.position);
-    this.horizon?.follow(cam.position);
-    this.U.uLin.value = 1;
-    this.renderer.setRenderTarget(this.rt);
-    this.renderer.clear();
-    this.renderer.render(this.scene, cam);
-    const px = new Uint8Array(w * h * 4);
-    this.renderer.readRenderTargetPixels(this.rt, 0, 0, w, h, px);
-    this.renderer.setRenderTarget(null);
-    this.U.uLin.value = 0;
-    this.sky.position.copy(sp);
-    this.horizon?.follow(this.camera.position);
+    let px: Uint8Array;
+    try {
+      this.sky.position.copy(cam.position);
+      this.horizon?.follow(cam.position);
+      this.U.uLin.value = 1;
+      this.renderer.setRenderTarget(this.rt);
+      this.renderer.clear();
+      this.renderer.render(this.scene, cam);
+      px = new Uint8Array(w * h * 4);
+      this.renderer.readRenderTargetPixels(this.rt, 0, 0, w, h, px);
+    } finally {
+      this.renderer.setRenderTarget(null);
+      this.U.uLin.value = 0;
+      this.sky.position.copy(sp);
+      this.horizon?.follow(this.camera.position);
+    }
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;
@@ -308,6 +325,20 @@ export class SeaScene {
       this.water.geometry.dispose();
     }
     this.heightTex?.dispose();
+    this.U.uH.value = null;
     this.terrain = this.water = this.heightTex = null;
+  }
+
+  dispose(): void {
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored);
+    this.disposeWorld();
+    this.terrainMat.dispose();
+    this.waterMat.dispose();
+    this.sky.geometry.dispose();
+    (this.sky.material as THREE.Material).dispose();
+    this.rt?.dispose();
+    this.rt = null;
+    this.renderer.dispose();
   }
 }

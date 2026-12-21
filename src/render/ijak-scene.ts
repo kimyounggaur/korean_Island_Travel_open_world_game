@@ -404,26 +404,31 @@ export class IjakScene {
   }
   private makePath(route:IjakLayout['routes'][number]):void {
     // Subdivide every strip to the same terrain sample used by walking.
-    // Build one mesh per sparse path segment (with 0.48 m slats on the music trail).
+    // Merge all segments of a route into a single mesh (with 0.48 m slats on the music trail).
     const pts=route.points;
     let traveled=0;
     const markers=new Sculpt();
     let mark=0;
     const routeLength=pts.slice(1).reduce((sum,p,i)=>sum+Math.hypot(p.x-pts[i].x,p.z-pts[i].z),0);
+    const pos:number[]=[],col:number[]=[];
+    let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity,minZ=Infinity,maxZ=-Infinity;
+    const wood=route.surface==='wood';
+    const swatch=wood?[0xb79770,0xad8968,0xcaad81]:route.surface==='stone'?[0xbcb5a3,0xc7bfae,0xc8bda5]:route.surface==='sand'?[0xd9c5a0,0xd2be96,0xe3cba5]:[0x9c8d72,0xac9b7f,0xb2a188];
+    const across=Math.max(1,Math.ceil(route.width/.5));
     for(let i=1;i<pts.length;i++){
       const a=pts[i-1],b=pts[i]; const dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
       if(len<.05) continue;
       const nx=-dz/len,nz=dx/len,w=route.width/2;
-      const pos:number[]=[],col:number[]=[];
-      const wood=route.surface==='wood';
-      const swatch=wood?[0xb79770,0xad8968,0xcaad81]:route.surface==='stone'?[0xbcb5a3,0xc7bfae,0xc8bda5]:route.surface==='sand'?[0xd9c5a0,0xd2be96,0xe3cba5]:[0x9c8d72,0xac9b7f,0xb2a188];
       const segs=Math.max(1,Math.ceil(len/(wood?.48:1)));
-      const across=Math.max(1,Math.ceil(route.width/.5));
       for(let j=0;j<segs;j++){
         const start=j/segs,end=(j+1)/segs;
         const edge=(p:number, side:number)=>{
           const x=a.x+dx*p+nx*w*side,z=a.z+dz*p+nz*w*side;
-          return [x,this.ground(x,z)+.026,z];
+          const y=this.ground(x,z)+.026;
+          if(x<minX)minX=x;if(x>maxX)maxX=x;
+          if(y<minY)minY=y;if(y>maxY)maxY=y;
+          if(z<minZ)minZ=z;if(z>maxZ)maxZ=z;
+          return [x,y,z];
         };
         const tint=new THREE.Color(swatch[(i+j)%3]);
         for(let lane=0;lane<across;lane++){
@@ -432,10 +437,6 @@ export class IjakScene {
           for(const p of [aa,ab,ba,ba,ab,bb]){pos.push(...p);col.push(tint.r,tint.g,tint.b);}
         }
       }
-      const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));geo.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
-      geo.computeVertexNormals();
-      const mesh=new THREE.Mesh(geo,this.base);mesh.receiveShadow=true;mesh.name='route-'+route.id;
-      this.group.add(mesh); this.chunks.push({group:mesh,near:vec((a.x+b.x)/2,(a.y+b.y)/2,(a.z+b.z)/2),range:100+len/2});
       if(route.to==='music'){
         while(mark<5){
           const target=(mark+1)*routeLength/6;
@@ -449,6 +450,13 @@ export class IjakScene {
         }
       }
       traveled+=len;
+    }
+    if(pos.length){
+      const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));geo.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
+      geo.computeVertexNormals();
+      const mesh=new THREE.Mesh(geo,this.base);mesh.receiveShadow=true;mesh.name='route-'+route.id;
+      const radius=Math.hypot(maxX-minX,maxY-minY,maxZ-minZ)/2;
+      this.group.add(mesh); this.chunks.push({group:mesh,near:vec((minX+maxX)/2,(minY+maxY)/2,(minZ+maxZ)/2),range:100+radius});
     }
     if(mark){const m=markers.finish(this.base);this.group.add(m);}
   }

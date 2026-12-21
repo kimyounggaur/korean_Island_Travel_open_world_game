@@ -62,6 +62,14 @@ describe('D-5 finite flag vectors and durable specimens',()=>{
     const bad=decodeDeokjeok({...next,flags:[next.flags[0],next.flags[0]],nextFlag:1},0);
     expect(activeFlag(bad.memory)).toBeNull();expect(bad.memory.nextFlag).toBeGreaterThan(1);
     expect(decodeDeokjeok({...next,schema:2},0).writable).toBe(false);
+    expect(decodeDeokjeok('bad',0).writable).toBe(false);
+    expect(decodeDeokjeok({...next,generation:-1},0).writable).toBe(false);
+    expect(decodeDeokjeok({...next,generation:Number.NaN},0).writable).toBe(false);
+    expect(decodeDeokjeok({...next,generation:'0'},0).writable).toBe(false);
+    expect(decodeDeokjeok({...next,generation:2},1).writable).toBe(false);
+    expect(decodeDeokjeok(undefined,1)).toMatchObject({writable:true,memory:{generation:1,flags:[]}});
+    expect(decodeDeokjeok(null,1)).toMatchObject({writable:true,memory:{generation:1,flags:[]}});
+    expect(decodeDeokjeok({...next,generation:0},1)).toMatchObject({writable:true,memory:{generation:1,flags:[]}});
   });
   it('rejects invalid phase leaps and version conflicts',()=>{
     const orig=save();

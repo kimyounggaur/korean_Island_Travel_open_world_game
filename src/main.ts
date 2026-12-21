@@ -126,10 +126,14 @@ const terrainName = new URLSearchParams(location.search).get('terrain') ?? DEFAU
 const region = regionForTerrain(terrainName);
 const MUNGAP_ENABLED = isMungapOptIn(location.search);
 const DEOKJEOK_TEST_ENABLED = isDeokjeokTestEnabled(location.search);
+// Unreviewed Soya remains read-only outside an explicit development session. No registry promotion.
+const SOYA_ENABLED = terrainName === 'deokjeok' && !MUNGAP_ENABLED && import.meta.env.VITE_SOYA_CORE !== '0' &&
+  !(import.meta.env.DEV && new URLSearchParams(location.search).get('soya') === '0');
+const SOYA_TRIAL = import.meta.env.DEV && SOYA_ENABLED && new URLSearchParams(location.search).get('soya') === '1';
 let mungap: MungapAboard | undefined;
 let discardMungapFrame = false;
 let travelState: TravelState | null = null;
-if (!MUNGAP_ENABLED) {
+if (!MUNGAP_ENABLED && !SOYA_TRIAL) {
   try { travelState = decodeTravelState(sessionStorage.getItem(TRAVEL_STORAGE), terrainName); } catch { /* private browser */ }
 }
 let travelBusy = false;
@@ -160,10 +164,6 @@ let waitArrivalButton: HTMLButtonElement | undefined;
 let worldLimit = 0;
 let soijak: SoijakController | undefined;
 let soijakSurface: (x:number,z:number)=>number|null = ()=>null;
-// Unreviewed Soya remains read-only outside an explicit development session. No registry promotion.
-const SOYA_ENABLED = terrainName === 'deokjeok' && import.meta.env.VITE_SOYA_CORE !== '0' &&
-  !(import.meta.env.DEV && new URLSearchParams(location.search).get('soya') === '0');
-const SOYA_TRIAL = import.meta.env.DEV && SOYA_ENABLED && !MUNGAP_ENABLED && new URLSearchParams(location.search).get('soya') === '1';
 let soya: SoyaController | undefined;
 let soyaScene: SoyaScene | undefined;
 let soyaEcology: SoyaEcology | undefined;
@@ -457,11 +457,24 @@ function syncSettings(): void {
   $('saveNote').textContent = settings.saved ? SET_T.saved : SET_T.notSaved;
 }
 
+let stopAudioGesture: (() => void) | null = null;
+function armAudioGesture(): void {
+  if (audio.settled || stopAudioGesture) return;
+  stopAudioGesture = onFirstGesture(window, () => audio.unlock(), () => {
+    if (audio.settled) {
+      stopAudioGesture = null;
+      return true;
+    }
+    return false;
+  });
+}
+
 /** 설정이 바뀐 것(또는 처음 값)을 화면·소리·장면에 적용한다 */
 function applySettings(syncComp = false): void {
   const v = settings.value;
   if (syncComp) clock.comp = v.comp;
   audio.setEnabled(v.sound);
+  armAudioGesture();
   const calm = effectiveCalm(v, osReduceMotion);
   sea.setCalm(calm);
   actors.calm = calm;
@@ -649,6 +662,7 @@ function goPort(id: string): void {
     isCurrent: current,
     canDepart: () => recheck(),
     onStart: () => {
+      photo?.cancelPendingJournal();
       input.releaseAll();
       neutralLeverIfNeeded();
       closeSheets();
@@ -804,6 +818,7 @@ function syncLocks(): void {
   if (!play) return;
   const full = !!photo?.fullAsking;
   play.uiLock = loopLocked() || portTransition.busy || travelBusy || full || !!photo?.isOpen || input.sheetOpen || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!deokjeok?.isOpen || !!soijak?.isOpen || !!mungap?.isOpen || !!soya?.isOpen;
+  if (play.uiLock && !photo?.isOpen) photo?.cancelPendingJournal();
   if (play.uiLock) { activePierTarget = null; pierHud.render(null); }
   input.locked = loopLocked() || portTransition.busy || travelBusy || play.missedOpen || full || !started || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!deokjeok?.isOpen || !!soijak?.isOpen || !!mungap?.isOpen || !!soya?.isOpen;
   if (soya?.isOpen) {
@@ -1043,7 +1058,7 @@ async function travelTo(target:TravelRegion):Promise<void> {
   const go=document.createElement('button');go.className='btn';go.textContent=DEOKJEOK_COPY.main_06;
   panel.append(cancel,go);dialog.append(title,msg,panel);document.body.append(dialog);
   const oldFocus=document.activeElement as HTMLElement|null;
-  deokjeok?.cancel(); soya?.cancel(); mungap?.discontinuity();
+  deokjeok?.cancel(); soya?.cancel(); mungap?.discontinuity(); photo?.cancelPendingJournal();
   travelBusy=true;syncLocks();input.releaseAll();neutralLeverIfNeeded();
   const serial=++travelSerial;
   const finish=()=>{travelSerial++;travelBusy=false;dialog.close();dialog.remove();input.releaseAll();neutralLeverIfNeeded();syncLocks();oldFocus?.focus({preventScroll:true});};
@@ -1060,7 +1075,7 @@ async function travelTo(target:TravelRegion):Promise<void> {
       if(serial!==travelSerial)return;
       const handoff:TravelState={schema:1,target,source,sourcePose,sourceTime:departure,pose:checked.pose,t:departure+.5,comp:clock.comp,clockOffset:clock.clockOffset,test:DEOKJEOK_TEST_ENABLED,formWasSpeedboat:play.form.p===1};
       sessionStorage.setItem(TRAVEL_STORAGE,JSON.stringify(handoff));
-      const url=new URL(location.href);url.searchParams.delete('mungap');url.searchParams.set('terrain',target);
+      const url=new URL(location.href);url.searchParams.delete('mungap');url.searchParams.delete('soya');url.searchParams.delete('harbor');url.searchParams.set('terrain',target);
       location.replace(url.href);
     }catch(e){
       if(serial!==travelSerial)return;
@@ -1259,11 +1274,11 @@ function wireUi(): void {
   settings.onChange((_s, changed) => applySettings(changed.includes('comp')));
   // 소리는 첫 누름(터치·클릭·키) 뒤에만 켠다. 화면이 가려지면 멈춘다.
   // 아이폰 사파리는 첫 pointerdown으로는 소리가 풀리지 않을 수 있어, 실제로 소리가 나올 때까지 계속 듣는다
-  onFirstGesture(window, () => audio.unlock(), () => audio.settled);
+  armAudioGesture();
   document.addEventListener('visibilitychange', () => {
     audio.setHidden(document.hidden);
     if (document.hidden) { tideVillage?.silence(); ijak?.cancel(restBusy()); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel(); mungap?.discontinuity(); }
-    else void journal?.refreshDeokjeok();
+    else { armAudioGesture(); void journal?.refreshDeokjeok(); }
     if (document.hidden) input.releaseAll();
     syncRun();
     if (document.hidden && neighborReading()) {
@@ -1317,6 +1332,7 @@ function wireUi(): void {
     card: toggleCard,
     map: toggleMap,
     escape: () => {
+      if (travelBusy || document.getElementById('gimpoTraining')?.hasAttribute('open')) return;
       if (deokjeok?.isOpen) { deokjeok.escape(); return; }
       if (mungap?.isOpen) return; // native workshop dialog owns Escape
       if (soijak?.isOpen) { soijak.panel.escape(); return; }
@@ -1334,6 +1350,8 @@ function wireUi(): void {
 }
 
 /** 이번 프레임의 배·사람 자리와 카메라를 정한다. */
+let telescopeActive = false;
+let telescopeEntryBase = 0;
 function updatePlay(dt: number, lv: number, rawDt=dt): void {
   const p = play;
   if (!p) return;
@@ -1459,16 +1477,22 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
   const calm = effectiveCalm(settings.value, osReduceMotion);
   const cameraMix = walking || high || calm ? 0 : mix;
   const cameraY = high || calm ? by - 0.35 * mix : by;
-  if (!photo?.isOpen) setGameFov(walking ? 55 : p.formEnabled ? boatFov(mix, b.v, high, calm) : 55);
-  if (walking && soijak?.isTelescope && soijak.telescopeSpot) {
+  const inTelescope = Boolean(walking && soijak?.isTelescope && soijak.telescopeSpot);
+  if (!photo?.isOpen && !inTelescope) setGameFov(walking ? 55 : p.formEnabled ? boatFov(mix, b.v, high, calm) : 55);
+  if (inTelescope && soijak?.telescopeSpot) {
+    if (!telescopeActive) { telescopeActive = true; telescopeEntryBase = camFollow.base; }
     const sp=soijak.telescopeSpot;
     const vp=obsSpots.find(s=>s.id==='soijak-lookout');
     const bearing=vp?Math.atan2(vp.lookX-sp.x,vp.lookZ-sp.z):0;
-    const yaw=bearing+Math.max(-Math.PI/6,Math.min(Math.PI/6,input.camYaw-camFollow.base));
+    const rawDelta=Math.atan2(Math.sin(camFollow.base-telescopeEntryBase),Math.cos(camFollow.base-telescopeEntryBase));
+    const clamped=Math.max(-Math.PI/6,Math.min(Math.PI/6,rawDelta));
+    if(clamped!==rawDelta) camFollow.reset(telescopeEntryBase+clamped);
+    const yaw=bearing+clamped;
     sea.camera.position.set(sp.x,sp.y+1.5,sp.z);
     sea.camera.lookAt(sp.x+Math.sin(yaw)*50,sp.y+1.5+Math.max(-.3,Math.min(.3,input.camPitch))*50,sp.z+Math.cos(yaw)*50);
     setGameFov(32);sea.setShadowFocus(null);return;
   }
+  telescopeActive = false;
   const target = walking ? { x: p.pl.x, z: p.pl.z, y: py - (ijak?.isResting || soijak?.isResting ? 0.35 : 0), yaw: camFollow.base + input.camYaw } : { x: b.x, z: b.z, y: cameraY, yaw: b.h + input.camYaw };
   const pose = rig.update(
     dt,
@@ -2010,7 +2034,7 @@ async function init(): Promise<void> {
       const v=soijakLayout?.zones.lookout;
       return !!v&&!!soijak&&Math.hypot(sp.x-v.x,sp.z-v.z)<.05&&pl.mode==='walk'&&pl.walkSupport.kind==='ground'&&Math.hypot(pl.at.x-v.x,pl.at.z-v.z)<3;
     },
-    canShoot: () => started && !loopLocked() && !restFrame && !mungap?.isOpen && !neighborReading() && !clock.skipping && !pl.missedOpen && !pl.warnOn && !soijak?.isOpen && !soya?.isOpen,
+    canShoot: () => started && !loopLocked() && !restFrame && !portTransition.busy && !travelBusy && !input.sheetOpen && !rollbook.isOpen && !search.isOpen && !ijak?.isOpen && !deokjeok?.isOpen && !mungap?.isOpen && !neighborReading() && !clock.skipping && !pl.missedOpen && !pl.warnOn && !soijak?.isOpen && !soya?.isOpen,
     toast: (msg, sec) => toaster.show(msg, sec),
     tone,
     shutter: () => {

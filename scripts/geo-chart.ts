@@ -132,10 +132,18 @@ if (origin) {
   mkdirSync(dirname(REGIONS), { recursive: true });
   const rounded = { lat: Math.round(origin.lat * 1e6) / 1e6, lon: Math.round(origin.lon * 1e6) / 1e6 };
   origin = rounded;
+  let existingRegions: Record<string, unknown> = {};
+  if (existsSync(REGIONS)) {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(REGIONS, 'utf8'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) existingRegions = parsed as Record<string, unknown>;
+    } catch { /* 새 파일로 덮어쓴다 */ }
+  }
   writeFileSync(
     REGIONS,
     JSON.stringify(
       {
+        ...existingRegions,
         _메모: '권역 원점(실제 위치). 이 파일은 git에 올라가지 않습니다. 화면·기록·보고에 값을 쓰지 않습니다(AGENT_RULES 10).',
         ijak: { ...rounded, 맞춘_섬: pairs.map((p) => p.name), 맞춤_방식: '옮기기만 맞춤(돌리기·늘리기 없음), 지금 윤곽의 섬 가운데 기준' },
       },

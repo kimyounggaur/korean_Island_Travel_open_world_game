@@ -344,6 +344,70 @@ describe('게임 소리', () => {
     expect(g.calls.at(-1)).toBe('target 0.75');
     expect(log.sources).toBe(2);
   });
+
+  it('iOS interrupted 상태에서 unlock 및 setEnabled(true)가 resume을 호출한다', () => {
+    const { ctx, log } = fakeCtx('interrupted');
+    const a = new GameAudio(true, () => ctx);
+    a.unlock();
+    expect(log.resumed).toBe(1);
+    ctx._state = 'interrupted';
+    a.unlock();
+    expect(log.resumed).toBe(2);
+    ctx._state = 'interrupted';
+    a.setEnabled(true);
+    expect(log.resumed).toBe(3);
+  });
+
+  it('setWave(NaN/Infinity)는 예외를 던지지 않고, 숨김·미실행 상태의 tone/shutter는 무시되며 onended에서 disconnect한다', () => {
+    const { ctx, log } = fakeCtx('suspended');
+    const a = new GameAudio(true, () => ctx);
+    a.unlock();
+    expect(() => a.setWave(Number.NaN)).not.toThrow();
+    expect(() => a.setWave(Number.POSITIVE_INFINITY)).not.toThrow();
+    ctx._state = 'suspended';
+    a.tone([440]);
+    a.shutter();
+    expect(log.oscs).toHaveLength(0);
+    expect(log.sources).toBe(1);
+
+    ctx._state = 'running';
+    a.setHidden(true);
+    a.tone([440]);
+    a.shutter();
+    expect(log.oscs).toHaveLength(0);
+    expect(log.sources).toBe(1);
+
+    let disconnected = 0;
+    const origOsc = ctx.createOscillator.bind(ctx);
+    let lastOsc: OscLike | undefined;
+    ctx.createOscillator = () => {
+      const o = origOsc();
+      o.disconnect = () => { disconnected++; };
+      lastOsc = o;
+      return o;
+    };
+    const origGain = ctx.createGain.bind(ctx);
+    ctx.createGain = () => {
+      const g = origGain();
+      g.disconnect = () => { disconnected++; };
+      return g;
+    };
+    const origSrc = ctx.createBufferSource.bind(ctx);
+    let lastSrc: SrcLike | undefined;
+    ctx.createBufferSource = () => {
+      const s = origSrc();
+      s.disconnect = () => { disconnected++; };
+      lastSrc = s;
+      return s;
+    };
+    a.setHidden(false);
+    a.tone([440]);
+    lastOsc?.onended?.();
+    expect(disconnected).toBe(2);
+    a.shutter();
+    lastSrc?.onended?.();
+    expect(disconnected).toBe(4);
+  });
 });
 
 describe('첫 누름 듣기', () => {

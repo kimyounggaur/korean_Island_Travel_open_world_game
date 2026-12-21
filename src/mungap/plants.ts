@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PLANT_NAMES } from '../data/mungap-names';
 
 export const PLANT_SPECIES=['tulip','narcissus','daisy','rugosa','hydrangea','sunflower','cosmos','mum','gujeolcho','camellia','hellebore','pansy'] as const;
@@ -69,6 +70,18 @@ function blade(length:number,width:number,cup:number,lod:PlantDetail):THREE.Buff
   const b=1+(steps-1)*3;i.push(b,tip,b+1,b+1,tip,b+2);
   const g=new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));g.setIndex(i);g.computeVertexNormals();return g;
 }
+function mergeParts(parts:THREE.BufferGeometry[]):THREE.BufferGeometry {
+  if(parts.length===1)return parts[0];
+  const flat=parts.map(g=>{
+    const q=g.index?g.toNonIndexed():g;if(q!==g)g.dispose();
+    for(const k of Object.keys(q.attributes))if(k!=='position'&&k!=='normal')q.deleteAttribute(k);
+    return q;
+  });
+  const merged=mergeGeometries(flat,false);
+  if(!merged)throw new Error('Failed to merge plant geometries');
+  for(const q of flat)q.dispose();
+  return merged;
+}
 function mesh(parent:THREE.Object3D,geom:THREE.BufferGeometry,mat:THREE.Material,name:string) {
   const m=new THREE.Mesh(geom,mat);m.name=name;parent.add(m);return m;
 }
@@ -76,69 +89,109 @@ function stem(parent:THREE.Object3D,h:number,r:number,lod:PlantDetail,mat:THREE.
   const s=mesh(parent,new THREE.CylinderGeometry(r*.58,r,h,[8,5,3][lod],1,true),mat,'Stem');
   s.position.set(lean*.5,h*.5,0);s.rotation.z=-Math.atan2(lean,h);return s;
 }
-interface Materials {leaf:THREE.MeshStandardMaterial;stem:THREE.MeshStandardMaterial;petal:THREE.MeshStandardMaterial;center:THREE.MeshStandardMaterial;soil:THREE.MeshStandardMaterial;}
+type MatKey='leaf'|'stem'|'petal'|'center'|'soil'|'blotch';
+interface Materials {get(key:MatKey):THREE.MeshStandardMaterial;}
 function matFor(sp:PlantSpecies,opts:PlantOptions):Materials {
   const info=PLANT_INFO[sp];
-  return {leaf:new THREE.MeshStandardMaterial({color:info.leafColor,roughness:sp==='camellia'?.42:.91,side:THREE.DoubleSide}),
-    stem:new THREE.MeshStandardMaterial({color:info.leafColor,roughness:.94}),
-    petal:new THREE.MeshStandardMaterial({color:plantColor(sp,opts.color),roughness:.75,side:THREE.DoubleSide}),
-    center:new THREE.MeshStandardMaterial({color:info.center,roughness:.92}),
-    soil:new THREE.MeshStandardMaterial({color:opts.watered?'#634633':'#9A694C',roughness:.95})};
+  const cache:Partial<Record<MatKey,THREE.MeshStandardMaterial>>={};
+  return {
+    get(key){
+      let m=cache[key];
+      if(!m){
+        if(key==='leaf')m=new THREE.MeshStandardMaterial({color:info.leafColor,roughness:sp==='camellia'?.42:.91,side:THREE.DoubleSide});
+        else if(key==='stem')m=new THREE.MeshStandardMaterial({color:info.leafColor,roughness:.94});
+        else if(key==='petal')m=new THREE.MeshStandardMaterial({color:plantColor(sp,opts.color),roughness:.75,side:THREE.DoubleSide});
+        else if(key==='center')m=new THREE.MeshStandardMaterial({color:info.center,roughness:.92});
+        else if(key==='soil')m=new THREE.MeshStandardMaterial({color:opts.watered?'#634633':'#9A694C',roughness:.95});
+        else m=new THREE.MeshStandardMaterial({color:'#624567',roughness:.83,side:THREE.DoubleSide});
+        cache[key]=m;
+      }
+      return m;
+    },
+  };
 }
 function addLeaves(p:THREE.Group,sp:PlantSpecies,mat:Materials,h:number,count:number,lod:PlantDetail,phase:number,rng:()=>number,sc=1) {
   const info=PLANT_INFO[sp], leaflets=(sp==='rugosa'||sp==='gujeolcho'||sp==='cosmos')&&lod===0?3:1;
   for(let i=0;i<count;i++){
     const node=new THREE.Group();node.name=`LeafCluster${i+1}`;p.add(node);node.position.y=h*(.15+i*.65/Math.max(1,count-1));
     node.rotation.y=i*2.39996+phase;node.rotation.z=.08+rng()*.45;wind(node,.8,phase+i*.43);
+    const parts:THREE.BufferGeometry[]=[];
     for(let j=0;j<leaflets;j++){
       const lead=leaflets===1?1:j===1?1:.73;
-      const l=mesh(node,blade(info.leafLength*sc*lead,info.leafWidth*sc/Math.sqrt(leaflets),.15,lod),mat.leaf,'Leaflet');
-      l.rotation.y=(j-(leaflets-1)/2)*.83;
+      const g=blade(info.leafLength*sc*lead,info.leafWidth*sc/Math.sqrt(leaflets),.15,lod);
+      if(leaflets>1)g.rotateY((j-(leaflets-1)/2)*.83);
+      parts.push(g);
     }
+    mesh(node,mergeParts(parts),mat.get('leaf'),'Leaflet');
   }
 }
 function smallBud(p:THREE.Object3D,r:number,lod:PlantDetail,mat:THREE.Material) {
   const g=lod===2?new THREE.OctahedronGeometry(r):new THREE.SphereGeometry(r,lod===0?8:5,lod===0?5:3);
   const bud=mesh(p,g,mat,'ClosedBud');bud.scale.set(.78,1.22,.78);bud.position.y=r*.7;
 }
-function blossom(p:THREE.Group,sp:PlantSpecies,mat:Materials,lod:PlantDetail,scale=1,groupPart=false) {
+function blossom(p:THREE.Group,sp:PlantSpecies,mat:Materials,lod:PlantDetail,scale=1) {
   const info=PLANT_INFO[sp], radius=info.flowerRadius*scale;
-  if(sp==='hydrangea'&&!groupPart){
+  const petalParts:THREE.BufferGeometry[]=[];
+  const centerParts:THREE.BufferGeometry[]=[];
+  const blotchParts:THREE.BufferGeometry[]=[];
+  const m4=new THREE.Matrix4(),q=new THREE.Quaternion(),e=new THREE.Euler(),pos=new THREE.Vector3(),scl=new THREE.Vector3(1,1,1);
+  const pushFloret=(floretScale:number,floretMat?:THREE.Matrix4)=>{
+    const fr=info.flowerRadius*floretScale;
+    const count=lod===0?info.petals:lod===1?Math.min(info.petals,12):Math.min(info.petals,5);
+    const layers=sp==='mum'||sp==='camellia'?lod===0?3:lod===1?2:1:1;
+    const ratio=sp==='rugosa'||sp==='camellia'||sp==='pansy'||sp==='hellebore'?.55:sp==='tulip'?.48:sp==='sunflower'||sp==='daisy'||sp==='gujeolcho'?.21:.34;
+    const coreRadius=fr*(sp==='sunflower'?.47:sp==='daisy'||sp==='gujeolcho'?.24:.19);
+    for(let tier=0;tier<layers;tier++){
+      const len=fr*(1-tier*.23)-coreRadius*.4;
+      for(let j=0;j<count;j++){
+        const a=(j+tier*.45)*Math.PI*2/count;
+        const g=blade(len,len*ratio,info.cup+tier*.19,lod);
+        e.set(0,-a,sp==='tulip'?.42:0,'XYZ');q.setFromEuler(e);
+        pos.set(Math.cos(a)*coreRadius*.4,tier*fr*.07,Math.sin(a)*coreRadius*.4);
+        scl.set(1,1,1);m4.compose(pos,q,scl);g.applyMatrix4(m4);
+        if(floretMat)g.applyMatrix4(floretMat);
+        petalParts.push(g);
+      }
+    }
+    const cg=lod===2?new THREE.OctahedronGeometry(coreRadius):new THREE.SphereGeometry(coreRadius,lod===0?9:6,4);
+    cg.scale(1,.42,1);cg.translate(0,fr*.07,0);
+    if(floretMat)cg.applyMatrix4(floretMat);
+    centerParts.push(cg);
+    if(sp==='narcissus'&&lod!==2){
+      const cup=new THREE.CylinderGeometry(coreRadius*1.16,coreRadius*.7,fr*.42,lod===0?10:6,1,true);
+      cup.translate(0,fr*.22,0);if(floretMat)cup.applyMatrix4(floretMat);
+      petalParts.push(cup);
+    }
+    if(sp==='pansy'&&lod!==2){
+      for(let j=0;j<3;j++){
+        const patch=blade(fr*.33,fr*.17,.16,lod);
+        patch.rotateY(j*2.094);patch.translate(0,fr*.055,0);
+        if(floretMat)patch.applyMatrix4(floretMat);
+        blotchParts.push(patch);
+      }
+    }
+  };
+  if(sp==='hydrangea'){
     const n=lod===0?7:lod===1?3:1;
+    const fm=new THREE.Matrix4(),fq=new THREE.Quaternion(),fe=new THREE.Euler(),fp=new THREE.Vector3(),fs=new THREE.Vector3(1,1,1);
     for(let j=0;j<n;j++){
-      const g=new THREE.Group(), a=j*2.39996, r=j===0?0:.5;
-      g.position.set(radius*Math.cos(a)*r,radius*(j===0?.43:.18),radius*Math.sin(a)*r);
-      g.rotation.z=.35*Math.sin(a);g.rotation.x=.25*Math.cos(a);p.add(g);blossom(g,sp,mat,lod,.37*scale,true);
+      const a=j*2.39996, r=j===0?0:.5;
+      fp.set(radius*Math.cos(a)*r,radius*(j===0?.43:.18),radius*Math.sin(a)*r);
+      fe.set(.25*Math.cos(a),0,.35*Math.sin(a),'XYZ');fq.setFromEuler(fe);
+      fm.compose(fp,fq,fs);
+      pushFloret(.37*scale,fm);
     }
-    return;
+  }else{
+    pushFloret(scale);
   }
-  const count=lod===0?info.petals:lod===1?Math.min(info.petals,12):Math.min(info.petals,5);
-  const layers=sp==='mum'||sp==='camellia'?lod===0?3:lod===1?2:1:1;
-  const ratio=sp==='rugosa'||sp==='camellia'||sp==='pansy'||sp==='hellebore'?.55:sp==='tulip'?.48:sp==='sunflower'||sp==='daisy'||sp==='gujeolcho'?.21:.34;
-  const coreRadius=radius*(sp==='sunflower'?.47:sp==='daisy'||sp==='gujeolcho'?.24:.19);
-  for(let tier=0;tier<layers;tier++){
-    const len=radius*(1-tier*.23)-coreRadius*.4;
-    for(let j=0;j<count;j++){
-      const a=(j+tier*.45)*Math.PI*2/count;
-      const petal=mesh(p,blade(len,len*ratio,info.cup+tier*.19,lod),mat.petal,'Petal');
-      petal.position.set(Math.cos(a)*coreRadius*.4,tier*radius*.07,Math.sin(a)*coreRadius*.4);petal.rotation.y=-a;
-      if(sp==='tulip')petal.rotation.z=.42;
-    }
-  }
-  const center=mesh(p,lod===2?new THREE.OctahedronGeometry(coreRadius):new THREE.SphereGeometry(coreRadius,lod===0?9:6,4),mat.center,'FlowerHeart');
-  center.position.y=radius*.07;center.scale.y=.42;
-  if(sp==='narcissus'&&lod!==2){
-    const cup=mesh(p,new THREE.CylinderGeometry(coreRadius*1.16,coreRadius*.7,radius*.42,lod===0?10:6,1,true),mat.petal,'Trumpet');cup.position.y=radius*.22;
-  }
-  if(sp==='pansy'&&lod!==2){
-    const dark=new THREE.MeshStandardMaterial({color:'#624567',roughness:.83,side:THREE.DoubleSide});
-    for(let j=0;j<3;j++){const patch=mesh(p,blade(radius*.33,radius*.17,.16,lod),dark,'DarkBlotch');patch.position.y=radius*.055;patch.rotation.y=j*2.094;}
-  }
+  mesh(p,mergeParts(petalParts),mat.get('petal'),'Petal');
+  mesh(p,mergeParts(centerParts),mat.get('center'),'FlowerHeart');
+  if(blotchParts.length)mesh(p,mergeParts(blotchParts),mat.get('blotch'),'DarkBlotch');
 }
 function addOffshoot(parent:THREE.Group,info:SpeciesInfo,mat:Materials,h:number,lod:PlantDetail,theta:number){
   const g=new THREE.Group();g.name='OffsetBud';g.position.set(Math.cos(theta)*info.leafLength*.65,0,Math.sin(theta)*info.leafLength*.65);parent.add(g);
-  const len=h*.24;stem(g,len,h*.012,lod,mat.stem,.005);const leaf=mesh(g,blade(len*.48,len*.20,.24,lod),mat.leaf,'OffsetLeaf');leaf.position.y=len*.46;leaf.rotation.z=.38;
-  const top=new THREE.Group();top.position.y=len;g.add(top);smallBud(top,len*.15,lod,mat.leaf);wind(g,.5,theta);
+  const len=h*.24;stem(g,len,h*.012,lod,mat.get('stem'),.005);const leaf=mesh(g,blade(len*.48,len*.20,.24,lod),mat.get('leaf'),'OffsetLeaf');leaf.position.y=len*.46;leaf.rotation.z=.38;
+  const top=new THREE.Group();top.position.y=len;g.add(top);smallBud(top,len*.15,lod,mat.get('leaf'));wind(g,.5,theta);
 }
 
 /** Deterministic growth model. Root is fixed at soil and miniatures retain the cultivar silhouette. */
@@ -151,28 +204,30 @@ export function createPlantModel(species:PlantSpecies,opts:PlantOptions={}):THRE
   const theta=random()*Math.PI*2;group.rotation.y=theta;
   const variation=.94+.12*random();
   const h=info.height*variation*[0,.018,.16,.53,.82,1,1][stage];
-  const earth=mesh(group,lod===2?new THREE.OctahedronGeometry(.014):new THREE.SphereGeometry(.025,lod===0?8:5,4),mat.soil,'RootMound');earth.scale.set(1.45,.22,1.2);earth.position.y=0;earth.visible=stage===1;
+  const earth=mesh(group,lod===2?new THREE.OctahedronGeometry(.014):new THREE.SphereGeometry(.025,lod===0?8:5,4),mat.get('soil'),'RootMound');earth.scale.set(1.45,.22,1.2);earth.position.y=0;earth.visible=stage===1;
   if(stage===1){
-    const seed=mesh(group,new THREE.OctahedronGeometry(.0045),mat.center,'Seed');seed.position.y=.006;
+    const seed=mesh(group,new THREE.OctahedronGeometry(.0045),mat.get('center'),'Seed');seed.position.y=.006;
   }else{
     const shoot=new THREE.Group();shoot.name='LivingStem';group.add(shoot);wind(shoot,.35,theta);
     if(stage===2){
-      stem(shoot,h,info.height*.008,lod,mat.stem);
-      for(let j=0;j<2;j++){const l=mesh(shoot,blade(h*.8,h*.29,.3,lod),mat.leaf,'Cotyledon');l.position.y=h*.65;l.rotation.y=j*Math.PI;}
+      stem(shoot,h,info.height*.008,lod,mat.get('stem'));
+      const cotyledons:THREE.BufferGeometry[]=[];
+      for(let j=0;j<2;j++){const l=blade(h*.8,h*.29,.3,lod);l.rotateY(j*Math.PI);l.translate(0,h*.65,0);cotyledons.push(l);}
+      mesh(shoot,mergeParts(cotyledons),mat.get('leaf'),'Cotyledon');
     }else{
       const r=info.height*(species==='sunflower'?.017:.009);
       const stemHeight=h-(stage>=4?info.flowerRadius*.40:0), lean=Math.min(.035,h*.05)*(species==='cosmos'?1.4:1);
-      stem(shoot,stemHeight,r,lod,mat.stem,lean);
+      stem(shoot,stemHeight,r,lod,mat.get('stem'),lean);
       const leafCount=species==='rugosa'?lod===0?5:lod===1?3:1:lod===0?4:lod===1?2:1;
       addLeaves(shoot,species,mat,stemHeight,leafCount,lod,theta,random,stage===3?.75:1);
       if(species==='rugosa'&&lod===0){
         for(let j=0;j<2;j++){const branch=new THREE.Group();branch.rotation.y=j*Math.PI+1.4;shoot.add(branch);branch.rotation.z=(j===0?.20:-.23);
-          stem(branch,h*.64,r*.65,lod,mat.stem,.015);if(stage>=4&&j===0){const cap=new THREE.Group();cap.position.set(.015,h*.64,0);branch.add(cap);smallBud(cap,info.flowerRadius*.34,lod,mat.petal);wind(cap,.5,theta);}}
+          stem(branch,h*.64,r*.65,lod,mat.get('stem'),.015);if(stage>=4&&j===0){const cap=new THREE.Group();cap.position.set(.015,h*.64,0);branch.add(cap);smallBud(cap,info.flowerRadius*.34,lod,mat.get('petal'));wind(cap,.5,theta);}}
       }
       if(stage>=4){
         const flower=new THREE.Group();flower.name='FlowerHead';flower.position.set(lean,stemHeight,0);
         flower.rotation.z=species==='hellebore'?1.7:species==='sunflower'||species==='narcissus'?.87:.30;shoot.add(flower);wind(flower,.6,theta+1);
-        if(stage===4)smallBud(flower,info.flowerRadius*.43,lod,mat.petal);else blossom(flower,species,mat,lod);
+        if(stage===4)smallBud(flower,info.flowerRadius*.43,lod,mat.get('petal'));else blossom(flower,species,mat,lod);
       }
       if(stage===6)addOffshoot(group,info,mat,h,lod,theta+1.5);
     }

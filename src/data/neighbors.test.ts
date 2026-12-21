@@ -14,6 +14,8 @@ import publishedStories from './neighbor-islands.json';
 import publishedSources from './neighbor-sources.json';
 import publishedChart from './neighbor-chart.json';
 
+const normalizeLf = (s: string) => s.replace(/\r\n/g, '\n');
+
 const readJson = <T>(path: string): T => JSON.parse(readFileSync(path, 'utf8')) as T;
 const stories = readJson<NeighborStory[]>('data/geo/gimpo-stories.json');
 const sources = readJson<NeighborSource[]>('data/geo/gimpo-sources.json');
@@ -45,11 +47,11 @@ describe('김포 공개 자료의 경계', () => {
     expect(validateNeighbors(publishedStories, publishedChart, publishedSources)).toEqual([]);
     expect(validateEditorialReviews(reviews, stories)).toEqual([]);
     const expected = generateNeighborFiles({ stories, sources, reviews: pendingReviews });
-    expect(readFileSync('src/data/neighbor-islands.json', 'utf8')).toBe(stringifyNeighborFile(expected['neighbor-islands.json']));
-    expect(readFileSync('src/data/neighbor-sources.json', 'utf8')).toBe(stringifyNeighborFile(expected['neighbor-sources.json']));
+    expect(normalizeLf(readFileSync('src/data/neighbor-islands.json', 'utf8'))).toBe(stringifyNeighborFile(expected['neighbor-islands.json']));
+    expect(normalizeLf(readFileSync('src/data/neighbor-sources.json', 'utf8'))).toBe(stringifyNeighborFile(expected['neighbor-sources.json']));
     const approvedIds = reviews.filter((r) => r.story === 'approved' && r.point === 'approved').map((r) => r.id).sort();
     expect(publishedChart.islands.map((p: { id: string }) => p.id)).toEqual(approvedIds);
-    expect(readFileSync('src/data/neighbor-chart.json', 'utf8')).toBe(stringifyNeighborFile(publishedChart));
+    expect(normalizeLf(readFileSync('src/data/neighbor-chart.json', 'utf8'))).toBe(stringifyNeighborFile(publishedChart));
   });
 
   it('목록의 순서를 유지하고 김포의 방문·이동용 데이터나 임시 위치가 없다', () => {

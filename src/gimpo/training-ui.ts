@@ -173,10 +173,14 @@ export function openGimpoTraining(id: TrainingId, trigger: HTMLElement): void {
     const ready = String(trainingCanAction(state, config!));
     if (action.dataset.ready !== ready) action.dataset.ready = ready;
     depart.hidden = state.mode !== 'moored';
+    let dropFocus = false;
     buttons.forEach((b, dir) => {
-      b.disabled = state.mode === 'moored';
+      const nextDisabled = state.mode === 'moored';
+      if (nextDisabled && document.activeElement === b) dropFocus = true;
+      b.disabled = nextDisabled;
       b.classList.toggle('gt-held', !b.disabled && held(dir));
     });
+    if (dropFocus) action.focus({ preventScroll: true });
     if (status.textContent !== state.notice) status.textContent = state.notice;
   }
 
@@ -247,34 +251,43 @@ export function openGimpoTraining(id: TrainingId, trigger: HTMLElement): void {
   close.addEventListener('click', finish, { signal });
   action.addEventListener('click', act, { signal });
   depart.addEventListener('click', leaveBerth, { signal });
-  // Window capture is earlier than document/widget bubbling Escape shortcuts.
+  // Window capture catches Escape, controls, and game shortcuts even if focus dropped inside the modal.
+  const GAME_SHORTCUT_CODES = new Set(['KeyJ', 'KeyM', 'KeyC', 'KeyF', 'KeyV', 'KeyR', 'KeyB', 'KeyQ']);
   window.addEventListener('keydown', e => {
-    if (!modal.open || e.code !== 'Escape') return;
-    e.preventDefault(); e.stopImmediatePropagation(); finish();
+    if (!modal.open) return;
+    if (e.code === 'Escape') {
+      e.preventDefault(); e.stopImmediatePropagation(); finish(); return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    if (!failed && keys[e.code]) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (state.mode !== 'moored') pressed.add(e.code);
+      return;
+    }
+    if (!failed && e.code === 'KeyE') {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (!e.repeat) act();
+      return;
+    }
+    if (!failed && e.code === 'KeyQ' && state.mode === 'moored') {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (!e.repeat) leaveBerth();
+      return;
+    }
+    if (GAME_SHORTCUT_CODES.has(e.code)) {
+      if (e.code === 'KeyJ' || e.code === 'KeyM' || e.code === 'KeyC') e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, { signal, capture: true });
+  window.addEventListener('keyup', e => {
+    if (!modal.open) return;
+    pressed.delete(e.code);
+    if (keys[e.code]) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, { signal, capture: true });
   modal.addEventListener('cancel', e => { e.preventDefault(); finish(); }, { signal });
   modal.addEventListener('close', finish, { signal });
-  modal.addEventListener('keydown', e => {
-    // Do not send J/M/C/E/F/Esc or movement to the live game.
-    e.stopPropagation();
-    if (e.code === 'Escape') { e.preventDefault(); finish(); return; }
-    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || failed) return;
-    if (keys[e.code]) {
-      e.preventDefault();
-      if (state.mode !== 'moored') pressed.add(e.code);
-    } else if (e.code === 'KeyE') {
-      e.preventDefault();
-      if (!e.repeat) act();
-    } else if (e.code === 'KeyQ' && state.mode === 'moored') {
-      e.preventDefault();
-      if (!e.repeat) leaveBerth();
-    }
-  }, { signal });
-  modal.addEventListener('keyup', e => {
-    pressed.delete(e.code);
-    e.stopPropagation();
-    if (keys[e.code]) e.preventDefault();
-  }, { signal });
+  modal.addEventListener('keydown', e => { e.stopPropagation(); }, { signal });
+  modal.addEventListener('keyup', e => { e.stopPropagation(); }, { signal });
 
   for (const [direction, b] of buttons) {
     b.addEventListener('pointerdown', e => {

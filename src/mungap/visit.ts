@@ -33,13 +33,13 @@ export class MungapVisitTracker {
       const needsVoyage = memory.gifts.some(g=>g.state==='sent') || memory.plants.some(p=>p.watered && p.growthMs<120_000 && memory.pots.some(pot=>pot.plantId===p.id && pot.location!=='storage'));
       if (!this.departureArmed || !needsVoyage || sample.z>938 || radius<80 || !continuous) { this.outsideSeconds = 0; return null; }
       this.outsideSeconds += sample.dt;
-      if (this.outsideSeconds + 1e-8 >= 2) { this.outsideSeconds = 2; return 'leave'; }
+      if (this.outsideSeconds + 1e-8 >= 2) { this.outsideSeconds = 0; this.departureArmed = false; return 'leave'; }
       return null;
     }
     this.outsideSeconds = 0;
     // 저장된 away 상태는 새로고침을 견디지만 강제 리셋 뒤에는 바깥 35m에서 실제 조종해야 한다.
     if (radius >= 35 && continuous) this.arrivalArmed = true;
-    if (radius <= 25 && this.arrivalArmed && continuous) return 'return';
+    if (radius <= 25 && this.arrivalArmed && continuous) { this.arrivalArmed = false; return 'return'; }
     return null;
   }
 }

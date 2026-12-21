@@ -64,8 +64,12 @@ export const cloneDeokjeok=(m:DeokjeokMemory):DeokjeokMemory=>structuredClone(m)
 export const activeFlag=(m:DeokjeokMemory):FlagRecord|null=>m.flags.find(f=>f.id===m.pairId && f.phase!==null)??null;
 export function decodeDeokjeok(raw:unknown,generation?:number):DecodedDeokjeok {
   const r=asObject(raw), g=generation??counter(r?.generation), version=counter(r?.version);
-  if(r && r.schema!==1) return {memory:{...defaultDeokjeok(g),version},writable:false};
-  if(!r || typeof r.generation!=='number' || !Number.isSafeInteger(r.generation) || r.generation<0 || r.generation!==g) return {memory:defaultDeokjeok(g),writable:true};
+  if(raw===undefined || raw===null) return {memory:defaultDeokjeok(g),writable:true};
+  if(!r || r.schema!==1) return {memory:{...defaultDeokjeok(g),version},writable:false};
+  if(typeof r.generation!=='number' || !Number.isSafeInteger(r.generation) || r.generation<0 || r.generation>g) {
+    return {memory:defaultDeokjeok(g),writable:false};
+  }
+  if(r.generation<g) return {memory:defaultDeokjeok(g),writable:true};
   const ids=new Set<string>(),dupes=new Set<string>(); let next=Math.max(1,counter(r.nextFlag));
   const flags:FlagRecord[]=[];
   for(const value of list(r.flags)){

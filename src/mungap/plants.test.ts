@@ -17,6 +17,12 @@ describe('MG5 plant appearance data',()=>{
     const pots=[0,1,2].map(lod=>createPlantModel('rugosa',{stage:6,lod:lod as 0|1|2}));
     expect(triangles(pots[0])).toBeLessThanOrEqual(1800);expect(triangles(pots[1])).toBeLessThanOrEqual(480);expect(triangles(pots[2])).toBeLessThanOrEqual(72);
   });
+  it('batches petals and leaflets into low mesh counts across detailed species',()=>{
+    const countMeshes=(root:THREE.Object3D)=>{let n=0;root.traverse(x=>{if((x as THREE.Mesh).isMesh)n++;});return n;};
+    expect(countMeshes(createPlantModel('rugosa',{stage:6,lod:0}))).toBeLessThanOrEqual(15);
+    expect(countMeshes(createPlantModel('mum',{stage:6,lod:0}))).toBeLessThanOrEqual(12);
+    expect(countMeshes(createPlantModel('hydrangea',{stage:6,lod:0}))).toBeLessThanOrEqual(12);
+  });
   it('deterministic seed, width cap and root-fixed wind with reduced amplitude',()=>{
     const a=createPlantModel('rugosa',{stage:6,seed:17,miniatureWidth:.12}),b=createPlantModel('rugosa',{stage:6,seed:17,miniatureWidth:.12});
     const aa=new THREE.Box3().setFromObject(a),bb=new THREE.Box3().setFromObject(b);expect(aa).toEqual(bb);

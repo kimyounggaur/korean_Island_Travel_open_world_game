@@ -35,6 +35,7 @@ export interface BufLike {
   getChannelData(ch: number): Float32Array;
 }
 export interface SrcLike extends NodeLike {
+  onended?: (() => void) | null;
   buffer: unknown;
   loop: boolean;
   start(t?: number): void;
@@ -91,7 +92,7 @@ export class GameAudio {
   private musicalOwner: 'greeting' | 'deokjeok' | null = null;
   private soijakVoices = new Set<GreetingVoice>();
   private pencilTimes: number[] = [];
-  private beatOscs: { osc: OscLike; until: number }[] = [];
+  private beatOscs: { osc: OscLike; gain: GainLike; until: number }[] = [];
   private shutterBuf: BufLike | null = null;
   private masterTarget = 0;
   private on: boolean;
@@ -135,7 +136,7 @@ export class GameAudio {
   unlock(): void {
     if (this.tried && !this.ctx) return;
     if (this.ctx) {
-      if (this.on && !this.hidden && this.ctx.state === 'suspended') void this.ctx.resume().catch(() => undefined);
+      if (this.on && !this.hidden && this.ctx.state !== 'running') void this.ctx.resume().catch(() => undefined);
       return;
     }
     this.tried = true;
@@ -176,7 +177,7 @@ export class GameAudio {
       this.waveG = waveG;
       this.seaBuf = buf;
       if (this.hidden) void c.suspend().catch(() => undefined);
-      else if (this.on && c.state === 'suspended') void c.resume().catch(() => undefined);
+      else if (this.on && c.state !== 'running') void c.resume().catch(() => undefined);
     } catch {
       try {
         void c.close?.();
@@ -206,7 +207,7 @@ export class GameAudio {
       const now = this.ctx.currentTime;
       this.master.gain.cancelScheduledValues?.(now);
       this.master.gain.setTargetAtTime(this.masterTarget, now, 0.03);
-      if (v && !this.hidden && this.ctx.state === 'suspended') void this.ctx.resume().catch(() => undefined);
+      if (v && !this.hidden && this.ctx.state !== 'running') void this.ctx.resume().catch(() => undefined);
     }
   }
 
@@ -228,7 +229,7 @@ export class GameAudio {
   private playNotes(freqs: readonly number[], dur: number, type: 'sine' | 'square' | 'triangle', vol: number, form: boolean): void {
     const c = this.ctx;
     const m = this.master;
-    if (!c || !m || !this.on) return;
+    if (!c || !m || !this.on || this.hidden || c.state !== 'running') return;
     try {
       const now = c.currentTime;
       for (const n of toneNotes(freqs, dur, vol)) {
@@ -244,9 +245,12 @@ export class GameAudio {
         g.gain.exponentialRampToValueAtTime(0.0001, st + d);
         o.connect(g);
         g.connect(m);
+        o.onended = () => {
+          try { o.disconnect?.(); g.disconnect?.(); } catch { /* 이미 끊긴 연결 */ }
+        };
         o.start(st);
         o.stop(st + d + 0.05);
-        if (form) this.beatOscs.push({ osc: o, until: st + d + 0.05 });
+        if (form) this.beatOscs.push({ osc: o, gain: g, until: st + d + 0.05 });
       }
     } catch {
       /* 소리가 안 나도 놀이는 계속 */
@@ -513,7 +517,7 @@ export class GameAudio {
     this.cancelDeokjeokConcert();
     const c = this.ctx;
     const m = this.master;
-    if (!c || !m || !this.on) return;
+    if (!c || !m || !this.on || this.hidden || c.state !== 'running') return;
     try {
       let b = this.shutterBuf;
       if (!b) {
@@ -529,6 +533,9 @@ export class GameAudio {
       g.gain.value = 0.25;
       n.connect(g);
       g.connect(m);
+      n.onended = () => {
+        try { n.disconnect?.(); g.disconnect?.(); } catch { /* 이미 끊긴 연결 */ }
+      };
       n.start();
     } catch {
       /* 소리가 안 나도 놀이는 계속 */
@@ -537,8 +544,12 @@ export class GameAudio {
 
   /** 파도 소리 크기(0~1). 물가 가까이일수록 크게 */
   setWave(level: number): void {
-    if (!this.ctx || !this.waveG) return;
-    this.waveG.gain.setTargetAtTime(Math.max(0, level), this.ctx.currentTime, 0.4);
+    if (!this.ctx || !this.waveG || !Number.isFinite(level)) return;
+    try {
+      this.waveG.gain.setTargetAtTime(Math.max(0, level), this.ctx.currentTime, 0.4);
+    } catch {
+      /* 소리가 안 나도 놀이는 계속 */
+    }
   }
 
   /** 변신 배의 물 가르는 소리. 기존 바다 잡음에서 높은 대역만 한 번 더 통과시킨다. */
@@ -590,10 +601,15 @@ export class GameAudio {
   private stopFormBeats(): void {
     if (this.ctx) {
       const now = this.ctx.currentTime;
-      for (const { osc, until } of this.beatOscs) {
+      for (const { osc, gain, until } of this.beatOscs) {
+        try {
+          gain.gain.cancelScheduledValues?.(now);
+          gain.gain.setValueAtTime(0, now);
+        } catch { /* 이미 끊긴 연결 */ }
         if (until > now) {
           try { osc.stop(now); } catch { /* 이미 멈춘 음 */ }
         }
+        try { osc.disconnect?.(); gain.disconnect?.(); } catch { /* 이미 끊긴 연결 */ }
       }
     }
     this.beatOscs = [];
