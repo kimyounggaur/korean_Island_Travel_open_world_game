@@ -176,6 +176,12 @@ let osReduceMotion = false;
 clock.comp = travelState?.comp ?? settings.value.comp;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+// 3D 렌더러를 만들기 전에도 선택한 체험과 도움말을 표시한다.
+if (MUNGAP_ENABLED) {
+  const intro=$('start').querySelector('p');
+  if(intro) intro.textContent=MUNGAP_ABOARD_T.intro;
+  $('stMungap').hidden=true;
+}
 // 롤북은 3D 렌더러 초기화 전에도 열 수 있는 독립적인 도움말이다.
 const rollbook = new Rollbook();
 const search = new UnifiedSearch();
@@ -919,11 +925,6 @@ async function travelTo(target:TravelRegion):Promise<void> {
 }
 
 function wireUi(): void {
-  if (MUNGAP_ENABLED) {
-    const intro=$('start').querySelector('p');
-    if(intro) intro.textContent=MUNGAP_ABOARD_T.intro;
-    $('stMungap').hidden=true;
-  }
   if (terrainName === 'deokjeok' && !MUNGAP_ENABLED) {
     const intro=$('start').querySelector('p');
     if(intro)intro.textContent=SOYA_TRIAL ? SOYA_T_TEXT.main_003 :
