@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import type { SeaUniforms } from './sea-scene';
+import { fenderMaterial } from './fender-material';
 import { WALK } from '../play/walk';
 
 export const MODEL_NAMES = [
@@ -56,7 +57,7 @@ function isMesh(node: THREE.Object3D): node is THREE.Mesh {
 function prepare(gltf: GLTF, id: ModelId, sea: SeaUniforms) {
   const nodes = levels(gltf.scene);
   const isActor = id === 'coastal_boat' || id === 'traveler';
-  const wet = ['pier_pile','shore_rock','pebble_patch','observation_post','breakwater_armor','pier_fender','pier_ladder','pier_tide_post'].includes(id);
+  const wet = ['pier_pile','shore_rock','pebble_patch','observation_post','breakwater_armor','pier_ladder','pier_tide_post'].includes(id);
   const mats = new Set<THREE.Material>();
   nodes.forEach((node, i) => {
     if (!isActor && !isMesh(node)) throw new Error('Expected one mesh per prop LOD');
@@ -69,7 +70,8 @@ function prepare(gltf: GLTF, id: ModelId, sea: SeaUniforms) {
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
         if (mats.has(m)) continue;
         mats.add(m);
-        if (wet) tideMaterial(m, sea);
+        if (id === 'pier_fender') fenderMaterial(m, sea);
+        else if (wet) tideMaterial(m, sea);
         const map = (m as THREE.MeshStandardMaterial).map;
         if (map) map.anisotropy = 2;
       }

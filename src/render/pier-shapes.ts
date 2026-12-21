@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PIER_PROP_IDS, type PierPropId, type Placement, type Scenery } from '../world/coastal-plan';
 import { tideMaterial } from './model-library';
+import { fenderMaterial } from './fender-material';
 import type { SeaUniforms } from './sea-scene';
 
 const C={rubber:0x323b3c,steel:0x71858a,cream:0xf4e5c8,teal:0x2e8287,orange:0xe86835,hemp:0xc29b6a,wood:0xb18760,dark:0x6f5039};
@@ -80,7 +81,8 @@ export function makePierShapes(scenery:Scenery, sea?:SeaUniforms):THREE.Group {
     const entries=scenery[id].filter(p=>!twistedRamp(p));
     if(!entries.length)continue;
     const mat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.82});
-    if(sea && ['pier_fender','pier_ladder','pier_tide_post'].includes(id))tideMaterial(mat,sea);
+    if(sea && id==='pier_fender')fenderMaterial(mat,sea);
+    else if(sea && ['pier_ladder','pier_tide_post'].includes(id))tideMaterial(mat,sea);
     const mesh=new THREE.InstancedMesh(simpleGeometry(id),mat,entries.length);
     mesh.name=id;mesh.castShadow=mesh.receiveShadow=true;
     entries.forEach((p,i)=>mesh.setMatrixAt(i,placementMatrix(p)));

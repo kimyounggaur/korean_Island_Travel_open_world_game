@@ -404,23 +404,23 @@
     "label": "고무 완충재",
     "web": {
       "path": "public/models/pier_fender.glb",
-      "bytes": 10360,
-      "sha256": "5f14c7eace669a0ea21c5d93243967a78e9fe06a3c3629135e46d91338156a47",
-      "images": 1,
+      "bytes": 33964,
+      "sha256": "bfd7f7726eb5e1c52315e4600dd5af0343bf8e0e1f30a92477b4e56200c13f86",
+      "images": 3,
       "animations": [],
       "triangles": [
-        52,
-        40,
+        96,
+        38,
         12
       ]
     },
     "master": {
       "path": "art/masters/pier_fender.glb",
-      "bytes": 43172,
-      "sha256": "fb87cbbb35a271f7de8684058be592ab6b4161a639ea8b7bb2fd742613120461",
-      "images": 1,
+      "bytes": 11214940,
+      "sha256": "e25781b3388c9c200e695a0a4e24c1b421181ccd942594b87dd43945acc3d773",
+      "images": 9,
       "animations": [],
-      "triangles": 232
+      "triangles": 139040
     }
   },
   {
