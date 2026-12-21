@@ -247,10 +247,10 @@ test('문갑도 옵트인 선상 도움말은 기존 목차 뒤에 추가되고 
   });
   await page.goto('/?terrain=deokjeok&mungap=1');
   await openBook(page, '#stRollbook');
-  await expect(chapters(page)).toHaveCount(11);
+  await expect(chapters(page)).toHaveCount(12);
   await expect(chapters(page).nth(9)).toContainText('김포');
-  await chapters(page).nth(10).click();
-  await expect(chapters(page).nth(10)).toContainText('문갑도');
+  await chapters(page).nth(11).click();
+  await expect(chapters(page).nth(11)).toContainText('문갑도');
   await expect(illustrations(page)).toHaveCount(3);
   await expect(page.locator('#rbContent')).toContainText('배에서 첫 화분 만들기');
   await expect(page.locator('#rbContent')).not.toContainText('정원에서 다시 배로');
@@ -265,11 +265,11 @@ test('문갑도 옵트인 선상 도움말은 기존 목차 뒤에 추가되고 
   await expect(page.locator('#searchResults button[data-id="mungap-share-bud"]')).toBeVisible();
   await page.locator('#searchResults button[data-id="mungap-share-bud"]').click();
   await expect(dialog(page)).toBeVisible();
-  await expect(chapters(page).nth(10)).toHaveAttribute('aria-current', 'true');
+  await expect(chapters(page).nth(11)).toHaveAttribute('aria-current', 'true');
   await expect(page.locator('img[data-filename="mungap-share-bud.webp"]').locator('..')).toBeInViewport({ratio:0.01});
   await page.locator('#rbClose').click();
   await expectClosed(page, '#stRollbook');
   await page.goto('/?mungap=1');
   await openBook(page, '#stRollbook');
-  await expect(chapters(page)).toHaveCount(10);
+  await expect(chapters(page)).toHaveCount(11);
 });
