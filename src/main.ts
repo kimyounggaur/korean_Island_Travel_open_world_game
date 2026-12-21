@@ -1,3 +1,6 @@
+import { createMappedRoad } from './render/archipelago-mapped-road';
+import { DJ_MAP_T } from './ui/texts';
+import { MAP_PIERS, mappedBridge, mappedWalks, mappedGate, MAP_BRIDGE_ID, type MappedBridge, type MappedWalk } from './world/archipelago-mapped';
 import { DJ_LAND_T } from './ui/texts';
 import { DJ_ARCH_T } from './ui/texts';
 import { VILLAGE_COPY } from "./ui/texts";
@@ -30,7 +33,7 @@ import { planPier, planTrees } from './world/props-plan';
 import { Actors, type BoatVisualState, type MarkerSpec } from './render/actors';
 import { loadModels, type ModelId } from './render/model-library';
 import { coastalPlan, pierModelsSkipped } from './world/coastal-plan';
-import { PIER, buildPierSites, pierLocal, rampY, type PierSite, type Berth } from './world/pier-plan';
+import { PIER, buildPierSites, pierLocal, pierPoint, rampY, type PierSite, type Berth } from './world/pier-plan';
 import { HARBOR, makeHarbor } from './world/harbor';
 import { harborModelsSkipped, planHarbor } from './world/harbor-plan';
 import { CoastalBatches } from './render/coastal-batches';
@@ -178,6 +181,7 @@ const DJ_SHORE=DJ_INTEGRATED&&import.meta.env.VITE_DJ_SHORE!=='0';
 const DJ_POT=DJ_INTEGRATED&&import.meta.env.VITE_DJ_POT_DECORATION!=='0';
 const DJ_MUSIC=DJ_INTEGRATED&&import.meta.env.VITE_DJ_DRAWER_MUSIC!=='0';
 const DJ_LAND=DJ_INTEGRATED&&import.meta.env.VITE_DJ_LAND!=='0';
+const DJ_MAP_LAND=DJ_LAND&&new URLSearchParams(location.search).get('land')==='map';
 let mungap: MungapAboard | undefined;
 let bike:DeokjeokBicycle|undefined;
 let meokPanel:MeokPanel|undefined;
@@ -302,12 +306,12 @@ if (MUNGAP_ONLY) {
 // 롤북은 3D 렌더러 초기화 전에도 열 수 있는 독립적인 도움말이다.
 if(DJ_BUILD&&!MUNGAP_ONLY&&!SOYA_TRIAL){
   const links=document.createElement('nav');links.className='dj-journey-links';links.setAttribute('aria-label',DJ_ARCH_T.main01);
-  for(const [title,query] of [[DJ_ARCH_T.main02,'?terrain=deokjeok&deokjeok=0'],[DJ_ARCH_T.main03,'?terrain=deokjeok&deokjeok=0&entry=meok']]){
+  for(const [title,query] of [[DJ_ARCH_T.main02,'?terrain=deokjeok&deokjeok=0'],[DJ_ARCH_T.main03,'?terrain=deokjeok&deokjeok=0&entry=meok'],...(import.meta.env.VITE_DJ_LAND!=='0'?[[DJ_MAP_T.link,'?terrain=deokjeok&deokjeok=0&land=map']]:[])]){
     const link=document.createElement('a');link.href=query;link.textContent=title;links.append(link);
   }
   if(!travelState)$('stMungap').before(links);
 }
-const archipelagoGuidance={enabled:DJ_INTEGRATED,meok:DJ_MEOK,shore:DJ_SHORE,pottery:DJ_POT,cabin:DJ_INTEGRATED,music:DJ_MUSIC,landDeokjeok:false,landSoya:false,landMungap:false,bridgeNavigation:false,bridgeWalk:false,tidalWalk:false};
+const archipelagoGuidance={enabled:DJ_INTEGRATED,meok:DJ_MEOK,shore:DJ_SHORE,pottery:DJ_POT,cabin:DJ_INTEGRATED,music:DJ_MUSIC,landDeokjeok:false,landSoya:false,landMungap:false,bridgeNavigation:false,bridgeWalk:false,tidalWalk:false,mappedDowu:false,mappedMungap:false,mappedBridge:false};
 const rollbook = new Rollbook({mungap:MUNGAP_ENABLED,sailing,archipelago:archipelagoGuidance},loop);
 const search = new UnifiedSearch();
 search.getMungapContext=()=>({enabled:MUNGAP_ENABLED,archipelago:archipelagoGuidance});
@@ -1958,9 +1962,12 @@ async function init(): Promise<void> {
       verified=hf.n===512&&hf.size===4000&&Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')==='efd4d5becaf3e22135c463396551d170036769f001e11444e3f54cd759e0ef71';
     }catch{}
   }
-  const trainingLand=DJ_LAND&&verified;
+  const trainingLand=DJ_LAND&&verified&&!DJ_MAP_LAND;
+  const mapLand=DJ_MAP_LAND&&verified;
+  if(DJ_MAP_LAND&&!verified){const intro=$('start').querySelector('p');if(intro)intro.textContent=DJ_MAP_T.partial;}
   if(trainingLand&&gp)gp=trainingPlaces(gp);
-  const groundExcluded=(x:number,z:number)=>trainingLand?trainingGroundBlocked(gp,x,z):isNoLanding(gp?.noLanding,x,z);
+  if(mapLand&&gp)gp={...gp,piers:[...gp.piers,...MAP_PIERS.map(p=>({...p}))]};
+  const groundExcluded=(x:number,z:number)=>trainingLand||mapLand?trainingGroundBlocked(gp,x,z):isNoLanding(gp?.noLanding,x,z);
   const trial = SOYA_TRIAL ? await import('./soya/trial') : null;
   if (trial) { try { gp = trial.makeSoyaTrialPlaces(hf.meta.scale, hf.meta.realSize); } catch(e) { console.warn('[soya trial]', e); gp=normalPlaces; } }
 
@@ -2077,13 +2084,32 @@ async function init(): Promise<void> {
     const intro=$('start').querySelector('p');
     if(intro&&djEntry.activePierIds.length)intro.textContent=DJ_LAND_T.intro;
   }
-  const bridge=trainingLand&&soyaLayout?buildArchipelagoTrainingBridge({terrainRev,ground:surfaceAt,waterGround:playH,
+  const mappedCtx={terrainRev,ground:surfaceAt,waterGround:playH,highWater:tideEnvelope(model)[1],limit:worldLimit,blockedGround:(x:number,z:number)=>groundExcluded(x,z)||harbor.keepOut(x,z)};
+  let mapLink:MappedBridge|null=mapLand?mappedBridge(mappedCtx):null;
+  let realWalks:MappedWalk[]=mapLand?mappedWalks(pierSites,mapLink,mappedCtx,tideEnvelope(model)[0]):[];
+  // The mapped link must connect to a physical return berth on the west.
+  if(mapLand&&mapLink&&!realWalks.some(w=>w.site.id==='dj-map-dowu'&&w.road.length>1)){
+    mapLink=null;realWalks=mappedWalks(pierSites,null,mappedCtx,tideEnvelope(model)[0]);
+  }
+  if(mapLand&&gp){
+    const ids=new Set(realWalks.map(w=>w.site.id));
+    pierSites=pierSites.filter(p=>ids.has(p.id));gp={...gp,piers:gp.piers.filter(p=>ids.has(p.id))};
+    harborPlaces=gp;piers=gp.piers.map(p=>planPier(p,hAt));djEntry.activePierIds=pierSites.map(s=>s.id);
+    const intro=$('start').querySelector('p');
+    if(intro)intro.textContent=mapLink?DJ_MAP_T.intro:DJ_MAP_T.partial;
+  }
+  const bridge=mapLand?mapLink?.bridge??null:trainingLand&&soyaLayout?buildArchipelagoTrainingBridge({terrainRev,ground:surfaceAt,waterGround:playH,
     lowWater:tideEnvelope(model)[0],highWater:tideEnvelope(model)[1],limit:worldLimit,blockedGround:groundExcluded}):null;
   const bridgeVisual=createDeokjeokBridgeVisual(bridge,-40);
+
   if(bridgeVisual)sea.scene.add(bridgeVisual.group);
-  archipelagoGuidance.bridgeNavigation=!!bridge&&!!bridgeVisual;
-  archipelagoGuidance.bridgeWalk=!!bridge?.walkOpen&&!!bridgeVisual;
+  if(mapLand){const road=createMappedRoad([...realWalks.map(w=>w.road),...(mapLink?[mapLink.west,mapLink.east]:[])],surfaceAt);if(road)sea.scene.add(road);}
+  archipelagoGuidance.bridgeNavigation=trainingLand&&!!bridge&&!!bridgeVisual;
+  archipelagoGuidance.bridgeWalk=trainingLand&&!!bridge?.walkOpen&&!!bridgeVisual;
   archipelagoGuidance.tidalWalk=trainingLand&&!!soyaLayout?.tidalSpur;
+  archipelagoGuidance.mappedDowu=realWalks.some(w=>w.site.id==='dj-map-dowu');
+  archipelagoGuidance.mappedMungap=realWalks.some(w=>w.site.id==='dj-map-mungap');
+  archipelagoGuidance.mappedBridge=!!mapLink&&!!bridgeVisual;
   rollbook.updateArchipelago(archipelagoGuidance);
   let soijakLayout: SoijakLayout | null=null;
   let soijakScene: SoijakScene | null=null;
@@ -2178,7 +2204,7 @@ async function init(): Promise<void> {
   barCrest = bar?.crest ?? null;
   mapSheet = new MapSheet(
     { canvas: $<HTMLCanvasElement>('mapCv'), now: $('mapNow'), legend: $('mapLegend'), spots: $('mapSpots'), note: $('mapNote') },
-    buildMapSpec(verifiedLookout&&harborPlaces?{...harborPlaces,viewpoints:harborPlaces.viewpoints?.map(sp=>sp.id==='soijak-lookout'?{...sp,x:verifiedLookout.x,z:verifiedLookout.z}:sp)}:harborPlaces, hf.meta.sandbars ?? [], hf.size, pierSites,DJ_INTEGRATED?[...archipelagoGuideSpots(DJ_MEOK,DJ_SHORE), ...(bridgeVisual?[{id:'dj-training-bridge',name:TRAINING_BRIDGE_LABEL,x:TRAINING_BRIDGE_PASS.x,z:TRAINING_BRIDGE_PASS.z,guide:DJ_LAND_T.bridgeGuide}]:[])]:[]),
+    buildMapSpec(verifiedLookout&&harborPlaces?{...harborPlaces,viewpoints:harborPlaces.viewpoints?.map(sp=>sp.id==='soijak-lookout'?{...sp,x:verifiedLookout.x,z:verifiedLookout.z}:sp)}:harborPlaces, hf.meta.sandbars ?? [], hf.size, pierSites,DJ_INTEGRATED?[...archipelagoGuideSpots(DJ_MEOK,DJ_SHORE), ...(bridgeVisual?(mapLink?[{id:MAP_BRIDGE_ID,name:DJ_MAP_T.bridgeName,x:485,z:20,guide:DJ_MAP_T.bridgeGuide}]:[{id:'dj-training-bridge',name:TRAINING_BRIDGE_LABEL,x:TRAINING_BRIDGE_PASS.x,z:TRAINING_BRIDGE_PASS.z,guide:DJ_LAND_T.bridgeGuide}]):[])]:[]),
     hAt,
   );
   mapSheet.setPinRegion(terrainName);
@@ -2289,19 +2315,20 @@ async function init(): Promise<void> {
     clock,
     heightAt: playH,
     size: hf.size,
-    dryGroundOnlyRun: !!soyaLayout || trainingLand,
+    dryGroundOnlyRun: !!soyaLayout || trainingLand || mapLand,
     bridge: bridgeVisual?bridge:null,
     blockWalkSkip:trainingLand?(x,z)=>inSoyaTidalSpur(soyaLayout,x,z):undefined,
     formEnabled: FORM_ENABLED,
     slowZone: FORM_ENABLED ? puldeungSlowZone(region?.id ?? null, bar, hAt) : undefined,
-    pier: { sites: terrainName === 'deokjeok' && !DEOKJEOK_TEST_ENABLED && !soyaLayout && !trainingLand ? [] : pierSites, terrainSurface: surfaceAt, promenade: soijakLayout?.promenade ?? undefined },
+    pier: { sites: terrainName === 'deokjeok' && !DEOKJEOK_TEST_ENABLED && !soyaLayout && !trainingLand && !mapLand ? [] : pierSites, terrainSurface: surfaceAt, promenade: soijakLayout?.promenade ?? undefined },
     bar: bar ? { x: bar.x, z: bar.z, crest: bar.crest } : null,
     road: road ? { x: road.x, z: road.z, crest: road.crest } : null,
     noLanding: terrainName === 'deokjeok' ? () => true : harbor.empty ? (x, z) => isNoLanding(gp?.noLanding, x, z) : (x, z) => isNoLanding(gp?.noLanding, x, z) || harbor.keepOut(x, z),
-    gate: harbor.empty && !soijakLayout && !soyaLayout && !trainingLand && !(terrainName === 'deokjeok' && DEOKJEOK_TEST_ENABLED) ? undefined : (x0, z0, x1, z1) => {
+    gate: harbor.empty && !soijakLayout && !soyaLayout && !trainingLand && !mapLand && !(terrainName === 'deokjeok' && DEOKJEOK_TEST_ENABLED) ? undefined : (x0, z0, x1, z1) => {
       if(terrainName === 'deokjeok' && DEOKJEOK_TEST_ENABLED && !testWalkBounds(x1,z1))return 'wall';
       const gate=harbor.walkGate(x0,z0,x1,z1);
       if(gate!=='ok')return gate;
+      if(mapLand)return mappedGate(realWalks,bridgeVisual?mapLink:null,x0,z0,x1,z1);
       if(trainingLand){
         if(djLayout&&djPier&&guardedTrainingWalk((x,z)=>deokjeokTrainingWalkable(djLayout!,djPier!,x,z),x0,z0,x1,z1)==='ok')return 'ok';
         if(bridgeVisual&&trainingBridgeWalkGate(bridge,x0,z0,x1,z1))return 'ok';
@@ -2830,6 +2857,16 @@ async function init(): Promise<void> {
   if(DJ_INTEGRATED){
     const checked=archipelagoStart(djEntry,startPose,p=>minMungapHullDepth(p,level(model,clock.t),playH,worldLimit)>=.95,travelState?.pose);
     startPose=checked.pose;if(checked.introDenied)pendingNotice=DJ_ARCH_T.main07;
+    if(mapLand&&djEntry.kind==='free'&&!travelState){
+      const site=realWalks.find(w=>w.site.id==='dj-map-dowu')?.site;
+      if(site)for(const berth of site.berths.filter(b=>b.enabled)){
+        const pose={...pierPoint(site,site.len+16,berth.side*PIER.BERTH_OFFSET),h:site.heading};
+        const water=level(model,clock.t);
+        if(minMungapHullDepth(pose,water,playH,worldLimit)>=PIER.MIN_DEPTH&&play.canRelocateTo(pose.x,pose.z,pose.h,water,water,clock.t)){
+          startPose=pose;break;
+        }
+      }
+    }
   }
   resetPlay();
   if(DJ_INTEGRATED){
@@ -2917,7 +2954,7 @@ async function init(): Promise<void> {
       tideVillage:tideVillage?{state:()=>tideVillage?.state()}:null,
       deokjeok: deokjeok ? { layout:deokjeok.layout,state:()=>deokjeok?.state() } : null,
       mungap: mungap ? {state:()=>mungap?.state,open:()=>mungap?.isOpen} : null,
-      archipelago:DJ_INTEGRATED?{entry:djEntry,land:{mungap:mungapLand,training:trainingLand,bridge:bridgeVisual?bridge:null,bike},read:()=>jr.loadArchipelago(),state:()=>({meok:!!meokPanel,shore:!!boatShore,cabin:!!cabin,open:archOpen()})}:null,
+      archipelago:DJ_INTEGRATED?{entry:djEntry,land:{mungap:mungapLand,training:trainingLand,mapped:mapLand,mapLink,realWalks,bridge:bridgeVisual?bridge:null,bike},read:()=>jr.loadArchipelago(),state:()=>({meok:!!meokPanel,shore:!!boatShore,cabin:!!cabin,open:archOpen()})}:null,
       soijak:soijak?{layout:soijak.layout,state:()=>soijak?.state()}:null,
       soya: soya ? {controller:soya,layout:soyaLayout,ecology:soyaEcology,scene:soyaScene} : null,
       assetsReady, actors, trails, sea, rig, scenery,

@@ -2749,3 +2749,14 @@ export const SOYA_LAND_T = {
   campCoordinates: (u4:number,v4:number,turn:number) => `좌우 ${(u4/4).toFixed(2)}m, 앞뒤 ${(v4/4).toFixed(2)}m, 회전 ${turn*15}°`,
   tidalReady: (seconds:number) => `지금은 왕복 시간과 여유 시간을 확보했습니다. 길이 잠기기 전에 되돌아오세요. 약 ${seconds}초의 보행·여유 시간 기준입니다.`,
 } as const;
+
+export const DJ_MAP_T = {
+  link: '공개지도 기반 육상 탐험',
+  dowu: '진리도우선착장 · 지도 기반',
+  soya: '소야 나룻개 방면 · 지도 기반',
+  mungap: '문갑항 방면 · 지도 기반',
+  intro: '진리도우선착장에서 내려 덕적소야교를 걸어 보세요. 지도에 기반해 위치를 맞춘 게임 모형입니다. 소야 직접 접안은 미검증, 교량 아래 선박 통과는 제한됩니다. 실제 항해·통행 안내가 아닙니다. 지도 데이터 © OpenStreetMap 기여자 (ODbL).',
+  partial: '공개지도 기반 육상 탐험의 일부 시설이 지형 검사를 통과하지 못했습니다. 해도에 열린 잔교만 이용하세요. 실제 항해 안내가 아닙니다. 지도 데이터 © OpenStreetMap 기여자 (ODbL).',
+  bridgeName: '덕적소야교 · 지도 기반 모형',
+  bridgeGuide: '공개지도 선형과 공개 제원을 바탕으로 축소 재현한 교량입니다. 진리도우선착장에서 내려 길을 따라 왕복하세요. 교각과 상판 고도·통과 높이는 실측되지 않아 배는 교량 아래를 통과할 수 없습니다. 지도 데이터 © OpenStreetMap 기여자 (ODbL).',
+} as const;

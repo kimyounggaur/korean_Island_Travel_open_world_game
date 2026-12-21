@@ -30,6 +30,8 @@ export interface BridgePlan {
   width: number;
   sections: readonly BridgeSection[];
   obstacles: readonly BridgeObstacle[];
+  /** Mapped horizontal geometry lacks surveyed clearance: no vessel transit. */
+  closedToBoats?: boolean;
 }
 export interface BridgeReviewContext {
   terrainRev: string;
@@ -179,6 +181,7 @@ export class BridgeSafety {
     if(!finite(pose)||!Number.isFinite(pose.h)||!Number.isFinite(water)||!validHull(hull)||!Number.isFinite(pad)||pad<0)return 'invalid';
     const t=this.touch(pose,hull,pad);
     if(t.column)return 'column';
+    if(this.plan.closedToBoats&&t.underside!==Infinity)return 'overhead';
     return t.underside-water-hull.top-hull.motion < BRIDGE_LIMITS.overhead-EPS?'overhead':'clear';
   }
   sweep(from:Pose,to:Pose,water:number,hull:BridgeHull=BRIDGE_HULLS.allForms):BridgeReason{
