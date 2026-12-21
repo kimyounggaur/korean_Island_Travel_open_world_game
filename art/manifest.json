@@ -172,14 +172,14 @@
     },
     "web": {
       "path": "public/models/mooring_bollard.glb",
-      "bytes": 110044,
-      "sha256": "489fe3d728dc3cd433571c4221270ea5e6e4c7f8ae974078ed37d302d95cbbc2",
+      "bytes": 99228,
+      "sha256": "24ed16d5345c203801153a4b44aa02bd16ec7c0717647450a4b513690ed09324",
       "images": 3,
       "animations": [],
       "triangles": [
-        592,
-        78,
-        26
+        664,
+        92,
+        32
       ]
     }
   },

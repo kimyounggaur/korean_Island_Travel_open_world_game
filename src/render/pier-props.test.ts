@@ -101,9 +101,10 @@ describe('선착장 부속물 배치와 대체 도형',()=>{
   });
   it('사진에서는 목표 표식만 감추고 계류 밧줄은 그대로 둔다',()=>{
     const v=new PierMooringVisual([site]),b=site.berths[0];
-    v.update({target:b,mooring:null,boatY:4,hidden:false,water:4});
+    const boat=new THREE.Group();boat.position.set(b.boat.x,4,b.boat.z);boat.rotation.y=b.boat.h+Math.PI;
+    v.update({target:b,mooring:null,boat,hidden:false,water:4});
     expect(v.group.getObjectByName('pier-target-marker')!.visible).toBe(true);
-    v.update({target:b,mooring:b,boatY:4,hidden:true,water:4});
+    v.update({target:b,mooring:b,boat,hidden:true,water:4});
     expect(v.group.getObjectByName('pier-target-marker')!.visible).toBe(false);
     expect(v.group.getObjectByName('pier-mooring-rope')!.visible).toBe(true);
     v.dispose();

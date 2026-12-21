@@ -84,3 +84,7 @@ Blender 4.3.2에서 원본 GLB 8종을 각 방향으로 가져와 검수했다. 
 ```sh
 blender -b -t 2 --python tools/art/review_pier_props.py
 ```
+
+## A007 계선주
+
+완성된 A007 고정밀 원본은 별도 제작 키트에 보관하며 밧줄을 포함하지 않는다. 저장소의 `art/masters/mooring_bollard.glb`는 이전 항구 소품 원본이다. 게임용 모델은 `tools/art/mooring_bollard.py`에서 재생성한다. `harbor.py`는 계선주 고정밀 원본을 보존하고 게임용 생성기를 호출한다. 세 거리 단계의 삼각형 수는 664/92/32개이며 게임용 파일은 99,228바이트다. 고리와 겹치지 않도록 고리 높이의 목 반지름을 110mm 이하로 유지한다.

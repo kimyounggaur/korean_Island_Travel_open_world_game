@@ -1596,7 +1596,7 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
   const by = actors.placeBoat(b.x, b.z, b.h, p.boatWaterY, heightAtFn(b.x, b.z), simT, visual);
   mungap?.followBoat();
   hands?.tick();
-  pierVisual?.update({ slack:hands?.slack, target: activePierTarget, mooring: p.mooring?.berth ?? null, boatY: by,
+  pierVisual?.update({ slack:hands?.slack, target: activePierTarget, mooring: p.mooring?.berth ?? null, boat: actors.boat,
     hidden: !started || p.uiLock || p.missedOpen || !!photo?.isOpen, water: lv });
   actors.setPersonVisible(p.mode === 'walk' && !rest?.active);
   const py = actors.placePerson(p.pl.x, p.pl.z, p.plAngle, lv, p.walkSupport.kind === 'ground' ? surfaceAt(p.pl.x, p.pl.z) : p.walkSupport.y);
@@ -2279,7 +2279,7 @@ async function init(): Promise<void> {
       ijak?.render(cam, 0, clock.hourOfDay(), actors.calm, sea.U.uLight.value);
       deokjeok?.render(0);
       soijak?.render(cam,0,clock.hourOfDay(),actors.calm,sea.U.uLight.value);
-      pierVisual?.update({ slack:hands?.slack, target: null, mooring: pl.mooring?.berth ?? null, boatY: actors.boat.position.y, hidden: true, water: pl.lv });
+      pierVisual?.update({ slack:hands?.slack, target: null, mooring: pl.mooring?.berth ?? null, boat: actors.boat, hidden: true, water: pl.lv });
       return sea.capture(cam);
     },
     journal: jr,

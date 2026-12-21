@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { BoatFormPose, MovingModel, WalkerAnimation, type ModelId } from './model-library';
 import { DRAFT } from '../play/boat';
+import { BoatMooringCleats } from './boat-cleats';
 
 /**
  * 놀이에 쓰는 물건 모양: 배, 서 있는 사람, 관측 표시(부표·말뚝).
@@ -56,6 +57,7 @@ export class Actors {
   readonly boat = new THREE.Group();
   readonly person = new THREE.Group();
   private readonly models: MovingModel[] = [];
+  private readonly mooringCleats = new BoatMooringCleats();
   private boatForm?: BoatFormPose;
   private boatProgress = 0;
   private fallback?: { cab: THREE.Mesh; mast: THREE.Mesh; flag: THREE.Mesh };
@@ -93,6 +95,7 @@ export class Actors {
     flag.position.set(0.46, 3.5, 0.7);
     flag.rotation.y = Math.PI / 2;
     this.boat.add(hull, cab, mast, flag);
+    this.mooringCleats.install(this.boat);
     this.fallback = { cab, mast, flag };
     // 사람
     const body = new THREE.Mesh(this.own(new THREE.CapsuleGeometry(0.3, 0.9, 4, 10)), m.person);
@@ -146,6 +149,7 @@ export class Actors {
       this.boatForm?.dispose();
       this.boatForm = undefined;
       install(this.boat, model.scene, 34, 127);
+      this.mooringCleats.install(this.boat, model.scene);
       this.fallback = undefined;
       const clip = model.animations.find(c => c.name === 'Transform' && Math.abs(c.duration - 2.6) < .001 && c.tracks.length > 0);
       if (clip) {
@@ -263,6 +267,7 @@ export class Actors {
   }
 
   dispose(): void {
+    this.mooringCleats.dispose();
     this.boatForm?.dispose();
     this.walker?.dispose();
     for (const d of this.disposables) d.dispose();
