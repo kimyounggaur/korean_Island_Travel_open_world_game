@@ -255,3 +255,13 @@ describe('덕적군도 통합 선상판 검색', () => {
     expect(searchEntries(seen,'빈 의자','journal').map(r=>r.id)).toEqual(['mungap-bench-reply']);
   });
 });
+
+it('통합판 육상 도움말은 검증된 게임 창작 동선이 열릴 때에만 안내한다',()=>{
+  const index=(flags:{landDeokjeok?:boolean;landSoya?:boolean;landMungap?:boolean})=>buildSearchIndex(registry,chart,islands,null,[],null,[],[],{enabled:true,archipelago:{enabled:true,...flags}});
+  const open=index({landDeokjeok:true,landSoya:true,landMungap:true});
+  const closed=index({});
+  for(const [section,phrase] of [['arch-harbor','도윤 공방'],['arch-shore','별빛 관측 장소'],['arch-pot','문갑도 창작 잔교']]){
+    expect(open.some(e=>e.section===section&&e.text.includes(phrase))).toBe(true);
+    expect(closed.some(e=>e.section===section&&e.text.includes(phrase))).toBe(false);
+  }
+});

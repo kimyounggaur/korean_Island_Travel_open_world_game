@@ -10,6 +10,7 @@ import { equal, type ArchipelagoRead,type ArchipelagoMemory,type ArchipelagoOper
 import { inkRef,shoreRef,potRef,replyRef,motifsForTarget,patternForTarget,patternForGift,patternForMotifs } from '../archipelago/references';
 import { displayReference } from '../soya/book';
 import { MUNGAP_PANEL_T as T } from './texts';
+import { MUNGAP_LAND_T, fixedLandGiftSlot, type MungapPanelPlace } from '../mungap/land-copy';
 import './mungap.css';
 
 /** The caller owns the physical stop/water gate and journal transaction. This dialog never moves the boat. */
@@ -22,6 +23,7 @@ export interface MungapPanelOptions {
   previewGround?: (x: number, z: number) => number;
   getWater?: () => number;
   persistent?: boolean;
+  walkableVillage?: boolean;
 }
 type BoatSlot = Extract<GiftSlot, 'fork' | 'bench'>;
 type Step = 'loading' | 'welcome' | 'shape' | 'glaze' | 'motif' | 'plant' | 'water' | 'growth' | 'save' | 'kept' | 'village' | 'confirm' | 'closeConfirm' | 'decorate';
@@ -211,6 +213,7 @@ export class MungapPanel {
   private villageBack:Step='welcome';
   private closeBack:Step='welcome';
   private selectedSlot:BoatSlot='fork';
+  private place:MungapPanelPlace='aboard';
   private villageMode:PreviewState='live';
   private dirty=false;
   private busy=false;
@@ -244,8 +247,10 @@ export class MungapPanel {
     this.dialog.addEventListener('keyup',e=>e.stopPropagation());
   }
   get isOpen():boolean{return this.active;}
-  async open(trigger?:HTMLElement):Promise<void> {
+  async open(trigger?:HTMLElement,place:MungapPanelPlace='aboard'):Promise<void> {
     if(this.active)return;
+    this.place=place;
+    this.heading.textContent=place==='aboard'?T.title:place==='workshop'?MUNGAP_LAND_T.workshop:place==='fork'?MUNGAP_LAND_T.fork:MUNGAP_LAND_T.bench;
     this.active=true;this.opener=trigger??(document.activeElement instanceof HTMLElement?document.activeElement:null);this.resetDraft();this.step='loading';this.memory=null;this.archRead=undefined;this.warning='';this.conflict=false;this.fallbackPot=false;this.fallbackVillage=false;this.pause=false;
     this.dialog.showModal();this.render();this.closeButton.focus({preventScroll:true});await this.refresh();
   }
@@ -255,8 +260,12 @@ export class MungapPanel {
       const was=this.memory,previous=this.archRead?.memory,priorOwners=this.archRead?.owners;this.memory=result.memory;this.writable=result.writable;this.archRead=result.archipelago;
       const current=this.archRead?.memory;
       const archChanged=previous&&current&&(previous.generation!==current.generation||previous.epoch!==current.epoch||previous.version!==current.version||priorOwners?.soya.epoch!==this.archRead?.owners.soya.epoch||priorOwners?.soya.version!==this.archRead?.owners.soya.version);
-      if(this.step==='loading')this.step=this.memory.firstWorkDone?'kept':'welcome';
-      if(was&&this.dirty&&(was.generation!==this.memory.generation||was.epoch!==this.memory.epoch||previous&&current&&(previous.generation!==current.generation||previous.epoch!==current.epoch))){this.resetDraft();this.step=this.memory.firstWorkDone?'kept':'welcome';this.warning=T.resetDraftConflict;this.conflict=false;}
+      if(this.step==='loading'){
+        this.step=this.memory.firstWorkDone?'kept':'welcome';
+        const fixed=fixedLandGiftSlot(this.place);
+        if(fixed){this.villageBack=this.step;this.selectedSlot=fixed;this.villageMode='live';this.step='village';}
+      }
+      if(was&&this.dirty&&(was.generation!==this.memory.generation||was.epoch!==this.memory.epoch||previous&&current&&(previous.generation!==current.generation||previous.epoch!==current.epoch))){this.resetDraft();this.step=fixedLandGiftSlot(this.place)?'village':this.memory.firstWorkDone?'kept':'welcome';this.warning=T.resetDraftConflict;this.conflict=false;}
       else if(was&&(this.dirty||this.step==='confirm')&&(was.version!==this.memory.version||archChanged)){this.warning=T.draftConflict;this.conflict=true;this.pending=null;this.decorationId=undefined;}
       else if(!this.dirty&&this.step==='welcome'&&this.memory.firstWorkDone)this.step='kept';
       this.render();
@@ -285,7 +294,7 @@ export class MungapPanel {
     if(this.step==='closeConfirm'){this.navigate(this.closeBack);return;}
     if(this.step==='decorate'){this.resetDraft();this.navigate('kept');return;}
     if(this.step==='confirm'){this.navigate('village');return;}
-    if(this.step==='village'){this.navigate(this.villageBack);return;}
+    if(this.step==='village'){if(fixedLandGiftSlot(this.place))this.close();else this.navigate(this.villageBack);return;}
     const prev:Partial<Record<Step,Step>>={shape:'welcome',glaze:'shape',motif:'glaze',plant:'motif',water:'plant',growth:'water',save:'water'};
     const back=prev[this.step];if(back){if(this.step==='growth'||this.step==='save'){this.watered=false;this.growthMs=0;this.growth=3;}if(back==='welcome'){const restoring=this.restoring;this.resetDraft();this.navigate(restoring?'kept':'welcome');return;}this.navigate(back);return;}
     this.close();
@@ -381,7 +390,7 @@ export class MungapPanel {
     this.preview.hidden=false;
     if(this.viewVillage()) {
       this.potPreview?.dispose();this.potPreview=null;
-      if(!this.villagePreview&&!this.fallbackVillage){this.preview.replaceChildren();try{this.villagePreview=new MungapPreview(this.preview,{ground:this.options.previewGround,water:this.options.getWater?.()});}catch{this.fallbackVillage=true;}}
+      if(!this.villagePreview&&!this.fallbackVillage){this.preview.replaceChildren();try{this.villagePreview=new MungapPreview(this.preview,{ground:this.options.previewGround,water:this.options.getWater?.(),walkable:this.options.walkableVillage});}catch{this.fallbackVillage=true;}}
       const mode=this.step==='confirm'?'proposal':this.villageMode;
       if(this.villagePreview){try{this.villagePreview.update(this.visualMemory(),mode,this.selectedSlot);}catch{this.villagePreview.dispose();this.villagePreview=null;this.fallbackVillage=true;}}
       if(!this.villagePreview)this.preview.replaceChildren(villageIllustration(this.memory,mode==='proposal'?'gift':mode,this.selectedSlot));
@@ -405,7 +414,7 @@ export class MungapPanel {
       this.tools.append(button('rotate',T.rotate,()=>{this.rotation+=Math.PI/12;this.potPreview?.setRotation(this.rotation);},'mg-btn mg-small'));
       if(this.options.archipelago)this.tools.append(button('rotate-reset',DJ_ARCH_T.mungapPanel19,()=>{this.rotation=0;this.potPreview?.setRotation(0);},'mg-btn mg-small'));
     }
-    this.caption.textContent=(this.memory.firstWorkDone&&!this.boatPot&&!this.dirty?DJ_ARCH_T.mungapPanel20:'')+(this.potPreview?T.potCaption:T.potFallbackCaption);
+    this.caption.textContent=(this.memory.firstWorkDone&&!this.boatPot&&!this.dirty?DJ_ARCH_T.mungapPanel20:'')+(this.potPreview?(this.place==='aboard'?T.potCaption:MUNGAP_LAND_T.potCaption):T.potFallbackCaption);
   }
   private drawChoice(id:string,label:string,selected:boolean,choose:()=>void,mark?:string,swatch?:string):HTMLButtonElement {
     const b=button(id,'',choose,'mg-btn mg-choice');b.setAttribute('aria-pressed',String(selected));
@@ -430,7 +439,7 @@ export class MungapPanel {
   private render():void {
     const focused=document.activeElement instanceof HTMLElement&&this.dialog.contains(document.activeElement)?document.activeElement.dataset.mgAction:undefined;
     this.controls.replaceChildren();this.footer.replaceChildren();this.closeButton.disabled=this.busy;
-    this.headerStatus.textContent=this.busy?T.saving:this.options.persistent===false?T.temporary:!this.writable&&this.memory?T.readOnly:this.memory?.firstWorkDone?T.hasWork:T.aboard;
+    this.headerStatus.textContent=this.busy?T.saving:this.options.persistent===false?T.temporary:!this.writable&&this.memory?T.readOnly:this.memory?.firstWorkDone?T.hasWork:this.place==='aboard'?T.aboard:MUNGAP_LAND_T.status;
     this.updatePreview();
     if(this.warning){const n=el('p','mg-error',this.warning);n.setAttribute('role','alert');this.controls.append(n);}
     if(this.memory&&!this.writable){this.controls.append(el('p','mg-note',T.readOnlyHint),button('read-again',T.reread,()=>void this.refresh()));}
@@ -443,7 +452,7 @@ export class MungapPanel {
     switch(this.step){
       case 'loading':this.headingText(T.loading);if(this.warning)this.primary('read-again',T.retry,()=>void this.refresh());break;
       case 'welcome':
-        this.headingText(T.welcome,T.welcomeBody);this.controls.append(el('p','mg-note',T.flowerNote));
+        this.headingText(T.welcome,this.place==='aboard'?T.welcomeBody:MUNGAP_LAND_T.welcome);this.controls.append(el('p','mg-note',T.flowerNote));
         this.secondary('look',T.look,()=>this.showVillage('welcome'));this.primary('start',T.firstWork,()=>{this.resetDraft();this.dirty=true;this.navigate('shape');}).disabled=!this.writable;break;
       case 'shape':
         this.headingText(T.chooseShape,T.shapeBody);this.optionsGrid(...(['round','square'] as const).map(f=>this.drawChoice(f,f==='round'?T.round:T.square,this.form===f,()=>{this.form=f;this.pending=null;this.selectedAction(f);},f==='round'?'○':'□')));this.secondary('back',T.back,()=>this.escape());this.primary('next-glaze',T.chooseGlaze,()=>this.navigate('glaze'));break;
@@ -470,7 +479,7 @@ export class MungapPanel {
         if(this.boatPot&&this.archRead&&this.options.archipelago){
           this.controls.append(button('decorate',DJ_ARCH_T.mungapPanel23,()=>this.beginDecoration()));
           (this.controls.lastElementChild as HTMLButtonElement).disabled=!this.archRead.writable||!this.writable;
-          if(this.options.archipelago.onCabin)this.controls.append(button('cabin',DJ_ARCH_T.mungapPanel24,()=>{this.finishClose();this.options.archipelago?.onCabin?.();}));
+          if(this.options.archipelago.onCabin&&this.place==='aboard')this.controls.append(button('cabin',DJ_ARCH_T.mungapPanel24,()=>{this.finishClose();this.options.archipelago?.onCabin?.();}));
         } else if(this.options.archipelago&&!this.boatPot&&this.memory){
           const stored=this.memory.pots.filter(p=>p.location==='storage'&&['round','square'].includes(p.design.form));
           for(const [i,p] of stored.entries()){
@@ -503,15 +512,17 @@ export class MungapPanel {
 
       case 'village': {
         const state=boatGiftState(this.memory!,this.selectedSlot);const p=slots[this.selectedSlot];
-        this.headingText(T.villageTitle,T.villageBody);const grid=el('div','mg-options mg-wide');grid.append(this.placeChoice('fork'),this.placeChoice('bench'));this.controls.append(grid);
+        const fixed=fixedLandGiftSlot(this.place);
+        this.headingText(fixed?p.label:T.villageTitle,fixed?MUNGAP_LAND_T.slotBody:T.villageBody);
+        const grid=el('div','mg-options mg-wide');if(fixed)grid.append(this.placeChoice(fixed));else grid.append(this.placeChoice('fork'),this.placeChoice('bench'));this.controls.append(grid);
         if(state==='replied'||state==='seen'){this.controls.append(el('p','mg-note',`${p.person} “${p.message}”`));}
         else if(state==='sent'||state==='away')this.controls.append(el('p','mg-note',T.occupied));
-        this.secondary('back',T.return,()=>this.navigate(this.villageBack));
+        this.secondary('back',T.return,()=>{if(fixedLandGiftSlot(this.place))this.close();else this.navigate(this.villageBack);});
         if(state==='replied')this.primary('inspect',T.inspect,()=>void this.inspect()).disabled=!this.writable||this.busy||this.conflict||this.villageMode==='base';
         else if((state==='empty'||state==='seen')&&this.boatPlant?.availableBudId&&this.boatPot)this.primary('choose-slot',state==='seen'?T.replace:T.share,()=>this.navigate('confirm')).disabled=!this.writable||this.busy||this.conflict||this.villageMode==='base';
         else this.primary('return-boat',T.later,()=>this.close());break;}
       case 'confirm': {
-        const p=slots[this.selectedSlot];this.headingText(T.shareTitle(p.label),T.shareBody(p.person));this.controls.append(this.compare());this.secondary('different',T.different,()=>this.navigate('village'));this.primary('send',T.send,()=>void this.send()).disabled=!this.writable||this.busy||this.conflict;break;}
+        const p=slots[this.selectedSlot];this.headingText(T.shareTitle(p.label),T.shareBody(p.person));this.controls.append(this.compare());this.secondary('different',fixedLandGiftSlot(this.place)?T.back:T.different,()=>this.navigate('village'));this.primary('send',T.send,()=>void this.send()).disabled=!this.writable||this.busy||this.conflict;break;}
       case 'closeConfirm':this.headingText(T.unsaved,T.unsavedBody);this.secondary('stay',T.stay,()=>this.navigate(this.closeBack));this.primary('discard',T.discard,()=>this.finishClose());break;
     }
     if(this.busy)for(const b of this.dialog.querySelectorAll<HTMLButtonElement|HTMLSelectElement>('button,select'))b.disabled=true;
@@ -565,7 +576,7 @@ export class MungapPanel {
       this.archRead=result.archipelago??this.archRead;
       this.busy=false;this.writable=result.writable;
       if(result.ok){this.memory=result.memory;this.pending=null;onSuccess();return;}
-      if(result.reason==='conflict'){this.conflict=true;this.warning=T.conflict;if(result.memory.generation!==expected.generation||result.memory.epoch!==expected.epoch){this.resetDraft();this.step=result.memory.firstWorkDone?'kept':'welcome';this.warning=T.resetConflict;this.conflict=false;}this.memory=result.memory;this.pending=null;}
+      if(result.reason==='conflict'){this.conflict=true;this.warning=T.conflict;if(result.memory.generation!==expected.generation||result.memory.epoch!==expected.epoch){this.resetDraft();this.step=fixedLandGiftSlot(this.place)?'village':result.memory.firstWorkDone?'kept':'welcome';this.warning=T.resetConflict;this.conflict=false;}this.memory=result.memory;this.pending=null;}
       else{this.memory=result.memory;this.pending=null;this.warning=result.reason==='occupied'?T.occupied:result.reason==='limit'?T.limit:result.reason==='readOnly'?T.readOnlyFailure:T.invalidFailure;}
       this.render();
     }catch{if(!this.active||token!==this.token)return;this.busy=false;this.warning=T.storageFailure;this.render();}

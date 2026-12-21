@@ -68,7 +68,7 @@ function drawingPicture(points:readonly(number|null)[],kind:'ink'|'shore',baseli
   if(has)view.append(svg('path',{d:path,fill:'none',stroke:kind==='ink'?'#2d3934':'#2d625a','stroke-width':3,'stroke-linejoin':'round','stroke-linecap':'round'}));
   return view;
 }
-function piece(read:ArchipelagoRead,ref:SourceRef):HTMLElement|SVGSVGElement {
+export function piece(read:ArchipelagoRead,ref:SourceRef):HTMLElement|SVGSVGElement {
   const found=resolveSource(read,ref);
   if(!found)return el('p','',DJ_ARCH_T.cabin22);
   switch(found.kind){

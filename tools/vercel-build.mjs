@@ -5,7 +5,7 @@ const productionFeatures = [
   'VITE_SEAMARK', 'VITE_SEAMANSHIP', 'VITE_HAND_MOORING',
   'VITE_JOURNAL_TABS', 'VITE_LOOP1_BOARD', 'VITE_LOOP1_TIDES', 'VITE_LOOP1_REST', 'VITE_LOOP1_REWIND',
   'VITE_VILLAGE_ASKS', 'VITE_VILLAGE_LOOK', 'VITE_VILLAGE_BOOK', 'VITE_VILLAGE_CHAIN', 'VITE_VILLAGE_TUNES',
-  'VITE_DJ_ARCHIPELAGO',
+  'VITE_DJ_ARCHIPELAGO', 'VITE_DJ_LAND',
 ];
 
 // Offer the approved village, sailing and archipelago features in production. Explicit project

@@ -1,7 +1,9 @@
-import { SOYA_T_TEXT } from '../ui/texts';
+import { SOYA_T_TEXT, SOYA_LAND_T as T } from '../ui/texts';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { SoyaLayout, SoyaPoint } from './layout';
+import { restoreCamp, translatedCampGround, STAR_CARDS, STAR_IDS, starLighting } from './life';
+import type { CampMemory, CampItem } from './book';
 import { type SoyaGround, type SoyaEcology, type Bird, type Track, type Subject, type Creature } from './ecology';
 
 const C={wood:0x98765b,beam:0x634832,cream:0xfff5da,sky:0x81c9d8,ink:0x183e44,green:0x547565,teal:0x57928b,gray:0x8c958b,sand:0xd8bd8a};
@@ -106,6 +108,9 @@ export class SoyaScene {
   private boardSheets:THREE.Mesh[]=[];
   private boardMat:THREE.MeshStandardMaterial|null=null;
   private boardTexture:THREE.Texture|null=null;
+  private sky:THREE.Points|null=null;
+  private campMesh:THREE.Mesh|null=null;
+  private campKey='';
   private readonly staticBatch=new SoyaBatch();
   private readonly pathBatch=new SoyaBatch();
   private readonly pineBatch=new SoyaBatch();
@@ -117,6 +122,7 @@ export class SoyaScene {
     this.buildFacilities();
     this.bird=this.makeBird('shorebird');this.root.add(this.bird.root);
     this.buildResidents();
+    this.buildNightSky();
     // Flush static facility/path/pine/flag batches into minimal draw calls.
     const staticMesh=this.staticBatch.finish(this.opaqueMat,'sy-static');
     this.geos.add(staticMesh.geometry);this.staticThings.add(staticMesh);
@@ -136,11 +142,25 @@ export class SoyaScene {
       transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,
       uniforms:{uColor:{value:new THREE.Color(0x816c59)}},
       vertexShader:`attribute float aAlpha;varying float vAlpha;void main(){vAlpha=aAlpha;gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.0);}`,
-      fragmentShader:`uniform vec3 uColor;varying float vAlpha;void main(){gl_FragColor=vec4(uColor,vAlpha);#include <colorspace_fragment>}`,
+      fragmentShader:`uniform vec3 uColor;varying float vAlpha;void main(){gl_FragColor=vec4(uColor,vAlpha);
+#include <colorspace_fragment>
+}`,
     });
     this.trackMesh=new THREE.InstancedMesh(trackGeo,this.trackMat,MAX_TRACKS);
     this.trackMesh.name='sy-tracks';this.trackMesh.count=0;this.trackMesh.visible=false;this.trackMesh.frustumCulled=false;
     this.root.add(this.trackMesh);
+  }
+  /** Original fictional patterns visible above the game lookout after dark.
+   * They are deliberately not identified as astronomical constellations. */
+  private buildNightSky():void{
+    const c=this.layout.gameOnlyExtensions?this.layout.points.S:undefined;if(!c)return;
+    const xyz:number[]=[];
+    STAR_IDS.forEach((id,i)=>STAR_CARDS[id].points.forEach(([x,y])=>{
+      xyz.push(c.x+(i-1)*17+(x-.5)*13,c.y+9+(1-y)*12,c.z+29);
+    }));
+    const g=new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(xyz,3));
+    const m=new THREE.PointsMaterial({color:0xffecca,size:.22,sizeAttenuation:true,depthWrite:false,transparent:true,opacity:0});
+    this.geos.add(g);this.sky=new THREE.Points(g,m);this.sky.name='sy-fictional-night-sky';this.sky.visible=false;this.root.add(this.sky);
   }
   private material(color:number):THREE.MeshStandardMaterial{
     let m=this.mat.get(color);
@@ -164,7 +184,7 @@ export class SoyaScene {
   /** Terrain-conforming surfaces merged into one DoubleSide vertex-colored mesh. */
   private buildPaths():void{
     const pos:number[]=[],col:number[]=[];
-    for(const route of this.layout.routes){
+    for(const route of [...this.layout.routes,...(this.layout.tidalSpur?[{...this.layout.tidalSpur,surface:"sand" as const}]:[])]){
       const colorHex=route.surface==='wood'?0xb69a72:route.surface==='trail'?0xa8a387:route.surface==='sand'?0xd8c5a0:0xb4b8aa;
       const c=new THREE.Color(colorHex);
       for(let k=1;k<route.points.length;k++){
@@ -279,7 +299,15 @@ export class SoyaScene {
     if(p.A){const a=this.placeFrame(p.A.x+1.7,p.A.z);if(a){this.sign(a,SOYA_T_TEXT.scene_007);for(let j=0;j<3;j++)this.staticBatch.sphere(.08,.02,.08,-.5+j*.32,0,-.4,0x988064,8,a);}}
     if(p.W){const w=this.placeFrame(p.W.x+2.4,p.W.z);if(w){this.sign(w,SOYA_T_TEXT.scene_008);for(let i=0;i<3;i++){const tree=this.placeFrame(p.W.x+3.5+i*1.9,p.W.z+1.8+i*.8);if(tree)this.pine(tree,2.9+i*.25);}}}
     if(p.K){const k=this.placeFrame(p.K.x+2.4,p.K.z);if(k){this.sign(k,SOYA_T_TEXT.scene_009);this.bench(k,0,-1.1);}}
-    if(p.C){const c=this.placeFrame(p.C.x+3.2,p.C.z);if(c)this.sign(c,SOYA_T_TEXT.scene_010);}
+    if(p.C){const c=this.placeFrame(p.C.x+3.2,p.C.z+(this.layout.gameOnlyExtensions?3.2:0));if(c)this.sign(c,SOYA_T_TEXT.scene_010);}
+    if(this.layout.tidalSpur){
+      const a=this.layout.points.D,b=this.layout.tidalSpur.points.at(-1)!;
+      const sign=this.placeFrame(a.x-2,a.z+2);
+      if(sign)this.sign(sign,T.tidalSign);
+      const f=makeFrame(b.x,b.y,b.z);
+      this.staticBatch.box(.10,.85,.10,0,.425,0,C.beam,f);
+      this.staticBatch.box(.42,.20,.055,0,.72,0,0xe3b45b,f);
+    }
     if(p.S){const s=this.placeFrame(p.S.x+2.2,p.S.z);if(s){this.sign(s,SOYA_T_TEXT.scene_011);this.staticBatch.beam([-.5,0,.3],[0,.9,0],.028,C.ink,s);this.staticBatch.beam([.5,0,.3],[0,.9,0],.028,C.ink,s);this.staticBatch.beam([0,0,-.4],[0,.9,0],.028,C.ink,s);}}
   }
   private makeBird(subject:'shorebird'|'gull'|'heron'):BirdRig{
@@ -447,7 +475,7 @@ export class SoyaScene {
     const specs:[string,SoyaPoint|undefined,number][]=[['haneul',p.L,0x579b93],['iseul',p.W,0x769456],['sandeul',p.C,0x89a8ac],['byeolha',p.S,0x355a70]];
     for(const [id,point,color] of specs){
       if(!point)continue;
-      const pos=this.validNear(point,1.9);if(!pos)continue;
+      const pos=this.validNear(point,id==='sandeul'&&this.layout.gameOnlyExtensions?4.5:1.9);if(!pos)continue;
       const root=new THREE.Group(),head=this.group(root,0,1.38,0);
       const bodyBatch=new SoyaBatch();
       bodyBatch.sphere(.24,.34,.14,0,.96,0,color);
@@ -473,7 +501,7 @@ export class SoyaScene {
     }
     const cat=this.placeFrame(p.L.x+1.7,p.L.z-2.85);
     if(cat){cat.elements[13]+=.04;this.pet(cat,true);}
-    if(p.C){const dog=this.placeFrame(p.C.x+2.1,p.C.z+.9);if(dog)this.pet(dog,false);}
+    if(p.C){const dog=this.placeFrame(p.C.x+2.1,p.C.z+(this.layout.gameOnlyExtensions?5:.9));if(dog)this.pet(dog,false);}
   }
   private pet(frame:THREE.Matrix4,cat:boolean):void{
     const b=this.staticBatch;
@@ -521,6 +549,64 @@ export class SoyaScene {
       r.arms[0].rotation.x=swing;r.arms[1].rotation.x=-swing;r.head.rotation.y=reduced?0:Math.sin(this.time*.8)*.04;
     }
   }
+  /** Update only confirmed saved camp placement. The ground transform is the
+   * same one used when validating the editor's footprint. */
+  setCamp(memory:CampMemory):void{
+    const center=this.layout.gameOnlyExtensions?this.layout.points.C:undefined;
+    if(!center||!this.layout.radii.C)return;
+    const key=JSON.stringify(memory.items);if(this.campKey===key)return;this.campKey=key;
+    if(this.campMesh){this.campMesh.removeFromParent();this.campMesh.geometry.dispose();this.campMesh=null;}
+    const {placed}=restoreCamp(memory,translatedCampGround(this.ground,center));
+    if(!placed.length)return;
+    const batch=new SoyaBatch(),floor=placed.filter((i):i is Extract<CampItem,{kind:'floor'}>=>i.kind==='floor');
+    const frames=new Map<string,THREE.Matrix4>();
+    for(const item of floor){
+      const x=center.x+item.u4/4,z=center.z+item.v4/4,y=this.ground(x,z);
+      const f=makeFrame(x,y,z,-item.turn*Math.PI/12);frames.set(item.id,f);
+      if(item.id==='tent'){
+        batch.box(2.37,.095,1.55,0,.047,0,0x746b58,f);
+        const roof=new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute([
+          -1.18,.10,-.75, 0,1.36,-.75, -1.18,.10,.75,
+          -1.18,.10,.75, 0,1.36,-.75, 0,1.36,.75,
+          0,1.36,-.75, 1.18,.10,-.75, 0,1.36,.75,
+          0,1.36,.75, 1.18,.10,-.75, 1.18,.10,.75,
+          -1.18,.10,-.75, 1.18,.10,-.75,0,1.36,-.75,
+        ],3));roof.computeVertexNormals();
+        batch.put(roof,0x91a981,f);batch.beam([-1.17,.1,.74],[0,1.36,.74],.024,C.beam,f);
+        batch.beam([1.17,.1,.74],[0,1.36,.74],.024,C.beam,f);
+        batch.box(.72,.05,.54,0,.125,.43,0xd6bd94,f);
+      }else if(item.id==='chair'){
+        for(const x of [-.28,.28])for(const z of [-.27,.27])batch.beam([x,0,z],[x,.42,z*.7],.023,C.beam,f);
+        batch.box(.59,.055,.56,0,.44,0,C.sky,f);
+        batch.box(.56,.46,.055,0,.70,-.27,0x81b9b7,f,-.10);
+      }else if(item.id==='mat'){
+        batch.box(1.39,.035,1.79,0,.032,0,0xd9ad73,f);
+        for(let i=-2;i<=2;i++)batch.box(.055,.012,1.76,i*.24,.052,0,C.cream,f);
+      }else{
+        for(const x of [-.39,.39])for(const z of [-.25,.25])batch.box(.065,.55,.065,x,.275,z,C.beam,f);
+        batch.box(.91,.08,.63,0,.58,0,C.wood,f);
+      }
+    }
+    const table=frames.get('table');
+    if(table){
+      if(placed.some(i=>i.id==='lantern')){batch.cone(.12,.14,.08,-.25,.67,0,C.beam,8,table);batch.cone(.095,.095,.23,-.25,.825,0,0xffd787,8,table);batch.cone(.04,.13,.09,-.25,.98,0,C.beam,8,table);}
+      if(placed.some(i=>i.id==='radio')){batch.box(.29,.19,.19,.25,.715,0,0x536a6d,table);batch.box(.18,.10,.02,.22,.72,.104,C.cream,table);batch.beam([.37,.8,0],[.43,1.05,0],.009,C.ink,table);}
+    }
+    const tent=frames.get('tent');
+    if(tent&&placed.some(i=>i.id==='binoculars'&&i.mount==='tent')){
+      for(const x of [-.045,.045])batch.cone(.035,.045,.12,x,.18,.58,C.ink,8,tent,Math.PI/2);
+    }
+    if(this.layout.points.S){
+      const star=this.layout.points.S,t=placed.find(i=>i.id==='telescope'&&i.kind==='fixed');
+      if(t&&t.kind==='fixed'){
+        const f=makeFrame(star.x,star.y,star.z+1.8,-t.turn*Math.PI/12);
+        for(const x of [-.30,.30])batch.beam([x,.04,0],[0,1.02,0],.028,C.beam,f);
+        batch.beam([0,.04,.38],[0,1.02,0],.028,C.beam,f);batch.cone(.105,.12,.76,0,1.18,0,C.sky,12,f,Math.PI/3);
+      }
+    }
+    // The tent's two-sided cloth and all equipment use one vertex-coloured draw.
+    this.campMesh=batch.finish(this.pathMat,'sy-confirmed-camp');this.root.add(this.campMesh);
+  }
   /** Same displayed artifact on both physical boards using one shared material. */
   setBoard(texture:THREE.Texture|null):void{
     this.boardTexture=texture;
@@ -553,6 +639,7 @@ export class SoyaScene {
   get exhibitionTexture():THREE.Texture|null{return this.boardTexture;}
   update(ecology:SoyaEcology,hour:number,reducedMotion=false,dt=0,season='summer'):void{
     this.time+=Math.min(.25,Math.max(0,dt));
+    if(this.sky){const light=starLighting(hour);this.sky.visible=light.brightness>.001;(this.sky.material as THREE.PointsMaterial).opacity=light.brightness;}
     this.poseBird(this.bird,ecology.bird,ecology.tracks,reducedMotion);
     this.aliveIds.clear();
     for(const c of ecology.life){
@@ -571,6 +658,8 @@ export class SoyaScene {
   }
   dispose():void{
     this.root.removeFromParent();
+    this.campMesh?.geometry.dispose();this.campMesh=null;
+    if(this.sky){(this.sky.material as THREE.Material).dispose();this.sky=null;}
     this.staticBatch.dispose();this.pathBatch.dispose();this.pineBatch.dispose();
     const all=new Set<THREE.Material>([this.opaqueMat,this.pathMat,this.trackMat]);
     if(this.boardMat)all.add(this.boardMat);

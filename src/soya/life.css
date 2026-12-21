@@ -25,3 +25,5 @@
 .sy-star-dot:focus-visible{outline:3px solid #e78046;outline-offset:0}
 .sy-star-graph.sky .sy-star-dot::before{background:#254b62}
 @media(max-width:360px){.sy-star-graph{min-height:182px}.sy-life-options,.sy-life-actions{gap:4px}.sy-life-btn{padding:5px 8px}}
+.sy-camp-preview{width:100%;max-width:340px;aspect-ratio:1;display:block;margin:auto;border-radius:12px;background:#b6c7aa}
+.sy-camp-panel .sy-life-btn{font-size:.94em}

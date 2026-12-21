@@ -92,6 +92,8 @@ export interface PlayConfig {
   pier?: PierAccess;
   /** Reviewed geometry only; independent of pier lists. */
   bridge?: BridgeSafety | null;
+  /** Reject waiting while an exposed temporary path must retain its return window. */
+  blockWalkSkip?: (x:number,z:number)=>boolean;
   stamps: StampBook;
   events: PlayEvents;
 }
@@ -1044,6 +1046,7 @@ export class PlaySession {
       return true;
     }
     const { model, clock, events } = this.cfg;
+    if(this.cfg.blockWalkSkip?.(this.pl.x,this.pl.z)){events.toast(WALK_MSG.skipBlocked,4);return false;}
     if (!skipBlocked(model, clock.t, to, this.walkSupport.y)) return true;
     events.toast(WALK_MSG.skipBlocked, 4);
     return false;

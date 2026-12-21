@@ -96,5 +96,6 @@ export class IslandBicycle {
     if(!b?.mounted||b.speed>.10||!this.route.canMount(b.x,b.z))return null;
     b.mounted=false;b.safeFoot={x:b.x,z:b.z};return {...b.safeFoot};
   }
+  cancel():void{if(this.state){this.state.speed=0;this.state.mounted=false;}}
   safeSavePoint():XZ|null{return this.state?{...this.state.safeFoot}:null;}
 }

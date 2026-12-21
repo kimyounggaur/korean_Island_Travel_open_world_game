@@ -1,4 +1,4 @@
-import { SOYA_T_TEXT } from '../ui/texts';
+import { SOYA_T_TEXT, SOYA_LAND_T as T } from '../ui/texts';
 import { SEASONS, SEASON_IDS, STAR_CARDS, STAR_IDS, SeasonSelection, StarDrawing, starLighting, type Season, type StarId, type StarMemory, type StarSource } from './life';
 import './life.css';
 
@@ -47,7 +47,7 @@ export function createStarPanel(options:StarPanelOptions):HTMLElement{
   const paper=button(SOYA_T_TEXT.life_ui_010,()=>{if(busy)return;source='paper';drawing.fallbackToPaper();updateGraph(false);});
   modes.append(paper);
   // Never label a paper-only exercise as a live sky observation. A verified sky caller may opt in.
-  if(skyAllowed){const sky=button(SOYA_T_TEXT.life_ui_011,()=>{if(busy)return;source='sky';const previous=drawing;drawing=new StarDrawing(id,'sky');for(const [a,b] of previous.edges){drawing.selectPoint(a);drawing.selectPoint(b);}drafts.set(id,drawing);updateGraph(false);});modes.append(sky);}
+  if(skyAllowed){root.append(el('p','sy-muted',T.skyNote));const sky=button(T.skyButton,()=>{if(busy)return;source='sky';const previous=drawing;drawing=new StarDrawing(id,'sky');for(const [a,b] of previous.edges){drawing.selectPoint(a);drawing.selectPoint(b);}drafts.set(id,drawing);updateGraph(false);});modes.append(sky);}
   const undo=button(SOYA_T_TEXT.life_ui_012,()=>{if(!busy){drawing.undo();hintEdge=null;updateGraph(false);status.textContent=SOYA_T_TEXT.life_ui_013;}});
   const showHint=button(SOYA_T_TEXT.life_ui_014,()=>{if(!busy){hintEdge=drawing.hint();updateGraph(false);status.textContent=hintEdge?`${hintEdge[0]+1}${SOYA_T_TEXT.life_ui_015}${hintEdge[1]+1}${SOYA_T_TEXT.life_ui_016}`:SOYA_T_TEXT.life_ui_017;}});
   const trace=button(SOYA_T_TEXT.life_ui_018,()=>{if(!busy){drawing.trace();hintEdge=null;updateGraph(false);describeProgress(SOYA_T_TEXT.life_ui_019);}});

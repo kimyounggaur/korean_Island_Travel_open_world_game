@@ -1,3 +1,4 @@
+import { MEOK_COAST_GLSL } from './meok-coast';
 /**
  * 월드 좌표를 공유하는 갯벌·수면과 원경 하늘. 외부 텍스처 없이 같은 지형과 물때를 따른다.
  * uLin은 사진용 sRGB 렌더 타깃에서만 1이다. 화면과 같은 색을 얻기 위해 그때만 선형화한다.
@@ -39,6 +40,7 @@ uniform vec3 uSun,uSunCol,uAmb,uFogC,uSkyZ;
 varying vec3 vW,vN;
 ${NOISE}
 ${OUTF}
+${MEOK_COAST_GLSL}
 void main(){
   vec3 N=normalize(vN), V=normalize(cameraPosition-vW);
   float h=vW.y, ab=h-uWater, fd=length(cameraPosition-vW);
@@ -64,6 +66,17 @@ void main(){
   vec3 cover=mix(scrub,pine,smoothstep(7.,19.,hill))*(1.+.19*grain+.08*dust);
   c=mix(c,cover,smoothstep(2.8,6.,hill));
   c=mix(c,stone,cliff*smoothstep(.25,3.5,hill));
+  // The protected island has dark layered coastal stone; this changes
+  // color only, never the terrain used for the navigation/ink silhouette.
+  float mk=meokCoast(vW.xz);
+  if(mk>.001){
+    float layer=.5+.5*sin(h*2.3+p.y*.12+bank*4.);
+    float fissure=smoothstep(.60,.96,nz(vec2(p.x*.14,h*.39)+bank));
+    vec3 darkRock=mix(vec3(.09,.13,.15),vec3(.27,.30,.29),mottle*.66+layer*.34);
+    darkRock*=1.-.40*fissure;
+    float bare=mix(.78,.35,smoothstep(8.,22.,h))+.22*cliff;
+    c=mix(c,darkRock,mk*clamp(bare,0.,1.)*smoothstep(-4.,1.,h));
+  }
   // 직전 만조의 흔적과 지금 물가의 얕은 물막을 구별한다.
   float line=ab+.23*(bank-.5)+.12*grain+.025*ripple;
   float wet=1.-smoothstep(0.,max(uWet-uWater,.14),line);
@@ -96,6 +109,7 @@ uniform vec3 uSun,uSunCol,uSkyH,uSkyZ,uFogC;
 varying vec3 vW;
 ${NOISE}
 ${OUTF}
+${MEOK_COAST_GLSL}
 void main(){
   vec2 f=clamp((vW.xz+uL*.5)/uL,0.,1.);
   vec2 uv=(f*(uN-1.)+.5)/uN;
@@ -145,6 +159,8 @@ void main(){
     float flecks=mix(.46,froth,nearWave)+.38*a*farWave+.32*swell;
     foam=band*(.27+.73*smoothstep(.06,.69,flecks+.1))+
          lace*smoothstep(.29,.88,flecks+.14*swell)*(.36+.48*pulse);
+    float mk=meokCoast(vW.xz);
+    foam+=mk*(1.-smoothstep(.05,.70,dp))*smoothstep(.20,.63,flecks)*.45;
     foam=clamp(foam,0.,1.);
     col=mix(col,vec3(.97,.99,.93)*uLight,foam);
   }

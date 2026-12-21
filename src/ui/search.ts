@@ -1,4 +1,4 @@
-import { SEARCH_T as T } from './texts';
+import { SEARCH_T as T, DJ_PERSONAL_T } from './texts';
 import { buildSearchIndex, searchEntries, type SearchEntry, type SearchKind, type MungapSearchContext, type VillageSearchFeatures, type TaskSearchEntry, type BookSearchEntry } from '../data/search-index';
 import type { RegistryFile } from '../data/island-registry';
 import type { ChartFile } from '../data/incheon-chart';
@@ -43,6 +43,8 @@ export class UnifiedSearch {
   private kind: Filter = 'all';
   private visible = 30;
   private entries: SearchEntry[] = [];
+  private archRecords: SearchEntry[] = [];
+  private archSerial = 0;
   private opener: HTMLElement | null = null;
   private composing = false;
   private buttons = new Map<Filter, HTMLButtonElement>();
@@ -93,6 +95,7 @@ export class UnifiedSearch {
     if(this.isOpen) return;
     this.beforeOpen();
     this.opener=trigger;
+    this.archRecords=[];
     this.index();
     const hasNeighbors = this.entries.some(entry => entry.kind === 'neighbor');
     this.buttons.get('neighbor')!.hidden = !hasNeighbors;
@@ -104,11 +107,19 @@ export class UnifiedSearch {
     this.render();
     this.input.focus({preventScroll:true});
     this.onChange();
+    void this.refreshPersonal();
+  }
+  private async refreshPersonal(){
+    const serial=++this.archSerial,journal=this.getData().journal;
+    if(!journal||!this.getMungapContext().archipelago?.enabled)return;
+    try{const [read,{personalArchipelagoEntries}]=await Promise.all([journal.loadArchipelago(),import('../archipelago/search-records')]);if(!this.isOpen||serial!==this.archSerial)return;this.archRecords=personalArchipelagoEntries(read);this.index();this.render();}
+    catch{if(this.isOpen&&serial===this.archSerial){this.archRecords=[];this.index();this.render();}}
   }
   private index(): void {
     const data=this.getData();
     this.entries=buildSearchIndex(data.registry,data.chart,data.islands,data.journal,data.spots,data.portal,
       data.piers,data.neighbors,this.getMungapContext(),this.getVillageContext(),this.getVillageFeatures(),this.getBookEntries(),this.getTaskEntries(),data.sailing);
+    if(this.getMungapContext().archipelago?.enabled)this.entries.push(...this.archRecords);
   }
   refreshVillage(): void {
     if (!this.isOpen) return;
@@ -120,6 +131,7 @@ export class UnifiedSearch {
     const opener = this.opener;
     this.opener = null;
     this.composing = false;
+    this.archSerial++;this.archRecords=[];
     this.dialog.close();
     this.onChange();
     if (restoreFocus) opener?.focus({preventScroll:true});
@@ -160,9 +172,26 @@ export class UnifiedSearch {
       const button=node('button','gs-action');
       button.type='button'; button.dataset.kind=entry.kind;button.dataset.id=entry.id;
       const ready=this.canSelect(entry) && (!entry.mungapReply || !!this.onMungapReply) && (!entry.villageHint || !!this.onVillageHint);
-      button.textContent=ready?actionLabel(entry):T.beforeStart;button.disabled=!ready;
+      button.textContent=ready?(entry.archipelagoRef?DJ_PERSONAL_T.view:actionLabel(entry)):T.beforeStart;button.disabled=!ready;
       button.addEventListener('click', () => {
         if (!this.canSelect(entry)) return;
+        if(entry.archipelagoRef){
+          const ref=entry.archipelagoRef;
+          button.disabled=true;
+          void (async()=>{
+            try{
+              const [read,{resolveSource}]=await Promise.all([this.getData().journal?.loadArchipelago(),import('../archipelago/references')]);
+              if(!this.isOpen||!button.isConnected)return;
+              if(!read||!resolveSource(read,ref)){await this.refreshPersonal();return;}
+              const {piece}=await import('../archipelago/cabin');
+              if(!this.isOpen||!button.isConnected)return;
+              card.querySelector('.gs-personal-preview')?.remove();
+              const v=node('div','gs-personal-preview');v.append(piece(read,ref));card.append(v);
+            }catch{if(this.isOpen&&button.isConnected)card.append(node('p','gs-description',DJ_PERSONAL_T.error));}
+            finally{if(button.isConnected)button.disabled=false;}
+          })();
+          return;
+        }
         if (entry.villageHint) {
           const context = this.getVillageContext();
           if (!this.onVillageHint || !context || !revealed(context).has(entry.villageHint)) {

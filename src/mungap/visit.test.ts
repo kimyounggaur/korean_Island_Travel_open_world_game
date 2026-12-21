@@ -43,3 +43,20 @@ describe('Mungap continuous voyage tracking',()=>{
     for(let z=994;z<=1000;z++)expect(tick(tracker,m,z)).toBeNull();
   });
 });
+
+it('integrated fictional pier accepts a direct sea departure and return, while legacy mode does not',()=>{
+  let m=make();
+  const integrated=new MungapVisitTracker(true),legacy=new MungapVisitTracker();
+  const run=(t:MungapVisitTracker,x:number,z:number)=>t.update({x,z,dt:.1,moving:true,eligible:true},m);
+  // From the verified pier tip, move laterally out to sea for two seconds.
+  const events:string[]=[];
+  for(let x=-499;x>=-640;x--){
+    const e=run(integrated,x,1098);if(e)events.push(e);
+    expect(run(legacy,x,1098)).toBeNull();
+  }
+  expect(events).toEqual(['leave']);
+  m=applyMungapOperation(m,m,{id:'land-leave',action:'leave'}).memory;
+  const returns:string[]=[];
+  for(let x=-639;x<=-499;x++){const e=run(integrated,x,1098);if(e)returns.push(e);}
+  expect(returns).toEqual(['return']);
+});

@@ -240,11 +240,12 @@ export class MungapScene {
   private readonly replyGroups:Record<MungapSceneSlot,THREE.Group>={fork:new THREE.Group(),bench:new THREE.Group()};
   private readonly appearance:Partial<Record<MungapSceneSlot,string>>={};
   private readonly decor:THREE.Mesh;
-  constructor(private readonly ground:MungapGround) {
+  constructor(private readonly ground:MungapGround, private readonly walkable=false) {
     this.group.name='mungap-remaster';
     const stage=new Batch(),g=this.ground;
-    const {I,N,P,O,F,B}=MUNGAP_POINTS;
+    const {I,N,P,O,F,B,G,A}=MUNGAP_POINTS;
     for(const [a,b] of [[I,F],[F,N],[N,P],[P,O],[O,B],[B,I]])path(stage,g,a,b,2.4);
+    if(walkable){for(const [a,b] of [[N,G],[G,O]])path(stage,g,a,b,2.4);path(stage,g,G,A,2);}
     // Backdrop only: the fictional spaces are behind the focal features.
     const homes=[[-516,1230,5.8,4.3,2.8,0],[-511,1241,5.2,4.4,2.8,1],[-499,1250,6.3,4.8,3.1,2],[-487,1237,5.1,4.2,2.6,1],[-480,1229,4.8,4.5,2.7,0]];
     for(const [x,z,w,d,h,v] of homes)house(stage,g,x,z,w,d,h,v);
@@ -255,6 +256,26 @@ export class MungapScene {
     for(const [i,[x,z]] of [[-514,1215],[-515,1218],[-514,1221],[-482,1215],[-483,1219],[-484,1223],[-508,1233],[-490,1233]].entries()){
       flowerBed(stage,g,x,z,2.8,.95,i%2?C.cream:C.pink,100+i,5);
       flowerBed(decor,g,x,z,2.8,.95,i%2?C.cream:C.pink,110+i,5);
+    }
+    if(walkable){
+      // Workshop on the east side of the validated route; keep centerlines clear.
+      const x=-482.6,z=1223.1,y=g(x,z);
+      stage.box(x,y+.77,z,2.55,.14,.95,C.wood);
+      for(const dx of [-.94,.94])for(const dz of [-.31,.31])stage.box(x+dx,y+.39,z+dz,.12,.78,.12,C.wood);
+      clayPlanter(stage,x-.82,y+.85,z,.24,.34,C.clay,'round');
+      clayPlanter(stage,x+.03,y+.85,z,.22,.28,C.window,'square');
+      clayPlanter(stage,x+.82,y+.85,z,.22,.31,C.straw,'round');
+      stage.box(x,y+1.45,z+.44,2.5,.10,.30,C.wood);
+      for(const dx of [-1.16,1.16])stage.box(x+dx,y+1.19,z+.45,.10,.56,.10,C.wood);
+      flowerBed(stage,g,-483,1226,1,.8,C.pink,260,4);
+      // Two small raised garden beds outside the G-A centerline; purely observational.
+      for(const gx of [-503,-495]){
+        const gz=1216,gy=g(gx,gz);
+        stage.box(gx,gy+.10,gz,2.6,.22,2.15,C.wood);
+        stage.box(gx,gy+.23,gz,2.4,.08,1.95,C.soil);
+        flowerBed(stage,(_x,_z)=>gy+.28,gx,gz,1.9,1.5,gx<-499?C.pink:C.cream,293+Math.abs(gx),7);
+      }
+      for(const [i,[px,pz]] of [[-516,1224],[-481,1210],[-494,1243]].entries())flowerBed(stage,g,px,pz,2,1,C.pink,271+i,5);
     }
     this.decor=decor.finish(this.material,'mungap-village-decor');
     this.group.add(stage.finish(this.material,'mungap-village-background'),this.decor);
@@ -267,8 +288,14 @@ export class MungapScene {
     }
     this.apply();
   }
+  /** Legacy preview coordinates stay unchanged; the walkable scene sets props
+   * on the outside of the route strip, so their footprints never block traversal. */
+  private target(slot:MungapSceneSlot){
+    const p=MUNGAP_SCENE_TARGETS[slot];
+    return this.walkable?{...p,x:p.x+(slot==='fork'?-2.7:3.6),z:p.z-1.4}:p;
+  }
   private makeFork():void {
-    const b=new Batch(),p=MUNGAP_SCENE_TARGETS.fork,g=this.ground;
+    const b=new Batch(),p=this.target('fork'),g=this.ground;
     // Local stone wall west/behind the pad, never in front of the flower.
     for(let i=0;i<9;i++){
       const x=p.x-1.6+Math.cos(Math.PI*i/8)*.83,z=p.z+1.0+Math.sin(Math.PI*i/8)*.62,y=g(x,z);
@@ -281,7 +308,7 @@ export class MungapScene {
     this.group.add(b.finish(this.material,'mungap-fork-base'));
   }
   private makeBench():void {
-    const b=new Batch(),p=MUNGAP_SCENE_TARGETS.bench,g=this.ground;
+    const b=new Batch(),p=this.target('bench'),g=this.ground;
     seat(b,p.x+.5,g(p.x+.5,p.z),p.z,1.9);
     const y=g(p.x+.5,p.z);
     b.box(p.x+.73,y+.57,p.z,.70,.055,.46,C.straw);
@@ -295,7 +322,7 @@ export class MungapScene {
     this.appearance[slot]=fingerprint;
     const target=this.giftGroups[slot];
     this.disposeModels(target);target.clear();
-    const p=MUNGAP_SCENE_TARGETS[slot],a=giftAppearance(snapshot);
+    const p=this.target(slot),a=giftAppearance(snapshot);
     const x=slot==='fork'?p.x-.3:p.x+1.68,z=p.z-.22,y=this.ground(x,z)+(slot==='fork'?.18:.15);
     // Keep the source profile, marks, glaze, cultivar and seed intact. Only
     // presentation scale is enlarged for legibility on the coastal display,
@@ -319,7 +346,7 @@ export class MungapScene {
     target.add(copy);
   }
   private makeReply(slot:MungapSceneSlot):void {
-    const b=new Batch(),p=MUNGAP_SCENE_TARGETS[slot],g=this.ground;
+    const b=new Batch(),p=this.target(slot),g=this.ground;
     if(slot==='fork'){
       // Left-right in physical world, not in UI: two light flowers and a
       // low handled jar step toward the next house, not another identical pot.
@@ -333,8 +360,8 @@ export class MungapScene {
     } else {
       // A chair, not a duplicate bench, beside the first flower. Face the
       // water; move it just west of the long bench to keep the backrest visible.
-      const x=p.x-1.05,z=p.z-.10;seat(b,x,g(x,z),z,.65,true);
-      const fx=p.x-2.0,fz=p.z-.20,y=g(fx,fz);
+      const x=p.x+(this.walkable?-.45:-1.05),z=p.z-.10;seat(b,x,g(x,z),z,.65,true);
+      const fx=p.x+(this.walkable?-.9:-2),fz=p.z-.20,y=g(fx,fz);
       clayPlanter(b,fx,y,fz,.30,.34,0xccab75,'round');bloom(b,fx,y+.34,fz,.49,C.white,43);
     }
     this.replyGroups[slot].add(b.finish(this.material,`mungap-${slot}-reply-props`));
@@ -483,7 +510,7 @@ function previewTerrain(ground:MungapGround):THREE.Mesh {
   pos.needsUpdate=true;g.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));g.computeVertexNormals();
   return new THREE.Mesh(g,new THREE.MeshStandardMaterial({vertexColors:true,roughness:1}));
 }
-export interface MungapPreviewOptions {ground?:MungapGround;water?:number;}
+export interface MungapPreviewOptions {ground?:MungapGround;water?:number;walkable?:boolean;}
 /** Optional picture-frame view for the UI. Draw only on actual changes / resize;
  * no private game loop, no state mutations. If WebGL is unavailable the caller
  * can show its normal accessible fallback instead. */
@@ -518,11 +545,12 @@ export class MungapPreview {
       this.scene.add(new THREE.HemisphereLight(0xeaf4ec,0xb6a17e,2));
       const sun=new THREE.DirectionalLight(0xffe8b4,2.4);sun.position.set(-530,120,1050);this.scene.add(sun);
       const ground=options.ground??illustrativeMungapGround;
-      this.village=new MungapScene(ground);this.scene.add(this.village.group);
+      this.village=new MungapScene(ground,!!options.walkable);this.scene.add(this.village.group);
       this.terrain=previewTerrain(ground);this.scene.add(this.terrain);
       this.waterPlane=new THREE.Mesh(new THREE.PlaneGeometry(800,560),new THREE.MeshStandardMaterial({color:0x7caab0,roughness:.53,metalness:.1}));
       this.waterPlane.rotateX(-Math.PI/2);this.waterPlane.position.set(VILLAGE_X,this.water,1045);this.scene.add(this.waterPlane);
       this.camera=createMungapViewCamera(this.water);
+      if(options.walkable){this.camera.fov=8.5;this.camera.updateProjectionMatrix();}
       this.container.appendChild(this.canvas);
       if(typeof ResizeObserver!=='undefined'){
         this.observer=new ResizeObserver(()=>this.draw());this.observer.observe(container);

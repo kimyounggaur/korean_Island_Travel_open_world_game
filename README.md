@@ -109,9 +109,9 @@ npm run offline
 - [승인 상세설계서 v1.0](docs/11_대이작도_리마스터_상세설계서_v1.0.md) · [단계별 개발 기록과 스위치](docs/11_대이작도_리마스터_개발기록.md)
 - 추가 브라우저 회귀: `npm run e2e -- tests/e2e/ijak-remaster.spec.ts tests/e2e/ijak-memory.spec.ts`
 
-### 덕적군도 통합 선상 검수판
+### 덕적군도 통합 항해·육상 체험판
 
-Vercel 운영 빌드에서는 선상 검수 기능이 기본 활성화되며, 개발 환경에서는 `VITE_DJ_ARCHIPELAGO=1 npm run dev`로 활성화합니다. 운영 빌드에서도 `VITE_DJ_ARCHIPELAGO=0`으로 기능을 끌 수 있습니다.
+Vercel 운영 빌드에서는 통합 항해·창작 육상 체험이 기본 활성화되며, 개발 환경에서는 `VITE_DJ_ARCHIPELAGO=1 npm run dev`로 활성화합니다. 운영 빌드에서도 `VITE_DJ_ARCHIPELAGO=0`으로 기능을 끌 수 있습니다.
 기본 시작 및 문갑도 단독 주소를 유지합니다.
 
 - 일반 덕적군도 자유 항해: `/?terrain=deokjeok&deokjeok=0`
@@ -119,6 +119,7 @@ Vercel 운영 빌드에서는 선상 검수 기능이 기본 활성화되며, �
 - 기존 문갑도 단독: `/?terrain=deokjeok&mungap=1`
 
 선상 관측과 화분, 장식 천, 네 서랍 및 귀항곡은 실제 게임 지형과 저장 시스템에 연결됩니다.
-육상과 교량 통행은 검증되지 않은 실제 시설을 추정하여 개방하지 않습니다.
+현재 지형에 검증된 게임 창작 잔교와 연결교를 사용합니다. 실제 진리항·선촌항·문갑도 항구, 덕적소야교와 곁섬 바닷길의 실측 복원 및 출입 허용을 뜻하지 않습니다. 먹도에서는 상륙·채집을 할 수 없습니다.
+게임 창작 육상 체험만 끄고 기존 선상 놀이를 보존하려면 `VITE_DJ_LAND=0`을 지정하세요.
 기능별 스위치와 진행·시험·남은 검수는 `docs/15_덕적군도_통합상세설계서_v1.0.md` 및
 `docs/Deokjeok_Archipelago_Development_v1.0.md`를 참조하세요.

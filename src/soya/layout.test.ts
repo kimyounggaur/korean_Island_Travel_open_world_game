@@ -10,7 +10,8 @@ import { StampBook } from '../journal/stamps';
 import { PROTOTYPE_MODEL, level } from '../tide';
 import type { XZ } from '../world/pier-plan';
 import { headingFromBearing } from '../world/places';
-import { buildSoyaLayout,measureSoyaRoute,soyaWalkGate,isSoyaWalkable } from './layout';
+import { buildSoyaLayout,measureSoyaRoute,soyaWalkGate,isSoyaWalkable,soyaTidalStatus,soyaTidalSurface,inSoyaTidalSpur } from './layout';
+import { CAMP_DEFAULT,CAMP_CENTER,translatedCampGround,validateCamp } from './life';
 import { makeSoyaTrialPlaces,soyaTrialRampBlocked } from './trial';
 const meta=JSON.parse(readFileSync('public/terrain/deokjeok.json','utf8')) as HeightfieldMeta;
 const raw=readFileSync('public/terrain/deokjeok.u16');
@@ -111,5 +112,72 @@ describe('SY-1 양쪽 사다리 왕복과 흐르는 시간의 개발판 모의 �
     expect(play.doAct()).toBe('board');
     expect(play.mode).toBe('boat');
     expect(play.mooring).toBeNull();
+  },20000);
+});
+
+
+describe('통합 가상 소야도 생활과 물때 시험길',()=>{
+  const extended=buildSoyaLayout(site,g,4.03,()=>false,()=> 'ok',h,{gameOnlyExtensions:true})!;
+  const at=(t:number)=>({model:PROTOTYPE_MODEL,now:t,comp:60});
+  const times=Array.from({length:480},(_,i)=>i*.025);
+  const low=times.reduce((a,b)=>level(PROTOTYPE_MODEL,b)<level(PROTOTYPE_MODEL,a)?b:a);
+  const high=times.reduce((a,b)=>level(PROTOTYPE_MODEL,b)>level(PROTOTYPE_MODEL,a)?b:a);
+  it('pinned game terrain supports dry camping equipment and roundtrip lookout',()=>{
+    expect(extended.points.C).toMatchObject({x:618,z:127});
+    expect(extended.points.S).toMatchObject({x:610,z:127});
+    expect(extended.radii.C).toBe(4);
+    const point=extended.points.C!,ground=translatedCampGround(g,point);
+    expect(ground(CAMP_CENTER.x,CAMP_CENTER.z)).toBeCloseTo(point.y);
+    expect(validateCamp(CAMP_DEFAULT,ground)).toEqual({ok:true});
+    for(const route of extended.routes.filter(r=>['L-W','W-K','K-C','C-S'].includes(r.id))){
+      for(let i=1;i<route.points.length;i++){const a=route.points[i-1],b=route.points[i];
+        expect(soyaWalkGate(extended,site,a.x,a.z,b.x,b.z)).toBe('ok');
+        expect(soyaWalkGate(extended,site,b.x,b.z,a.x,a.z)).toBe('ok');
+      }
+    }
+    const c=extended.points.C!,opts={...at(low),camp:{revision:1,layoutRev:1,items:structuredClone([...CAMP_DEFAULT])}};
+    expect(soyaWalkGate(extended,site,c.x,c.z,c.x+2,c.z,opts)).toBe('ok');
+    // The tent's footprint is inaccessible, and edits can't block the center aisle.
+    expect(soyaWalkGate(extended,site,c.x,c.z,c.x+.75,c.z-1.75,opts)).toBe('wall');
+  });
+  it('shore opening depends on forecast and never opens protected access by static layout',()=>{
+    const spur=extended.tidalSpur!;
+    expect(spur.length).toBeGreaterThan(20);
+    expect(spur.review.cells.every(c=>c.stepM<=.5)).toBe(true);
+    const [a,b]=spur.points;
+    expect(inSoyaTidalSpur(extended,b.x,b.z)).toBe(true);
+    expect(isSoyaWalkable(extended,site,b.x,b.z)).toBe(false);
+    for(const comp of [30,60,120]){
+      const lowOpts={model:PROTOTYPE_MODEL,now:low,comp};
+      expect(soyaTidalStatus(extended,PROTOTYPE_MODEL,low,comp).safe).toBe(true);
+      expect(soyaTidalSurface(extended,level(PROTOTYPE_MODEL,low))).toBe('connected');
+      expect(soyaWalkGate(extended,site,a.x,a.z,b.x,b.z,lowOpts)).toBe('ok');
+      expect(soyaWalkGate(extended,site,b.x,b.z,a.x,a.z,lowOpts)).toBe('ok');
+      const highOpts={...lowOpts,now:high};
+      expect(soyaTidalStatus(extended,PROTOTYPE_MODEL,high,comp).safe).toBe(false);
+      expect(soyaWalkGate(extended,site,a.x,a.z,b.x,b.z,highOpts)).toBe('wall');
+      // Forecast closure never denies returning toward the dry station. Actual
+      // wet-depth constraints still run in PlaySession; explicit in-game recall
+      // remains available until the standard missed-tide warning takes over.
+      expect(soyaWalkGate(extended,site,b.x,b.z,a.x,a.z,highOpts)).toBe('ok');
+    }
+  });
+  it('simulates actual walks along the exposed spur both ways at the three time speeds',()=>{
+    const route=extended.tidalSpur!;
+    for(const comp of [30,60,120]){
+      const clock=new GameClock(low,comp,0),b=site.berths[0];
+      const play=new PlaySession({model:PROTOTYPE_MODEL,clock,heightAt:h,size:hf.size,bar:null,road:null,
+        pier:{sites:[site],terrainSurface:g},stamps:new StampBook(),noLanding:()=>true,
+        gate:(...args)=>soyaWalkGate(extended,site,...args,{model:PROTOTYPE_MODEL,now:clock.t,comp:clock.comp}),events:{toast(){},tone(){},warn(){},missed(){}}});
+      // Start on high observation deck to isolate the tide-sensitive leg.
+      // The legacy six berth-return checks above exercise the whole ladder.
+      play.reset(b.boat);play.mode='walk';play.pl.x=route.points[0].x;play.pl.z=route.points[0].z;
+      const go=(target:XZ)=>{for(let i=0;i<1500;i++){
+        const dx=target.x-play.pl.x,dz=target.z-play.pl.z,d=Math.hypot(dx,dz);
+        if(d<.01)break;
+        const dt=Math.min(.05,d/2.8);clock.advance(dt);play.update(dt,{x:0,y:1},Math.atan2(dx,dz)-play.pl.yaw);
+      }expect(Math.hypot(target.x-play.pl.x,target.z-play.pl.z)).toBeLessThan(.015);expect(play.missedOpen).toBe(false);};
+      go(route.points[1]);go(route.points[0]);
+    }
   },20000);
 });

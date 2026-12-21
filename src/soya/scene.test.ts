@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { SoyaScene } from './scene';
 import type { SoyaLayout, SoyaPoint } from './layout';
+import { CAMP_DEFAULT } from './life';
 import type { SoyaEcology, Track } from './ecology';
 
 const pt = (x: number, z: number): SoyaPoint => ({ x, y: 6, z });
@@ -55,6 +56,7 @@ describe('SoyaScene batching and material safety', () => {
       if (o instanceof THREE.InstancedMesh) {
         instanced++;
         expect(o.count).toBe(24);
+        expect((o.material as THREE.ShaderMaterial).fragmentShader).toMatch(/\n#include <colorspace_fragment>\n/);
       } else if (o instanceof THREE.Mesh) {
         meshes++;
         const mats = Array.isArray(o.material) ? o.material : [o.material];
@@ -77,5 +79,18 @@ describe('SoyaScene batching and material safety', () => {
 
     scene.dispose();
     expect(scene.root.children).toHaveLength(0);
+  });
+  it('renders only confirmed camp props and releases replaced geometry',()=>{
+    const layout={...makeLayout(),radii:{C:4},gameOnlyExtensions:true};
+    const scene=new SoyaScene(()=>6,layout);
+    const memory={revision:1,layoutRev:1,items:structuredClone([...CAMP_DEFAULT])};
+    scene.setCamp(memory);
+    const mesh=scene.root.getObjectByName('sy-confirmed-camp') as THREE.Mesh;
+    expect(mesh.geometry.getAttribute('position').count).toBeGreaterThan(500);
+    let disposed=false;mesh.geometry.addEventListener('dispose',()=>{disposed=true;});
+    scene.setCamp({...memory,revision:2,items:[]});
+    expect(disposed).toBe(true);expect(scene.root.getObjectByName('sy-confirmed-camp')).toBeUndefined();
+    expect(scene.root.getObjectByName('sy-fictional-night-sky')).toBeDefined();
+    scene.dispose();
   });
 });

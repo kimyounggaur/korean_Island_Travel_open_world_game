@@ -57,3 +57,6 @@
  #tools{grid-template-columns:repeat(2,44px)}
  #tools #bSearch,#tools #bRollbook{width:44px;height:44px}
 }
+.gs-personal-preview{margin-top:10px;border-top:1px solid #dae4d9;padding-top:10px;min-width:0}
+.gs-personal-preview figure{margin:0}
+.gs-personal-preview svg,.gs-personal-preview canvas{display:block;max-width:100%;height:auto}

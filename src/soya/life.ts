@@ -49,6 +49,19 @@ function roundedDistance(p:CampPoint,i:FloorItem):number {
   const c=centre(i),local=rotate(p.u-c.u,p.v-c.v,-i.turn),[w,d]=CAMP_FLOOR_SIZES[i.id];
   return Math.hypot(Math.max(0,Math.abs(local.u)-w/2),Math.max(0,Math.abs(local.v)-d/2));
 }
+export function translatedCampGround(ground:CampGround,center:{x:number;z:number}):CampGround {
+  return (x,z)=>ground(center.x+x-CAMP_CENTER.x,center.z+z-CAMP_CENTER.z);
+}
+/** Geometry used by the scene and walking gate, in the camp's saved local coordinates. */
+export function campFloorClearance(items:readonly CampItem[],u:number,v:number):number {
+  let best=Infinity;
+  for (const i of items.filter(isFloor)) {
+    const c=centre(i),q=rotate(u-c.u,v-c.v,-i.turn),[w,d]=CAMP_FLOOR_SIZES[i.id];
+    const x=Math.abs(q.u)-w/2,z=Math.abs(q.v)-d/2;
+    best=Math.min(best,Math.hypot(Math.max(0,x),Math.max(0,z))+Math.min(0,Math.max(x,z)));
+  }
+  return best;
+}
 /** Footprint points incl. corners, centres and edge midpoints. Dense sample catches local terrain changes. */
 function floorProbes(i:FloorItem):CampPoint[] {
   const [w,d]=CAMP_FLOOR_SIZES[i.id],nx=Math.ceil(w/.1),ny=Math.ceil(d/.1),result:CampPoint[]=[];

@@ -11,6 +11,8 @@ import { MungapPanel, mungapOperationId } from '../ui/mungap-panel';
 import { MungapScene, MungapBoatStand, type MungapVisualMemory } from '../render/mungap-scene';
 import { ARCHIPELAGO_CHANNEL, type ArchipelagoMemory, type ArchipelagoOperation, type ArchipelagoRead, type ArchipelagoResult, type Motifs } from '../archipelago/memory';
 import { patternForGift, patternForTarget,potRef } from '../archipelago/references';
+import type { MungapRouteNode } from './routes';
+import { MUNGAP_LAND_T, mungapLandActivity } from './land-copy';
 
 interface AboardOptions {
   store: JournalStore;
@@ -34,11 +36,13 @@ interface AboardOptions {
   archipelago?: boolean;
   shoreDecoration?: boolean;
   openCabin?: () => void;
+  /** Only integrated, validated game-only walking nodes. Never a real port permission. */
+  landHere?: () => MungapRouteNode|null;
 }
 const REASONS: Record<MungapWorksiteState['reason'], string> = T.reasons;
 export class MungapAboard {
   private readonly gate = new MungapWorksiteGate();
-  private readonly voyage = new MungapVisitTracker();
+  private readonly voyage: MungapVisitTracker;
   private readonly scene: MungapScene;
   private readonly panel: MungapPanel;
   private readonly card = document.createElement('section');
@@ -55,11 +59,13 @@ export class MungapAboard {
   private autoPending = false;
   private autoCooldown = 0;
   private opening = false;
+  private landOpening = false;
   private disposed = false;
   private versionStamp = '';
   private pose?: {x:number;z:number;h:number};
   constructor(private readonly options: AboardOptions) {
-    this.scene = new MungapScene(options.terrainSurface);
+    this.voyage=new MungapVisitTracker(!!options.landHere);
+    this.scene = new MungapScene(options.terrainSurface, !!options.landHere);
     options.scene.add(this.scene.group,this.stand.group);
     this.entry.id = 'mungapWorkshop';
     this.entry.type = 'button';
@@ -86,6 +92,7 @@ export class MungapAboard {
       onRollbook: options.rollbook,
       previewGround: options.terrainSurface,
       getWater: ()=>options.play.lv,
+      walkableVillage:!!options.landHere,
     });
     if (options.store.kind === 'idb' && typeof BroadcastChannel !== 'undefined') {
       try {
@@ -208,11 +215,23 @@ export class MungapAboard {
     },dt);
   }
   private display(gate:MungapWorksiteState):void {
-    this.card.hidden=!gate.visible||this.isOpen;
-    this.entry.disabled=!gate.ready;
-    const text = this.memory?.firstWorkDone ? T.revisit : T.open;
-    if(this.entry.textContent!==text) this.entry.textContent=text;
-    if(this.hint.textContent!==REASONS[gate.reason]) this.hint.textContent=REASONS[gate.reason];
+    const land=this.landActivity();
+    const showLand=!!land&&!this.isOpen&&!this.options.blocked();
+    this.card.hidden=(!gate.visible&&!showLand)||this.isOpen;
+    this.entry.hidden=showLand&&!land?.place;
+    this.entry.disabled=showLand?!land?.place:!gate.ready;
+    this.card.setAttribute('aria-label',showLand?MUNGAP_LAND_T.status:T.title);
+    const text=showLand?land!.title:this.memory?.firstWorkDone?T.revisit:T.open;
+    const hint=showLand?land!.hint+' '+MUNGAP_LAND_T.note:REASONS[gate.reason];
+    if(this.entry.textContent!==text)this.entry.textContent=text;
+    if(this.hint.textContent!==hint)this.hint.textContent=hint;
+  }
+  private landActivity(){
+    const o=this.options,p=o.play;
+    if(!o.landHere||!o.active()||o.timeSkipping()||document.hidden||p.warnOn||p.missedOpen||
+       p.mode!=='walk'||p.walkSupport.kind!=='ground'||!p.mooring||!p.boat.anchored||
+       p.walkDepthAt(p.pl.x,p.pl.z)>0||p.transferring)return null;
+    return mungapLandActivity(o.landHere());
   }
   /** Called after normal physics; no automatic steering or teleportation. */
   tick(dt:number, moved:boolean, manual:boolean):void {
@@ -234,6 +253,15 @@ export class MungapAboard {
   }
   async open():Promise<void> {
     if(this.isOpen) return;
+    const land=this.landActivity();
+    if(land?.place&&!this.options.blocked()){
+      this.opening=true;this.landOpening=true;
+      this.options.neutral();this.discontinuity();this.options.lock();
+      try{await this.panel.open(this.entry,land.place);}
+      catch{this.options.notify(T.openFailed);this.panel.close(true);this.closed();}
+      finally{this.opening=false;this.options.lock();}
+      return;
+    }
     const gate=this.evaluate(0);
     if(!gate.ready) { this.display(gate); return; }
     const b=this.options.play.boat;
@@ -259,6 +287,9 @@ export class MungapAboard {
     const pose=this.pose;
     this.pose=undefined;
     this.opening=false;
+    if(this.landOpening){
+      this.landOpening=false;this.options.neutral();this.gate.reset();this.voyage.reset();this.options.onClose();return;
+    }
     if(!pose) return;
     // The world clock and pose are not integrated while open; keep the original pose.
     this.options.neutral();

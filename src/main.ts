@@ -1,3 +1,4 @@
+import { DJ_LAND_T } from './ui/texts';
 import { DJ_ARCH_T } from './ui/texts';
 import { VILLAGE_COPY } from "./ui/texts";
 import { DEOKJEOK_COPY } from "./ui/deokjeok-controller-copy";
@@ -114,6 +115,7 @@ import { activeFlag } from './deokjeok/memory';
 import type { MungapAboard } from './mungap/aboard';
 import './archipelago/archipelago.css';
 import { archipelagoGuideSpots, resolveArchipelagoEntry, archipelagoStart } from './archipelago/entry';
+import { trainingPlaces, trainingGroundBlocked, trainingBerthsValid, deokjeokTrainingWalkable, guardedTrainingWalk, buildMungapTrainingLayout, mungapTrainingWalkable, mungapTrainingNode, GAME_MUNGAP_PIER, GAME_SOYA_PIER, type MungapTrainingLayout } from './archipelago/landing';
 import { minMungapHullDepth } from './mungap/layout';
 import type { MeokPanel } from './archipelago/meok-panel';
 import type { BoatShorePanel } from './archipelago/shore-panel';
@@ -123,6 +125,10 @@ import { MUNGAP_ABOARD_T } from './ui/texts';
 import { SOIJAK_MAIN_T } from './ui/texts';
 import { isMungapOptIn, isDeokjeokTestEnabled } from './data/rollbook-content';
 import type { SoyaLayout } from './soya/layout';
+import { soyaTidalStatus, inSoyaTidalSpur } from './soya/layout';
+import { buildArchipelagoTrainingBridge, trainingBridgeWalkGate, TRAINING_BRIDGE_PASS,TRAINING_BRIDGE_LABEL } from './world/archipelago-training-bridge';
+import { createDeokjeokBridgeVisual } from './render/deokjeok-bridge-scene';
+import type { DeokjeokBicycle } from './deokjeok/bicycle';
 import type { SoyaController,SoyaCameraPose } from './soya/controller';
 import type { SoyaScene } from './soya/scene';
 import type { SoyaEcology } from './soya/ecology';
@@ -171,7 +177,9 @@ const DJ_MEOK=DJ_INTEGRATED&&import.meta.env.VITE_DJ_MEOK!=='0';
 const DJ_SHORE=DJ_INTEGRATED&&import.meta.env.VITE_DJ_SHORE!=='0';
 const DJ_POT=DJ_INTEGRATED&&import.meta.env.VITE_DJ_POT_DECORATION!=='0';
 const DJ_MUSIC=DJ_INTEGRATED&&import.meta.env.VITE_DJ_DRAWER_MUSIC!=='0';
+const DJ_LAND=DJ_INTEGRATED&&import.meta.env.VITE_DJ_LAND!=='0';
 let mungap: MungapAboard | undefined;
+let bike:DeokjeokBicycle|undefined;
 let meokPanel:MeokPanel|undefined;
 let boatShore:BoatShorePanel|undefined;
 let cabin:ArchipelagoCabin|undefined;
@@ -299,7 +307,7 @@ if(DJ_BUILD&&!MUNGAP_ONLY&&!SOYA_TRIAL){
   }
   if(!travelState)$('stMungap').before(links);
 }
-const archipelagoGuidance={enabled:DJ_INTEGRATED,meok:DJ_MEOK,shore:DJ_SHORE,pottery:DJ_POT,cabin:DJ_INTEGRATED,music:DJ_MUSIC};
+const archipelagoGuidance={enabled:DJ_INTEGRATED,meok:DJ_MEOK,shore:DJ_SHORE,pottery:DJ_POT,cabin:DJ_INTEGRATED,music:DJ_MUSIC,landDeokjeok:false,landSoya:false,landMungap:false,bridgeNavigation:false,bridgeWalk:false,tidalWalk:false};
 const rollbook = new Rollbook({mungap:MUNGAP_ENABLED,sailing,archipelago:archipelagoGuidance},loop);
 const search = new UnifiedSearch();
 search.getMungapContext=()=>({enabled:MUNGAP_ENABLED,archipelago:archipelagoGuidance});
@@ -944,6 +952,7 @@ function tone(freqs: number[], dur?: number, type?: 'sine' | 'square' | 'triangl
 
 /** 처음 자리(또는 다시 시작)에서 놀이를 되돌린다 */
 function resetPlay(): void {
+  bike?.cancel();
   portTransition.cancel();
   if (!play) return;
   clearNeighborReading();
@@ -973,7 +982,7 @@ function resetPlay(): void {
 /** 실제 누름과 보행 상태만 가볍게 표시한다. 토글 선택은 잠금 중에도 보존한다. */
 function syncRun(): void {
   if (soyaQuietButton) {
-    const show = !!soyaScene && started && play?.mode==='walk' && play.walkSupport.kind==='ground' &&
+    const show = !!soyaScene && started && play?.mode==='walk' && play.mooring?.berth.pierId===GAME_SOYA_PIER && play.walkSupport.kind==='ground' &&
       !play.uiLock && !play.warnOn && !play.missedOpen && !clock.skipping;
     if(!show) soyaQuiet=false;
     soyaQuietButton.hidden=!show;
@@ -1333,7 +1342,7 @@ function wireUi(): void {
   search.onChange = () => { mungap?.discontinuity(); syncLocks(); };
   search.getData = () => ({ sailing, registry, chart: loadChart(registry), islands, journal, spots: obsSpots, portal, piers: mapSheet?.spec.piers ?? [], neighbors });
   search.getMungapContext = () => ({
-    enabled:MUNGAP_ENABLED,land:false,archipelago:archipelagoGuidance,
+    enabled:MUNGAP_ENABLED,land:archipelagoGuidance.landMungap,archipelago:archipelagoGuidance,
     benchReplySeen:!!mungap?.state?.gifts.some(g=>g.slot==='bench'&&g.state==='seen'),
   });
   search.onMungapReply = () => {
@@ -1615,7 +1624,8 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
     for (let i = 0; i < steps; i++) {
       const prevX=p.boat.x, prevZ=p.boat.z;
       const blocked = held || p.transferring || !!p.boat.push || document.hidden || rawDt > .25;
-      p.update(dt / steps, command, f.move, requestRun);
+      p.update(dt / steps, bike?.mounted?{x:0,y:0}:command, f.move, requestRun&&!bike?.mounted);
+      bike?.tick(p,dt/steps,command);
       if(meokPanel){
         const eligible=archEligible&&!blocked&&!p.boat.grounded&&!p.boat.push&&!p.warnOn&&!p.missedOpen&&!p.transferring&&p.form.dir===0&&(p.form.p===0||p.form.p===1);
         meokPanel.update({x:p.boat.x,z:p.boat.z,water:lv,dt:dt/steps,rawDt,
@@ -1683,7 +1693,7 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
   hands?.tick();
   pierVisual?.update({ slack:hands?.slack, target: activePierTarget, mooring: p.mooring?.berth ?? null, boat: actors.boat,
     hidden: !started || p.uiLock || p.missedOpen || !!photo?.isOpen, water: lv });
-  actors.setPersonVisible(p.mode === 'walk' && !rest?.active);
+  actors.setPersonVisible(p.mode === 'walk' && !rest?.active && !bike?.mounted);
   const py = actors.placePerson(p.pl.x, p.pl.z, p.plAngle, lv, p.walkSupport.kind === 'ground' ? surfaceAt(p.pl.x, p.pl.z) : p.walkSupport.y);
   actors.floatMarkers(lv, simT);
   if (!started) {
@@ -1939,6 +1949,18 @@ async function init(): Promise<void> {
   const testPlaces = terrainName === 'deokjeok' && DEOKJEOK_TEST_ENABLED && places ? withDeokjeokTestPier(places) : places;
   let gp = testPlaces ? toGamePlaces(testPlaces, hf.meta.scale) : null;
   const normalPlaces = gp;
+  const terrainRev='dj-hf-efd4d5be';
+  let verified=false;
+  if(DJ_INTEGRATED){
+    try{
+      const bytes=encodeU16(hf.data,hf.meta.hmin,hf.meta.hmax);
+      const digest=await crypto.subtle.digest('SHA-256',new Uint8Array(bytes.buffer as ArrayBuffer));
+      verified=hf.n===512&&hf.size===4000&&Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')==='efd4d5becaf3e22135c463396551d170036769f001e11444e3f54cd759e0ef71';
+    }catch{}
+  }
+  const trainingLand=DJ_LAND&&verified;
+  if(trainingLand&&gp)gp=trainingPlaces(gp);
+  const groundExcluded=(x:number,z:number)=>trainingLand?trainingGroundBlocked(gp,x,z):isNoLanding(gp?.noLanding,x,z);
   const trial = SOYA_TRIAL ? await import('./soya/trial') : null;
   if (trial) { try { gp = trial.makeSoyaTrialPlaces(hf.meta.scale, hf.meta.realSize); } catch(e) { console.warn('[soya trial]', e); gp=normalPlaces; } }
 
@@ -1968,28 +1990,33 @@ async function init(): Promise<void> {
   pierSites = buildPierSites(gp?.piers ?? [], surfaceAt, playH, {
     limit: hf.size * BOAT_LIMIT_FRAC,
     highWater: model.z0 + model.terms.reduce((sum, c) => sum + Math.abs(c.amp), 0),
-    blockedGround: (x, z) => (trial ? trial.soyaTrialRampBlocked(x,z) : isNoLanding(gp?.noLanding, x, z)) || harbor.keepOut(x, z),
+    blockedGround: (x, z) => (trial ? trial.soyaTrialRampBlocked(x,z) : groundExcluded(x,z)) || harbor.keepOut(x, z),
     harborPathBlocked: (x0, z0, x1, z1, lv) => harbor.boatPathBlocked(x0, z0, x1, z1, lv),
   });
   let soyaLayout: SoyaLayout | null = null;
-  let soyaWalkGate: ((p:SoyaLayout, site:PierSite, x0:number,z0:number,x1:number,z1:number)=>'ok'|'wall'|'edge'|'armor') | undefined;
+  let soyaWalkGate: typeof import('./soya/layout').soyaWalkGate|undefined;
   let soyaSite: PierSite | undefined;
-  if (trial && gp) {
-    soyaSite = pierSites.find(p=>p.id==='soya-test-pier');
+  if(trainingLand){
+    pierSites=pierSites.filter(site=>trainingBerthsValid(site,pierSites,playH,tideEnvelope(model),worldLimit,harbor.boatPathBlocked));
+  }
+  if ((trial || trainingLand) && gp) {
+    soyaSite = pierSites.find(p=>p.id===GAME_SOYA_PIER);
     if (soyaSite) {
       try {
         const layoutModule = await import('./soya/layout');
         soyaWalkGate = layoutModule.soyaWalkGate;
         soyaLayout = layoutModule.buildSoyaLayout(soyaSite, surfaceAt, model.z0 + model.terms.reduce((sum,c)=>sum+Math.abs(c.amp),0),
-          (x,z)=>harbor.keepOut(x,z), (x0,z0,x1,z1)=>harbor.walkGate(x0,z0,x1,z1), playH);
+          (x,z)=>(trainingLand&&groundExcluded(x,z))||harbor.keepOut(x,z), (x0,z0,x1,z1)=>harbor.walkGate(x0,z0,x1,z1), playH,{gameOnlyExtensions:trainingLand});
       } catch(e) { console.warn(SOYA_T_TEXT.main_005, e); }
     }
     if (!soyaLayout) {
       // A failed validation must not leave an actionable trial ladder or a trial spawn.
       pierSites = pierSites.filter(p=>p.id!=='soya-test-pier');
-      gp = normalPlaces;
-      harborPlaces = normalPlaces;
-      piers = (gp?.piers ?? []).map(p=>planPier(p,hAt));
+      if(trial){
+        gp = normalPlaces;
+        harborPlaces = normalPlaces;
+        piers = (gp?.piers ?? []).map(p=>planPier(p,hAt));
+      }
       soyaSite = undefined;
       console.warn(SOYA_T_TEXT.main_006);
     }
@@ -2015,15 +2042,49 @@ async function init(): Promise<void> {
   }
   let djLayout: DeokjeokLayout|null=null;
   let djLayoutApi: typeof import('./deokjeok/layout')|null=null;
-  const djPier = pierSites.find(p=>p.id===DJ_TEST_PIER_ID);
-  if(region?.id==='deokjeok' && DEOKJEOK_TEST_ENABLED && djPier){
+  let djPier = pierSites.find(p=>p.id===DJ_TEST_PIER_ID);
+  if(region?.id==='deokjeok' && (DEOKJEOK_TEST_ENABLED||trainingLand) && djPier){
     try{
       djLayoutApi=await import('./deokjeok/layout');
       djLayout=djLayoutApi.buildDeokjeokLayout(djPier,surfaceAt,tideEnvelope(model)[1],
-        (x,z)=>isNoLanding(gp?.noLanding,x,z)||harbor.keepOut(x,z),
+        (x,z)=>groundExcluded(x,z)||harbor.keepOut(x,z),
         (x0,z0,x1,z1)=>harbor.walkGate(x0,z0,x1,z1),playH);
     } catch(e){console.warn('deokjeok training layout unavailable',e);}
   }
+  let mungapLand:MungapTrainingLayout|null=null;
+  let mungapSite=pierSites.find(p=>p.id===GAME_MUNGAP_PIER);
+  if(trainingLand&&mungapSite){
+    try{
+      mungapLand=buildMungapTrainingLayout(mungapSite,surfaceAt,playH,tideEnvelope(model)[1],
+        (x,z)=>groundExcluded(x,z)||harbor.keepOut(x,z),(x0,z0,x1,z1)=>harbor.walkGate(x0,z0,x1,z1));
+    }catch(e){console.warn('mungap training layout unavailable',e);}
+  }
+  if(trainingLand&&gp){
+    // Only successfully connected sites are exposed by rendering, maps and physics.
+    if(!djLayout){pierSites=pierSites.filter(s=>s.id!==DJ_TEST_PIER_ID);djPier=undefined;}
+    if(!soyaLayout){pierSites=pierSites.filter(s=>s.id!==GAME_SOYA_PIER);soyaSite=undefined;}
+    if(!mungapLand){pierSites=pierSites.filter(s=>s.id!==GAME_MUNGAP_PIER);mungapSite=undefined;}
+    const active=new Set(pierSites.map(s=>s.id));
+    gp={...gp,piers:gp.piers.filter(p=>active.has(p.id))};
+    harborPlaces=gp;
+    piers=gp.piers.map(p=>planPier(p,hAt));
+    djEntry.activePierIds=pierSites.map(s=>s.id);
+  }
+  archipelagoGuidance.landDeokjeok=trainingLand&&!!djLayout;
+  archipelagoGuidance.landSoya=trainingLand&&!!soyaLayout;
+  archipelagoGuidance.landMungap=trainingLand&&!!mungapLand;
+  if(trainingLand&&DJ_INTEGRATED){
+    const intro=$('start').querySelector('p');
+    if(intro&&djEntry.activePierIds.length)intro.textContent=DJ_LAND_T.intro;
+  }
+  const bridge=trainingLand&&soyaLayout?buildArchipelagoTrainingBridge({terrainRev,ground:surfaceAt,waterGround:playH,
+    lowWater:tideEnvelope(model)[0],highWater:tideEnvelope(model)[1],limit:worldLimit,blockedGround:groundExcluded}):null;
+  const bridgeVisual=createDeokjeokBridgeVisual(bridge,-40);
+  if(bridgeVisual)sea.scene.add(bridgeVisual.group);
+  archipelagoGuidance.bridgeNavigation=!!bridge&&!!bridgeVisual;
+  archipelagoGuidance.bridgeWalk=!!bridge?.walkOpen&&!!bridgeVisual;
+  archipelagoGuidance.tidalWalk=trainingLand&&!!soyaLayout?.tidalSpur;
+  rollbook.updateArchipelago(archipelagoGuidance);
   let soijakLayout: SoijakLayout | null=null;
   let soijakScene: SoijakScene | null=null;
   if (region?.id==='ijak'&&SOIJAK_FEATURES.remaster&&!(import.meta.env.DEV&&new URLSearchParams(location.search).get('soijak')==='0')) {
@@ -2042,7 +2103,7 @@ async function init(): Promise<void> {
     }catch(e){soijakScene?.dispose();soijakScene?.group.removeFromParent();soijakScene=null;soijakLayout=null;soijakSurface=()=>null;console.warn(SOIJAK_MAIN_T.init,e);}
   }
   const scenery = coastalPlan(trees, piers, gp, terrainSurface, harborPlan, pierSites,
-    (x, z) => isNoLanding(gp?.noLanding, x, z) || harbor.keepOut(x, z));
+    (x, z) => groundExcluded(x,z) || harbor.keepOut(x, z));
   // Keep existing harbor fixtures, but remove decorative vegetation in validated walk corridors.
   for(const layout of [ijakLayout,soijakLayout]) if(layout) {
     const clearWalk = (x:number,z:number) => Object.values(layout.zones).some(zone=>zone && Math.hypot(x-zone.x,z-zone.z)<zone.radius+1) ||
@@ -2117,7 +2178,7 @@ async function init(): Promise<void> {
   barCrest = bar?.crest ?? null;
   mapSheet = new MapSheet(
     { canvas: $<HTMLCanvasElement>('mapCv'), now: $('mapNow'), legend: $('mapLegend'), spots: $('mapSpots'), note: $('mapNote') },
-    buildMapSpec(verifiedLookout&&harborPlaces?{...harborPlaces,viewpoints:harborPlaces.viewpoints?.map(sp=>sp.id==='soijak-lookout'?{...sp,x:verifiedLookout.x,z:verifiedLookout.z}:sp)}:harborPlaces, hf.meta.sandbars ?? [], hf.size, pierSites,DJ_INTEGRATED?archipelagoGuideSpots(DJ_MEOK,DJ_SHORE):[]),
+    buildMapSpec(verifiedLookout&&harborPlaces?{...harborPlaces,viewpoints:harborPlaces.viewpoints?.map(sp=>sp.id==='soijak-lookout'?{...sp,x:verifiedLookout.x,z:verifiedLookout.z}:sp)}:harborPlaces, hf.meta.sandbars ?? [], hf.size, pierSites,DJ_INTEGRATED?[...archipelagoGuideSpots(DJ_MEOK,DJ_SHORE), ...(bridgeVisual?[{id:'dj-training-bridge',name:TRAINING_BRIDGE_LABEL,x:TRAINING_BRIDGE_PASS.x,z:TRAINING_BRIDGE_PASS.z,guide:DJ_LAND_T.bridgeGuide}]:[])]:[]),
     hAt,
   );
   mapSheet.setPinRegion(terrainName);
@@ -2228,17 +2289,26 @@ async function init(): Promise<void> {
     clock,
     heightAt: playH,
     size: hf.size,
-    dryGroundOnlyRun: !!soyaLayout,
+    dryGroundOnlyRun: !!soyaLayout || trainingLand,
+    bridge: bridgeVisual?bridge:null,
+    blockWalkSkip:trainingLand?(x,z)=>inSoyaTidalSpur(soyaLayout,x,z):undefined,
     formEnabled: FORM_ENABLED,
     slowZone: FORM_ENABLED ? puldeungSlowZone(region?.id ?? null, bar, hAt) : undefined,
-    pier: { sites: terrainName === 'deokjeok' && !DEOKJEOK_TEST_ENABLED && !soyaLayout ? [] : pierSites, terrainSurface: surfaceAt, promenade: soijakLayout?.promenade ?? undefined },
+    pier: { sites: terrainName === 'deokjeok' && !DEOKJEOK_TEST_ENABLED && !soyaLayout && !trainingLand ? [] : pierSites, terrainSurface: surfaceAt, promenade: soijakLayout?.promenade ?? undefined },
     bar: bar ? { x: bar.x, z: bar.z, crest: bar.crest } : null,
     road: road ? { x: road.x, z: road.z, crest: road.crest } : null,
     noLanding: terrainName === 'deokjeok' ? () => true : harbor.empty ? (x, z) => isNoLanding(gp?.noLanding, x, z) : (x, z) => isNoLanding(gp?.noLanding, x, z) || harbor.keepOut(x, z),
-    gate: harbor.empty && !soijakLayout && !soyaLayout && !(terrainName === 'deokjeok' && DEOKJEOK_TEST_ENABLED) ? undefined : (x0, z0, x1, z1) => {
+    gate: harbor.empty && !soijakLayout && !soyaLayout && !trainingLand && !(terrainName === 'deokjeok' && DEOKJEOK_TEST_ENABLED) ? undefined : (x0, z0, x1, z1) => {
       if(terrainName === 'deokjeok' && DEOKJEOK_TEST_ENABLED && !testWalkBounds(x1,z1))return 'wall';
       const gate=harbor.walkGate(x0,z0,x1,z1);
       if(gate!=='ok')return gate;
+      if(trainingLand){
+        if(djLayout&&djPier&&guardedTrainingWalk((x,z)=>deokjeokTrainingWalkable(djLayout!,djPier!,x,z),x0,z0,x1,z1)==='ok')return 'ok';
+        if(bridgeVisual&&trainingBridgeWalkGate(bridge,x0,z0,x1,z1))return 'ok';
+        if(soyaLayout&&soyaSite&&soyaWalkGate&&soyaWalkGate(soyaLayout,soyaSite,x0,z0,x1,z1,{model,now:clock.t,comp:clock.comp,camp:journal?.soyaBook.memory.camp,ground:surfaceAt})==='ok')return 'ok';
+        if(mungapLand&&mungapSite&&guardedTrainingWalk((x,z)=>mungapTrainingWalkable(mungapLand!,mungapSite!,x,z),x0,z0,x1,z1)==='ok')return 'ok';
+        return 'wall';
+      }
       if(soijakScene?.walkGate(x0,z0,x1,z1)==='wall')return 'wall';
       if(soyaLayout && soyaSite && soyaWalkGate)return soyaWalkGate(soyaLayout,soyaSite,x0,z0,x1,z1);
       return djLayout && djLayoutApi ? djLayoutApi.deokjeokWalkGate(djLayout,x0,z0,x1,z1) : gate;
@@ -2604,6 +2674,15 @@ async function init(): Promise<void> {
       }catch(e){islandScene.group.removeFromParent();islandScene.dispose();throw e;}
     }catch(e){console.warn('deokjeok activity scene unavailable',e);}
   }
+  if(trainingLand&&djLayout){
+    try{
+      const {DeokjeokBicycle}=await import('./deokjeok/bicycle');
+      bike=new DeokjeokBicycle({layout:djLayout,scene:sea.scene,ground:surfaceAt,waterGround:playH,
+        highWater:tideEnvelope(model)[1],playing:()=>started,
+        blocked:()=>!started||!!play?.uiLock||clock.skipping||document.hidden,
+        neutral:()=>{input.releaseAll();input.resetRun();},notify:msg=>toaster.show(msg,4)});
+    }catch(e){console.warn('fictional bicycle practice unavailable',e);}
+  }
   let decorationLoading=false;
   const maybeDecoration=()=>{
     const m=jr.deokjeokMemory;
@@ -2628,6 +2707,7 @@ async function init(): Promise<void> {
         mungap = new MungapAboard({
           store,scene:sea.scene,boat:actors.boat,terrainSurface:surfaceAt,navHeight:playH,
           archipelago:DJ_POT,shoreDecoration:DJ_SHORE,openCabin:DJ_INTEGRATED?()=>{void cabin?.open();}:undefined,
+          landHere:mungapLand&&mungapSite?()=>pl.mode==='walk'&&pl.walkSupport.kind==='ground'&&pl.mooring?.berth.pierId===GAME_MUNGAP_PIER&&mungapTrainingWalkable(mungapLand!,mungapSite!,pl.pl.x,pl.pl.z)?mungapTrainingNode(mungapLand!,pl.pl.x,pl.pl.z):null:undefined,
           limit:hf.size*BOAT_LIMIT_FRAC,play:pl,
           active:()=>started,
           blocked:()=>!!pl.uiLock || !started || !!photo?.isOpen || !!photo?.fullAsking || neighborReading() || rollbook.isOpen || search.isOpen,
@@ -2683,11 +2763,13 @@ async function init(): Promise<void> {
         map: ()=>{openSheet('seaMap');mapTabs?.show('sea');refreshMap();},
         motionReduced: ()=>actors.calm,
         modelRef: ()=>modelFingerprint(),
+        tidalStatus:()=>soyaTidalStatus(soyaLayout,model,clock.t,clock.comp),
       });
       if (soyaScene) {
         let boardTexture:Texture|null=null,boardKey='';
         const updateExhibit=()=>{
           const memory=jr.soyaBook.memory;
+          if(trainingLand)soyaScene?.setCamp(memory.camp);
           const page=memory.pages.find(p=>p.pageId===memory.board?.pageId);
           const sample=page?.samples.find(v=>v.sampleId===memory.board?.sampleId);
           const key=sample?memory.generation+':'+memory.epoch+':'+sample.sampleId:'';
@@ -2751,13 +2833,6 @@ async function init(): Promise<void> {
   }
   resetPlay();
   if(DJ_INTEGRATED){
-    const terrainRev='dj-hf-efd4d5be';
-    let verified=false;
-    try{
-      const bytes=encodeU16(hf.data,hf.meta.hmin,hf.meta.hmax);
-      const digest=await crypto.subtle.digest('SHA-256',new Uint8Array(bytes.buffer as ArrayBuffer));
-      verified=hf.n===512&&hf.size===4000&&Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')==='efd4d5becaf3e22135c463396551d170036769f001e11444e3f54cd759e0ef71';
-    }catch{}
     const read=()=>jr.loadArchipelago();
     const save:typeof jr.saveArchipelago=(expected,op)=>jr.saveArchipelago(expected,op);
     const minute=()=>Math.min(1439,Math.floor(clock.hourOfDay()*60));
@@ -2842,7 +2917,7 @@ async function init(): Promise<void> {
       tideVillage:tideVillage?{state:()=>tideVillage?.state()}:null,
       deokjeok: deokjeok ? { layout:deokjeok.layout,state:()=>deokjeok?.state() } : null,
       mungap: mungap ? {state:()=>mungap?.state,open:()=>mungap?.isOpen} : null,
-      archipelago:DJ_INTEGRATED?{entry:djEntry,read:()=>jr.loadArchipelago(),state:()=>({meok:!!meokPanel,shore:!!boatShore,cabin:!!cabin,open:archOpen()})}:null,
+      archipelago:DJ_INTEGRATED?{entry:djEntry,land:{mungap:mungapLand,training:trainingLand,bridge:bridgeVisual?bridge:null,bike},read:()=>jr.loadArchipelago(),state:()=>({meok:!!meokPanel,shore:!!boatShore,cabin:!!cabin,open:archOpen()})}:null,
       soijak:soijak?{layout:soijak.layout,state:()=>soijak?.state()}:null,
       soya: soya ? {controller:soya,layout:soyaLayout,ecology:soyaEcology,scene:soyaScene} : null,
       assetsReady, actors, trails, sea, rig, scenery,

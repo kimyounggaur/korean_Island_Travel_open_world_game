@@ -4,6 +4,10 @@
  */
 import type { WalkGate } from '../play/session';
 import { distToSegment } from '../world/places';
+import { tidalWalkSurface, tidalWalkWindow, type TidalWalkReview } from '../archipelago/tidal-walk';
+import type { TideModel } from '../tide/model';
+import { CAMP_DEFAULT, translatedCampGround, validateCamp, campFloorClearance } from './life';
+import type { CampMemory } from './book';
 import { PIER, pierLocal, pierPoint, type HeightAt, type PierSite, type XZ } from '../world/pier-plan';
 
 export type SoyaPoint = XZ & { y: number };
@@ -30,7 +34,12 @@ export interface SoyaLayout {
   radii: Partial<Record<SoyaNode,number>>;
   /** 경사판 끝에서 지면 인계점까지의 검사된 중심선 */
   rampInland: SoyaPoint[];
+  gameOnlyExtensions?: boolean;
+  tidalSpur?: SoyaTidalSpur;
 }
+export interface SoyaTidalSpur { points: SoyaPoint[]; width:number; length:number; review:TidalWalkReview }
+export interface SoyaWalkOptions { model:TideModel; now:number; comp:number; camp?:CampMemory; ground?:HeightAt }
+export interface SoyaLayoutOptions { gameOnlyExtensions?:boolean }
 type Blocked = (x: number, z: number) => boolean;
 type Gate = (x0: number, z0: number, x1: number, z1: number) => string;
 
@@ -122,7 +131,7 @@ function clearDisk(p:XZ,r:number,ground:HeightAt,high:number,blocked:Blocked,gat
 
 /** 승인되지 않은 일반 해변은 사용하지 않는다. 양쪽 선석·경사판 없이는 core 미개방. */
 export function buildSoyaLayout(site:PierSite,ground:HeightAt,highWater:number,blocked:Blocked,
-    gate:Gate,waterGround:HeightAt=ground):SoyaLayout|null{
+    gate:Gate,waterGround:HeightAt=ground,options:SoyaLayoutOptions={}):SoyaLayout|null{
   if(site.id!=='soya-test-pier'||!site.ramp||site.berths.length!==2||!site.berths.every(b=>b.enabled))return null;
   const elevated=(p:XZ):SoyaPoint=>({...p,y:ground(p.x,p.z)});
   const rampInland=site.ramp.inlandPath.map(p=>elevated(pierPoint(site,p.s,p.t)));
@@ -133,6 +142,7 @@ export function buildSoyaLayout(site:PierSite,ground:HeightAt,highWater:number,b
   const routes:SoyaRoute[]=[];
   // 핵심 길 순서와 우회 귀환선부터 확인. 검증되지 않은 가지는 연결에서 제외한다.
   for(const [index,c] of CANDIDATES.entries()){
+    if(options.gameOnlyExtensions&&index>=8)continue;
     if(!points[c.from])continue;
     const positions=[raw[c.from],...(c.bends??[]),raw[c.to]];
     const m=measureSoyaRoute(positions,WIDTH,ground,highWater,blocked,gate,waterGround);
@@ -147,6 +157,29 @@ export function buildSoyaLayout(site:PierSite,ground:HeightAt,highWater:number,b
   }
   const coreRouteIds=CANDIDATES.slice(0,6).map(c=>c.from+'-'+c.to);
   if(!CORE.every(id=>points[id])||!coreRouteIds.every(id=>routes.some(r=>r.id===id)))return null;
+  const extra=options.gameOnlyExtensions===true;
+  if(extra){
+    // Fictional, bounded terrain-tested game camp. The original trial nodes are
+    // preserved. Equipment remains in the same relative coordinates in storage.
+    const branch:Record<'W'|'K'|'C'|'S',XZ>={W:{x:623,z:117},K:{x:623,z:127},C:{x:618,z:127},S:{x:610,z:127}};
+    const branchRoutes:Candidate[]=[{from:'L',to:'W',surface:'trail'},{from:'W',to:'K',surface:'trail'},{from:'K',to:'C',surface:'trail'},{from:'C',to:'S',surface:'trail'}];
+    if(validateCamp(CAMP_DEFAULT,translatedCampGround(ground,branch.C)).ok && clearDisk(branch.C,4,ground,highWater,blocked,gate,waterGround)){
+      const checked:SoyaRoute[]=[];
+      for(const c of branchRoutes){
+        const a=points[c.from]??branch[c.from as keyof typeof branch],b=branch[c.to as keyof typeof branch];
+        if(!a||!b)break;
+        const m=measureSoyaRoute([a,b],WIDTH,ground,highWater,blocked,gate,waterGround);
+        // The branch is a dry game trail; cross slope 0.14 is an upper bound,
+        // and only routes meeting the stricter old 0.08 mark comfortVerified.
+        if(!m||m.maxGrade>.12+1e-6||m.maxCross>.14+1e-6)break;
+        checked.push({...c,id:c.from+'-'+c.to,points:[a,b].map(elevated),width:WIDTH,...m,comfortVerified:m.maxCross<=CROSS_MAX});
+      }
+      if(checked.length===branchRoutes.length){
+        for(const id of ['W','K','C','S'] as const){points[id]=elevated(branch[id]);raw[id]=branch[id];}
+        routes.push(...checked);
+      }
+    }
+  }
   for(const [id,p] of Object.entries(points) as [SoyaNode,SoyaPoint][]){
     const goal=id==='D'?2.5:id==='C'?4:id==='L'?2.2:1.2;
     for(let r=goal;r>=.7;r-=.25){
@@ -154,7 +187,8 @@ export function buildSoyaLayout(site:PierSite,ground:HeightAt,highWater:number,b
     }
   }
   if(!radii.D||radii.D<2.2)return null;
-  return {points:points as SoyaLayout['points'],routes,radii,rampInland,closed:(Object.keys(raw) as SoyaNode[]).filter(id=>!points[id])};
+  const tidalSpur=extra?buildSoyaTidalSpur(points.D!,ground,waterGround,blocked,gate,highWater):undefined;
+  return {points:points as SoyaLayout['points'],routes,radii,rampInland,closed:(Object.keys(raw) as SoyaNode[]).filter(id=>!points[id]),...(extra?{gameOnlyExtensions:true,tidalSpur}:{} )};
 }
 
 /** 제한된 게임 시험 통로. 실제 섬 전체에 대한 보행 허가가 아니다. */
@@ -171,8 +205,62 @@ export function isSoyaWalkable(layout:SoyaLayout,site:PierSite,x:number,z:number
     return !!p&&radius!==undefined&&distance(p,{x,z})<=radius-PIER.PERSON_R;
   });
 }
-export function soyaWalkGate(layout:SoyaLayout,site:PierSite,x0:number,z0:number,x1:number,z1:number):WalkGate {
+const TIDAL_WIDTH=1.8;
+const TIDAL_END={x:585,z:103};
+/** Fictional tide-sensitive shore spur in game geometry, not an actual Soya
+ * causeway. All cross-sections and return direction are checked against terrain. */
+function buildSoyaTidalSpur(start:SoyaPoint,ground:HeightAt,waterGround:HeightAt,blocked:Blocked,gate:Gate,high:number):SoyaTidalSpur|undefined{
+  const pts=[start,TIDAL_END],m=measureSoyaRoute(pts,TIDAL_WIDTH,ground,-4.03,blocked,gate,waterGround);
+  if(!m||m.maxGrade>.20||m.maxCross>.16||m.length>25)return;
+  const n=Math.ceil(m.length/.25),dx=TIDAL_END.x-start.x,dz=TIDAL_END.z-start.z;
+  const cells=Array.from({length:n+1},(_,i)=>{
+    const x=start.x+dx*i/n,z=start.z+dz*i/n;
+    let minY=Infinity;
+    for(let j=-3;j<=3;j++){
+      const w=j*TIDAL_WIDTH/6,xx=x-dz*w/m.length,zz=z+dx*w/m.length;
+      minY=Math.min(minY,ground(xx,zz),waterGround(xx,zz));
+    }
+    return {stepM:i===0?0:m.length/n,minY};
+  });
+  if(cells.some(c=>!Number.isFinite(c.minY))||cells[0].minY<=high+.1||cells.at(-1)!.minY>=high-.1)return;
+  return {points:pts.map(p=>({...p,y:ground(p.x,p.z)})),width:TIDAL_WIDTH,length:m.length,review:{reviewed:true,placesVerified:true,routeVerified:true,returnVerified:true,bothDirections:true,cells}};
+}
+export function soyaTidalStatus(layout:SoyaLayout|null,model:TideModel,now:number,comp:number){
+  return tidalWalkWindow(layout?.tidalSpur?.review,model,now,comp);
+}
+export function soyaTidalSurface(layout:SoyaLayout|null,water:number){return tidalWalkSurface(layout?.tidalSpur?.review,water);}
+function tidalProgress(spur:SoyaTidalSpur,x:number,z:number):number|null {
+  const [a,b]=spur.points,dx=b.x-a.x,dz=b.z-a.z;
+  const f=Math.max(0,Math.min(1,((x-a.x)*dx+(z-a.z)*dz)/(spur.length*spur.length)));
+  return Math.hypot(x-a.x-dx*f,z-a.z-dz*f)<=spur.width/2-PIER.PERSON_R?f*spur.length:null;
+}
+export function inSoyaTidalSpur(layout:SoyaLayout|null,x:number,z:number):boolean {
+  return !!layout?.tidalSpur && tidalProgress(layout.tidalSpur,x,z)!==null &&
+    Math.hypot(x-layout.points.D.x,z-layout.points.D.z)>(layout.radii.D??2.5)-PIER.PERSON_R;
+}
+export function soyaWalkGate(layout:SoyaLayout,site:PierSite,x0:number,z0:number,x1:number,z1:number,options?:SoyaWalkOptions):WalkGate {
   const n=Math.max(1,Math.ceil(Math.hypot(x1-x0,z1-z0)/.1));
-  for(let i=0;i<=n;i++)if(!isSoyaWalkable(layout,site,x0+(x1-x0)*i/n,z0+(z1-z0)*i/n))return 'wall';
+  const c=layout.gameOnlyExtensions?layout.points.C:undefined;
+  const camper=options?.camp?.items??[];
+  const clearance=(x:number,z:number)=>c ? campFloorClearance(camper,x-c.x,z-c.z):Infinity;
+  let lastClear=clearance(x0,z0);
+  let lastTide=layout.tidalSpur ? tidalProgress(layout.tidalSpur,x0,z0):null;
+  let safe:boolean|undefined;
+  for(let i=0;i<=n;i++){
+    const x=x0+(x1-x0)*i/n,z=z0+(z1-z0)*i/n,clear=clearance(x,z);
+    if(clear<PIER.PERSON_R&&i>0&&(lastClear>=PIER.PERSON_R||clear<lastClear-1e-6))return 'wall';
+    lastClear=clear;
+    if(isSoyaWalkable(layout,site,x,z)){
+      lastTide=layout.tidalSpur?tidalProgress(layout.tidalSpur,x,z):null;
+      continue;
+    }
+    const prog=layout.tidalSpur&&options ? tidalProgress(layout.tidalSpur,x,z):null;
+    if(prog===null||!options)return 'wall';
+    if(safe===undefined)safe=soyaTidalStatus(layout,options.model,options.now,options.comp).safe;
+    // An unsafe forecast can never lock a walker offshore. Entry is refused;
+    // already-present explorers may only move toward the upper dry station.
+    if(!safe&&(lastTide===null||prog>lastTide+1e-6))return 'wall';
+    lastTide=prog;
+  }
   return 'ok';
 }

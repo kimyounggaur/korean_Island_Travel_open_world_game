@@ -1,5 +1,5 @@
 import { VILLAGE_COPY } from "./texts";
-import { getRollbookSections, isMungapOptIn, type MungapRollbookOptions, type RollbookSection, type RollbookCard } from '../data/rollbook-content';
+import { archipelagoRollbookSections, getRollbookSections, isMungapOptIn, type ArchipelagoRollbookOptions, type MungapRollbookOptions, type RollbookSection, type RollbookCard } from '../data/rollbook-content';
 import type {LoopFlags} from '../ijak/loop-flags';
 import { ROLLBOOK_T, LOOP_ACTION_T } from './texts';
 import { pierDiagram } from './pier-diagrams';
@@ -34,7 +34,7 @@ export class Rollbook {
   beforeOpen = () => {};
   onChange = () => {};
 
-  private readonly sections: readonly RollbookSection[];
+  private sections: readonly RollbookSection[];
 
   constructor(options: MungapRollbookOptions = { mungap: isMungapOptIn(location.search) }, loop?:LoopFlags) {
     const sections=getRollbookSections(options);
@@ -79,6 +79,14 @@ export class Rollbook {
     });
     this.prev.addEventListener('click', () => this.select(this.chapter - 1));
     this.next.addEventListener('click', () => this.select(this.chapter + 1));
+  }
+
+  /** The seven archipelago sections retain their identity and order. Swap
+   * only their guidance after the in-game geometry validation finishes. */
+  updateArchipelago(options:ArchipelagoRollbookOptions):void {
+    const updated=new Map(archipelagoRollbookSections(options).map(s=>[s.id,s]));
+    this.sections=this.sections.map(s=>updated.get(s.id)??s);
+    if(this.isOpen)this.render();
   }
 
   get isOpen(): boolean { return this.dialog.open; }

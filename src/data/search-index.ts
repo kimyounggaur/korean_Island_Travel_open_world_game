@@ -8,6 +8,7 @@ import { noteAuthor, noteText, revealed, visitedHints, type VillageContext } fro
 import { villageStampId, type HintId } from '../journal/record-box';
 import { VILLAGE_T } from '../ui/texts';
 import type { Stamp } from '../journal/stamps';
+import type { SourceRef } from '../archipelago/memory';
 import type { Journal } from '../journal/journal';
 import type { ObsSpot } from '../photo/flow';
 import type { PortalFile } from './island-portal';
@@ -28,6 +29,7 @@ export interface SearchEntry {
   hasPoint?: boolean;
   /** 읽기 전용 문갑도 답례 기록. 다른 섬의 항해록 도장/사진이 아니다. */
   mungapReply?: true;
+  archipelagoRef?: SourceRef;
   villageHint?: HintId;
 }
 export const normalizeSearch = (s: string): string => s.normalize('NFKC').toLocaleLowerCase('ko').replace(/\s+/g, ' ').trim();

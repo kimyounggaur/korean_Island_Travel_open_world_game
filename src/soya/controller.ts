@@ -1,8 +1,11 @@
-import { SOYA_T_TEXT } from '../ui/texts';
+import { SOYA_T_TEXT, SOYA_LAND_T as T } from '../ui/texts';
 import './soya.css';
 import type { PlaySession, ActKind } from '../play/session';
 import type { Berth } from '../world/pier-plan';
-import type { SoyaLayout } from './layout';
+import { inSoyaTidalSpur, soyaTidalSurface, type SoyaLayout } from './layout';
+import type { TidalWalkWindow } from '../archipelago/tidal-walk';
+import { translatedCampGround } from './life';
+import { createCampPanel } from './camp-ui';
 import { ACTION_LABELS, type SoyaEcology, type SoyaCandidate } from './ecology';
 import { examplePage, compareSamples, getSample, pageCategories, deletionImpact, type SoyaMemory, type SoyaPage, type SoyaSample, type SoyaSampleInput } from './book';
 import type { SoyaBook } from './memory';
@@ -10,7 +13,7 @@ import { createSeasonPanel, createStarPanel } from './life-ui';
 import { soyaFixedFrame, soyaTargetPixel, sampleSoyaShoreline, visibleSoya } from './observe';
 
 type Ref = {pageId:string;sampleId:string};
-type Mode = 'talk'|'observe'|'review'|'book'|'compare'|'season'|'stars';
+type Mode = 'talk'|'observe'|'review'|'book'|'compare'|'season'|'stars'|'camp'|'tidal';
 export interface SoyaCameraPose {
   x:number; y:number; z:number; yaw:number; pitch:number; fov:number;
   frame:{left:number;top:number;width:number;height:number};
@@ -24,7 +27,7 @@ export interface SoyaDeps {
   layout:SoyaLayout|null; ecology:SoyaEcology|null; book:SoyaBook;
   ground(x:number,z:number):number; playing():boolean; blocked():boolean;
   syncLocks():void; toast(s:string):void; motionReduced():boolean; map():void;
-  modelRef():string; photo?():void;
+  modelRef():string; photo?():void; tidalStatus?():TidalWalkWindow;
 }
 const D={x:601,z:86};
 const YAW=-Math.PI/2+.09, PITCH=-11*Math.PI/180;
@@ -109,7 +112,7 @@ export class SoyaController {
   document.addEventListener('keydown',this.keyListener,true);document.body.append(this.context,this.dialog);
  }
  get isOpen(){return this.mode!==null&&this.dialog.open;}
- get freezeClock(){return this.isOpen&&(this.mode==='book'||this.mode==='compare'||this.mode==='stars'||this.mode==='season');}
+ get freezeClock(){return this.isOpen&&(this.mode==='book'||this.mode==='compare'||this.mode==='stars'||this.mode==='season'||this.mode==='camp'||this.mode==='tidal');}
  get cameraPose():SoyaCameraPose|null{
   if(!this.isOpen||this.mode!=='observe'||!this.observationFrame)return null;
   const frame=this.observationFrame.getBoundingClientRect();if(!frame.width||!frame.height)return null;
@@ -137,8 +140,13 @@ export class SoyaController {
   if(!this.isOpen){const actions:{label:string;run:()=>void}[]=[];
    if(this.ready)actions.push({label:SOYA_T_TEXT.controller_043,run:()=>this.openObserve()});
    if(this.nearbyTalk)actions.push({label:this.bookSummary.board?(this.visitCount>1?SOYA_T_TEXT.controller_044:SOYA_T_TEXT.controller_045):SOYA_T_TEXT.controller_046,run:()=>this.openTalk()});
+   const extra=this.d.layout?.gameOnlyExtensions===true;
+   if(extra&&dry&&this.near(this.d.layout?.points.C,.48)&&t.actualSpeed<=.1)actions.push({label:T.openCamp,run:()=>this.openCamp()});
+   if(extra&&dry&&this.near(this.d.layout?.points.S,1.2)&&t.actualSpeed<=.1)actions.push({label:T.openStars,run:()=>this.openStars()});
+   if(extra&&dry&&this.near(D,2.8)&&this.d.layout?.tidalSpur)actions.push({label:T.tidalGuide,run:()=>this.openTidal()});
+   if(extra&&(!blocked||p.warnOn)&&!p.uiLock&&!p.missedOpen&&p.mode==='walk'&&p.walkSupport.kind==='ground'&&inSoyaTidalSpur(this.d.layout,p.pl.x,p.pl.z))actions.push({label:T.tidalRecall,run:()=>this.returnFromSpur()});
    if((this.ready||this.nearbyTalk)&&this.bookSummary.pages)actions.push({label:SOYA_T_TEXT.controller_047,run:()=>this.openBook()});
-   const key=actions.map(a=>a.label).join('|');if(key!==this.contextKey){this.contextKey=key;this.context.replaceChildren(...actions.map(a=>btn(a.label,a.run,'sy-context-btn')));}this.context.hidden=!actions.length||blocked;
+   const key=actions.map(a=>a.label).join('|');if(key!==this.contextKey){this.contextKey=key;this.context.replaceChildren(...actions.map(a=>btn(a.label,a.run,'sy-context-btn')));}this.context.hidden=!actions.length||(blocked&&!p.warnOn);
   }
   if(this.isOpen&&this.mode==='observe'){this.uiElapsed+=dt;if(this.uiElapsed>=.10){const elapsed=this.uiElapsed;this.uiElapsed=0;this.refreshObservation(elapsed);}}
  }
@@ -255,6 +263,34 @@ export class SoyaController {
   const line=(value:number,dash:boolean)=>svgNode('line',{x1:20,y1:mapY(value),x2:940,y2:mapY(value),stroke:dash?'#8E5D45':'#183E44','stroke-width':4,'stroke-dasharray':dash?'12 9':'none'});svg.append(line(height,true),line(high,false));const ground=spot==='F'?4.762:2.778;const xx=20+dist*920/160;svg.append(svgNode('line',{x1:xx,y1:mapY(ground),x2:xx,y2:220,stroke:'#98765B','stroke-width':2,'stroke-dasharray':'4 4'}),svgNode('circle',{cx:xx,cy:mapY(ground),r:7,fill:'#B46B3B'}));row.append(svg,el('p','sy-muted',`${spot}${SOYA_T_TEXT.controller_162}${ground.toFixed(2)}${SOYA_T_TEXT.controller_163}${ground-height>=.10?SOYA_T_TEXT.controller_165:ground-height<=-.05?SOYA_T_TEXT.controller_166:SOYA_T_TEXT.controller_167}${SOYA_T_TEXT.controller_164}${ground-high>=.10?SOYA_T_TEXT.controller_165:ground-high<=-.05?SOYA_T_TEXT.controller_166:SOYA_T_TEXT.controller_167}`));return row;
  }
  private async storePair(a:Ref,b:Ref){if(this.busy)return;this.busy=true;const n=++this.request;try{const r=await this.d.book.setPair(a,b);if(n===this.request&&this.isOpen)this.notice.textContent=r.status==='updated'?(r.persisted?SOYA_T_TEXT.controller_168:SOYA_T_TEXT.controller_169):SOYA_T_TEXT.controller_170;}finally{if(n===this.request)this.busy=false;}}
+ private openCamp(){
+  const point=this.d.layout?.points.C;
+  if(!point||!this.d.layout?.gameOnlyExtensions||!this.fieldReady()||!this.near(point,.48))return;
+  const init=this.d.book.memory;this.start('camp',T.campTitle);
+  this.content.append(createCampPanel({initial:init.camp,ground:translatedCampGround(this.d.ground,point),
+    apply:async camp=>{
+      if(!this.isOpen||this.mode!=='camp'||!this.fieldReady()||!this.near(point,.48))return false;
+      const r=await this.d.book.updateSettings({camp},init);return r.status==='updated';
+    },close:()=>this.cancel()}));
+ }
+ private openTidal(){
+  const route=this.d.layout?.tidalSpur;
+  if(!route||!this.fieldReady()||!this.near(D,2.8))return;
+  const window=this.d.tidalStatus?.();
+  const state=soyaTidalSurface(this.d.layout,this.data?.tide??NaN);
+  const label={connected:T.tidalConnected,partial:T.tidalPartial,submerged:T.tidalSubmerged,unknown:T.tidalUnknown}[state];
+  this.start('tidal',T.tidalTitle);
+  this.content.append(el('p','sy-quote',label),el('p','sy-muted',T.tidalInstructions),
+    el('p','',window?.safe?T.tidalReady(Math.round(window.roundtripSeconds??0)):T.tidalClosed),
+    el('p','sy-muted',T.tidalReturnOnly),btn(T.tidalClose,()=>this.cancel(),'sy-btn sy-primary'));
+ }
+ private returnFromSpur(){
+  const p=this.p,d=this.d.layout?.points.D;
+  if(!p||!d||!inSoyaTidalSpur(this.d.layout,p.pl.x,p.pl.z)||!this.d.playing()||(this.d.blocked()&&!p.warnOn)||p.uiLock||p.missedOpen||p.mode!=='walk'||p.walkSupport.kind!=='ground'||d.y-p.lv<=.1)return;
+  // Explicit user-triggered game recovery to the already validated dry
+  // observation area. Boat, berth, records and world time stay untouched.
+  p.pl.x=d.x;p.pl.z=d.z;this.d.toast(T.tidalRecalled);this.d.syncLocks();
+ }
  private openSeason(){const init=this.d.book.memory;this.start('season',SOYA_T_TEXT.controller_171);this.content.append(createSeasonPanel({initial:init.season,canApply:()=>this.d.book.writable&&!this.d.blocked(),apply:async s=>{const r=await this.d.book.updateSettings({season:s},init);if(r.status==='updated'&&this.isOpen){this.notice.textContent=r.persisted?SOYA_T_TEXT.controller_172:SOYA_T_TEXT.controller_173;return true;}return false;},close:()=>this.openBook(undefined,true)}));}
- private openStars(){const init=this.d.book.memory;this.start('stars',SOYA_T_TEXT.controller_113);this.content.append(createStarPanel({existing:init.stars,hour:this.data?.hour??12,skyAvailable:false,apply:async stars=>{const r=await this.d.book.updateSettings({stars},this.d.book.memory);if(r.status==='updated'&&this.isOpen){this.notice.textContent=r.persisted?SOYA_T_TEXT.controller_174:SOYA_T_TEXT.controller_173;return true;}return false;},close:()=>this.openBook(undefined,true)}));}
+ private openStars(){const init=this.d.book.memory;this.start('stars',SOYA_T_TEXT.controller_113);this.content.append(createStarPanel({existing:init.stars,hour:this.data?.hour??12,skyAvailable:!!this.d.layout?.gameOnlyExtensions&&this.fieldReady()&&this.near(this.d.layout.points.S,1.2),apply:async stars=>{const r=await this.d.book.updateSettings({stars},this.d.book.memory);if(r.status==='updated'&&this.isOpen){this.notice.textContent=r.persisted?SOYA_T_TEXT.controller_174:SOYA_T_TEXT.controller_173;return true;}return false;},close:()=>this.openBook(undefined,true)}));}
 }

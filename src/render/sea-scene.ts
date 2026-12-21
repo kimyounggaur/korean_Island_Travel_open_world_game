@@ -7,6 +7,7 @@ import type { PierPlan, TreeSpec } from '../world/props-plan';
 import { IslandProps } from './island-props';
 import type { HarborPlan } from '../world/harbor-plan';
 import type { Scenery } from '../world/coastal-plan';
+import { hasMeokCoast, MeokBirds } from './meok-coast';
 import { HorizonBand } from './horizon-band';
 import type { HorizonData } from '../world/horizon-data';
 
@@ -51,6 +52,7 @@ function makeUniforms() {
     uLin: { value: 0 },
     /** 하늘 그림 속 가짜 먼 섬 무늬(1 켬, 0 끔). 진짜 먼 섬 띠(HorizonBand)가 있으면 끈다 */
     uRidge: { value: 1 },
+    uMeokCoast: { value: 0 },
   };
 }
 export type SeaUniforms = ReturnType<typeof makeUniforms>;
@@ -69,6 +71,7 @@ export class SeaScene {
   private heightTex: THREE.DataTexture | null = null;
   private props: IslandProps | null = null;
   private horizon: HorizonBand | null = null;
+  private meokBirds: MeokBirds | null = null;
   private readonly sky: THREE.Mesh;
   private readonly sunL = new THREE.DirectionalLight(0xffffff, 2);
   private readonly hemi = new THREE.HemisphereLight(0xdff1fa, 0x9c9986, 1);
@@ -120,6 +123,8 @@ export class SeaScene {
     this.disposeWorld();
     const L = hf.size;
     this.size = L;
+    this.U.uMeokCoast.value=Number(hasMeokCoast(hf.meta));
+    if(this.U.uMeokCoast.value){this.meokBirds=new MeokBirds();this.scene.add(this.meokBirds.mesh);}
     const g = coastalGrid(hf);
     this.terrain = new THREE.Mesh(g, this.terrainMat);
     this.scene.add(this.terrain);
@@ -259,6 +264,7 @@ export class SeaScene {
     this.sky.position.copy(this.camera.position);
     this.horizon?.follow(this.camera.position);
     this.props?.updatePierEffects(this.camera.position);
+    this.meokBirds?.update(this.U.uTime.value,this.U.uWater.value,this.camera.position);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -321,6 +327,8 @@ export class SeaScene {
 
   private disposeWorld(): void {
     this.disposeProps();
+    this.meokBirds?.dispose();this.meokBirds=null;
+    this.U.uMeokCoast.value=0;
     this.setHorizon(null);
     if (this.terrain) {
       this.scene.remove(this.terrain);
