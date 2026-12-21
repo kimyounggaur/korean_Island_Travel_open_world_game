@@ -456,6 +456,71 @@ describe('대이작도 음판 소리', () => {
   });
 });
 
+describe('덕적도 창작 공연 · 기존 마스터와 취소 가능한 예약', () => {
+  it('정확한 타격 시각에만 예약하고 12초 안에 마지막 음이 끝난다', () => {
+    const {ctx, log} = fakeCtx();
+    const audio = new GameAudio(true, () => ctx);
+    expect(audio.playDeokjeokConcert('reed')).toBe(false);
+    audio.unlock();
+    expect(audio.playDeokjeokConcert('reed')).toBe(true);
+    const starts = [...new Set(log.oscs.map(o => o.start! - ctx.currentTime))];
+    expect(starts).toEqual([0, .75, 1.5, 3, 3.75, 4.5, 5.25, 6, 7.125, 8.25, 9, 9.75, 10.5]);
+    expect(log.oscs.every(o => o.stops[0]! - ctx.currentTime <= 12)).toBe(true);
+  });
+
+  it('명시 취소·탭 숨김·음소거·촬영·다른 연주 모두 아직 시작하지 않은 예약음까지 정리한다', () => {
+    for (const reason of ['cancel','hidden','mute','photo','greeting','tap']) {
+      const {ctx, log} = fakeCtx();
+      const audio = new GameAudio(true, () => ctx);
+      audio.unlock();
+      expect(audio.playDeokjeokConcert('pine')).toBe(true);
+      const scheduled = [...log.oscs];
+      if (reason === 'cancel') audio.cancelDeokjeokConcert();
+      if (reason === 'hidden') audio.setHidden(true);
+      if (reason === 'mute') audio.setEnabled(false);
+      if (reason === 'photo') audio.shutter();
+      if (reason === 'greeting') audio.playGreeting(greetingEvents({keys:[1],gapsMs:[0]}, 'wood'), 'wood');
+      if (reason === 'tap') audio.tapGreeting(1);
+      expect(scheduled.every(o => o.stops.includes(ctx.currentTime))).toBe(true);
+      const count = log.oscs.length;
+      audio.setHidden(false);
+      audio.setEnabled(true);
+      expect(log.oscs.length).toBe(count); // no replay of cancelled scheduled voices
+    }
+  });
+
+  it('도장을 누르면 음악이 아니라 짧은 나무 타격 한 번만 난다', () => {
+    const {ctx, log}=fakeCtx();
+    const audio=new GameAudio(true,()=>ctx);
+    audio.unlock();
+    expect(audio.tapDeokjeokStamp()).toBe(true);
+    expect(log.oscs).toHaveLength(3); // one strike, its partials
+    expect(log.oscs.every(o=>o.start===ctx.currentTime&&o.stops[0]!<=ctx.currentTime+.21)).toBe(true);
+    audio.setEnabled(false);
+    expect(audio.tapDeokjeokStamp()).toBe(false);
+    expect(log.oscs).toHaveLength(3);
+  });
+
+  it('기존 대이작도 연주의 취소까지 무심코 수행하지 않는다', () => {
+    const {ctx, log} = fakeCtx();
+    const audio = new GameAudio(true, () => ctx);
+    audio.unlock();
+    audio.playGreeting(greetingEvents({keys:[1],gapsMs:[0]}, 'wood'), 'wood');
+    audio.cancelDeokjeokConcert();
+    expect(log.oscs.every(o => !o.stops.includes(ctx.currentTime))).toBe(true);
+  });
+});
+
+describe('섬 사이 음악 전환', () => {
+  it('덕적도 음악을 시작하면 예약된 소이작도 음악을 정리한다', () => {
+    const {ctx, log} = fakeCtx(); const audio = new GameAudio(true, () => ctx); audio.unlock();
+    expect(audio.playSoijakPhrase('reply')).toBe(true);
+    const prior = log.oscs.slice();
+    expect(audio.playDeokjeokConcert('pine')).toBe(true);
+    expect(prior.every(o => o.stops.includes(ctx.currentTime))).toBe(true);
+  });
+});
+
 describe('소이작도 네 음과 짧은 종이 효과', () => {
   it('사용자 활성화 이전·무음·숨김에서 예약 없고 답장은 네 시작점, 피아노 배경 두 시작점', () => {
     const {ctx, log} = fakeCtx();

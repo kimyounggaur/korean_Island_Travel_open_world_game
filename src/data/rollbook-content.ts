@@ -84,7 +84,7 @@ export function soijakRollbookSection(features: SoijakFeatures): RollbookSection
   };
 }
 
-export function rollbookSections(gimpo: boolean, features: SoijakFeatures): readonly RollbookSection[] {
+export function rollbookSections(gimpo: boolean, features: SoijakFeatures, deokjeokTest = isDeokjeokTestEnabled(typeof location === 'undefined' ? '' : location.search)): readonly RollbookSection[] {
   return [
   {
     id: 'start',
@@ -365,6 +365,37 @@ export function rollbookSections(gimpo: boolean, features: SoijakFeatures): read
       },
     ],
   },
+  ...(deokjeokTest ? [{
+    id: 'deokjeok-travel',
+    title: '덕적도 · 내 배를 알아보는 항구',
+    summary: '실제 항구의 위치가 아닌 창작 시험 구역입니다. 안전한 선석과 마른 길에서 한 쌍의 깃발을 만들어요.',
+    cards: [
+      {id:'dj-travel', title:'다른 바다로 가기', caption:'인천 전체 해도에서 덕적도 선택',
+       body:'M 해도에서 인천 전체를 열고 덕적도 이동을 확인하세요. 이동은 바다 시각 30분을 더합니다. 오류가 나거나 배가 조종 불가 상태라면 기존 바다에 머무르고 다시 시도하세요.',
+       image:'dj-travel.webp', alt:'대이작도와 덕적도의 두 게임 바다 사이를 배가 이동하는 도식'},
+      {id:'dj-berth', title:'돌아서 사다리에 대기', caption:'열린 면과 실제 물때를 확인',
+       body:'선착장 가까이에서 제동하고 방향을 맞춘 뒤 기존 내리기 단추를 사용하세요. 시험 부두의 수위가 맞지 않을 때에는 이용 시간을 확인하고 충분히 깊은 대기 수역에서 기다립니다. 육지에서 다시 탈 때에는 처음 내렸던 사다리로 돌아오세요.',
+       image:'dj-berth.webp', alt:'잔교 앞에서 회전하고 사다리로 접근하는 배의 시험 조종 도식'},
+      {id:'dj-flags', title:'천 두 장 만들기', caption:'모양과 색 그리고 도장을 선택',
+       body:'마른 작업대 가까이에서 깃발 만들기를 선택하세요. 같은 무늬를 두 장에 찍고 견본을 보관하거나 정박한 배와 공방 한 쌍에 적용합니다. 저장에 실패하면 견본을 다시 확인하고 이전 상태를 보존하세요.',
+       image:'dj-flags.webp', alt:'나란히 찍은 청록색 솔가지 깃발 한 쌍의 창작 그림'},
+    ],
+  },{
+    id:'deokjeok-life',
+    title:'덕적도 · 공방에서 보낸 하루',
+    summary:'창작 마을에서 꾸미고 다시 항해하며 지난 작품과 풍경을 만나요.',
+    cards:[
+      {id:'dj-cabin', title:'배와 선실 꾸미기', caption:'안전한 정박 상태에서 외관과 전시 편집',
+       body:'도윤의 공방에서 배 외관을, 나루의 소품점에서 선실 여섯 자리를 바꿉니다. 선택 목록에서 호환되는 물건을 고르고 확정하세요. 취소하면 기존 장식이 남고, 정박을 해제하면 기존 조종으로 돌아옵니다.',
+       image:'dj-cabin.webp', alt:'작은 선실의 벽과 선반, 책상에 그림과 기념품을 놓은 모형 도식'},
+      {id:'dj-return', title:'다시 입항하기', caption:'출항하고 돌아오면 같은 깃발',
+       body:'천 한 쌍을 맡기고 같은 사다리에서 정상 승선해 먼바다로 직접 조종합니다. 다시 접근할 때 공방 쪽을 바라보세요. 선회와 물때가 우선이고, 인사를 보지 못했다면 실제 하선 뒤 작업대에서 찾아볼 수 있습니다.',
+       image:'dj-return.webp', alt:'항구 공방의 큰 깃발과 항해하는 배의 작은 깃발이 같은 무늬인 그림'},
+      {id:'dj-observe', title:'관찰하고 돌아오기', caption:'열린 산책길에서 무늬를 기억',
+       body:'솔숲 연습길과 자갈 관찰 자리는 검증을 통과한 경우에만 열립니다. 마른 자리에서 모양을 관찰하고 견본에 응용할 수 있습니다. 닫힌 길은 이용하지 말고 주황색 귀환 표시를 따라 배로 돌아가세요.',
+       image:'dj-observe.webp', alt:'마른 숲길과 자갈 관찰 지점에서 구명환 방향표로 돌아오는 도식'},
+    ],
+  }] as const : []),
   ...(gimpo ? [{
     id: 'gimpo-observation',
     title: '이웃 김포의 섬 관찰',
@@ -453,6 +484,18 @@ export interface MungapRollbookOptions {
 }
 
 /** 명시적 진입만 허용하며 위치 해시 또는 겉보기 비슷한 값은 허용하지 않는다. */
+/** The two unverified island prototypes must not share a landing environment. */
+export function isDeokjeokTestEnabled(
+  search: string,
+  enabled = import.meta.env.DEV || import.meta.env.VITE_DEOKJEOK_TEST === '1',
+  mungapAvailable = import.meta.env.DEV || import.meta.env.VITE_MUNGAP_WORKSHOP === '1',
+  soyaAvailable = import.meta.env.DEV && import.meta.env.VITE_SOYA_CORE !== '0',
+): boolean {
+  const params = new URLSearchParams(search);
+  const soyaTrial = soyaAvailable && params.get('terrain') === 'deokjeok' && params.get('soya') === '1';
+  return enabled && params.get('deokjeok') !== '0' && !isMungapOptIn(search, mungapAvailable) && !soyaTrial;
+}
+
 export function isMungapOptIn(
   search: string,
   buildEnabled = import.meta.env.DEV || import.meta.env.VITE_MUNGAP_WORKSHOP === '1',

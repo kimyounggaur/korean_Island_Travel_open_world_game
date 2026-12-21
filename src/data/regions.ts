@@ -114,8 +114,27 @@ export const PRACTICE = {
   startShiftH: 0,
 } as const satisfies RegionSpec;
 
+/**
+ * 덕적도 바다: 공식 하선 위치와 접근 등급은 아직 검토 중이다.
+ * 정식 카드는 생성하지 않고 기존 명부의 제안 점(287201008)을 통해 바다를 연다.
+ * 가상 선착장과 생활 장소는 명시적인 개발 시험 옵션에서만 추가한다.
+ */
+export const DEOKJEOK = {
+  id: 'deokjeok',
+  name: '덕적도 권역',
+  terrain: 'deokjeok',
+  cards: [],
+  tide: { bar: null, road: null },
+  guide: {
+    drive: { msg: '덕적도 바다의 윤곽을 보며 천천히 조종해 보세요.', sec: 6 },
+    next: { msg: '공방 처마에서 깃발을 찾아보세요.', sec: 5 },
+  },
+  startShiftH: 0,
+  chart: { x: -2950, z: -1625 },
+} as const satisfies RegionSpec;
+
 /** 이 게임이 아는 권역들. 새 권역은 여기에 더한다 */
-export const REGIONS = [IJAK, PRACTICE] as const;
+export const REGIONS = [IJAK, PRACTICE, DEOKJEOK] as const;
 
 /** 주소에 ?terrain=이 없을 때 여는 권역 */
 export const DEFAULT_REGION: RegionSpec = IJAK;

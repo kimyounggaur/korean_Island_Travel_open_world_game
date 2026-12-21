@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ROLLBOOK_SECTIONS, rollbookSections, MUNGAP_ROLLBOOK_SECTION, getRollbookSections, isMungapOptIn } from '../data/rollbook-content';
+import { ROLLBOOK_SECTIONS, rollbookSections, MUNGAP_ROLLBOOK_SECTION, getRollbookSections, isMungapOptIn, isDeokjeokTestEnabled } from '../data/rollbook-content';
 import { soijakFeatures } from '../data/soijak-content';
 import { enableGimpoObservation } from '../data/neighbors';
 import { SOIJAK_FEATURES } from '../data/soijak-content';
@@ -12,14 +12,14 @@ describe('그림 롤북의 교육 내용과 삽화', () => {
 
   it('기능 스위치별 장 및 그림 수를 유지하며 식별자와 파일명은 중복되지 않는다', () => {
     for (const [gimpo, soijak, chapters, images] of [[true, true, 11, 34], [true, false, 10, 30], [false, true, 10, 31], [false, false, 9, 27]] as const) {
-      const sections = rollbookSections(gimpo, soijakFeatures({ VITE_SOIJAK_REMASTER: soijak ? '1' : '0' }));
+      const sections = rollbookSections(gimpo, soijakFeatures({ VITE_SOIJAK_REMASTER: soijak ? '1' : '0' }), false);
       expect(sections).toHaveLength(chapters);
       expect(sections.flatMap(s => s.cards)).toHaveLength(images);
       expect(sections.some(s => s.id === 'soijak-remaster')).toBe(soijak);
       expect(sections.some(s => s.id === 'gimpo-observation')).toBe(gimpo);
     }
-    expect(ROLLBOOK_SECTIONS).toHaveLength(9 + Number(enableGimpoObservation) + Number(SOIJAK_FEATURES.remaster));
-    expect(cards).toHaveLength(27 + 3 * Number(enableGimpoObservation) + 4 * Number(SOIJAK_FEATURES.remaster));
+    expect(ROLLBOOK_SECTIONS).toHaveLength(9 + Number(enableGimpoObservation) + Number(SOIJAK_FEATURES.remaster) + 2 * Number(import.meta.env.DEV || import.meta.env.VITE_DEOKJEOK_TEST === '1'));
+    expect(cards).toHaveLength(27 + 3 * Number(enableGimpoObservation) + 4 * Number(SOIJAK_FEATURES.remaster) + 6 * Number(import.meta.env.DEV || import.meta.env.VITE_DEOKJEOK_TEST === '1'));
     expect(new Set(ROLLBOOK_SECTIONS.map((section) => section.id)).size).toBe(ROLLBOOK_SECTIONS.length);
     expect(new Set(cards.map((card) => card.id)).size).toBe(cards.length);
     expect(new Set(cards.map((card) => card.image)).size).toBe(cards.length);
@@ -95,6 +95,16 @@ describe('문갑도 롤북 검증 범위', () => {
       expect(isMungapOptIn(query, true)).toBe(false);
     }
     expect(isMungapOptIn('?terrain=deokjeok&mungap=1', false)).toBe(false);
+  });
+
+  it('문갑도 시험과 덕적도 시험 선석은 동시에 열리지 않는다', () => {
+    expect(isDeokjeokTestEnabled('', true, true)).toBe(true);
+    expect(isDeokjeokTestEnabled('?terrain=deokjeok&mungap=1', true, true)).toBe(false);
+    expect(isDeokjeokTestEnabled('?terrain=ijak&mungap=1', true, true)).toBe(true);
+    expect(isDeokjeokTestEnabled('?terrain=deokjeok&soya=1', true, true, true)).toBe(false);
+    expect(isDeokjeokTestEnabled('?terrain=deokjeok&soya=1', true, true, false)).toBe(true);
+    expect(isDeokjeokTestEnabled('?terrain=deokjeok&deokjeok=0', true, true)).toBe(false);
+    expect(isDeokjeokTestEnabled('', false, true)).toBe(false);
   });
 
   it('기존 장 순서를 보존하고 선상 세 장, 검증된 육상판만 네 장을 제공한다', () => {

@@ -5,6 +5,13 @@ import { aboutHtml } from './about';
 import { loadIslands } from '../data/islands';
 import { ROLLBOOK_SECTIONS } from '../data/rollbook-content';
 import * as ALL from './texts';
+import * as DJ_TEXTS from './deokjeok-texts';
+import * as DJ_MEMORY from './deokjeok-memory-copy';
+import * as DJ_TRAVEL from './deokjeok-travel-copy';
+import * as DJ_SCENE from './deokjeok-scene-copy';
+import * as DJ_CONTROLLER from './deokjeok-controller-copy';
+import * as DJ_WARDROBE from './deokjeok-wardrobe-copy';
+import * as DJ_PANEL from './deokjeok-panel-copy';
 import { DEM_CREDIT_EN, TEXTS } from './texts';
 
 const html = readFileSync('index.html', 'utf8');
@@ -76,6 +83,13 @@ function allTexts(): string[] {
     else if (v && typeof v === 'object') Object.values(v).forEach(walk);
   };
   walk(ALL);
+  walk(DJ_TEXTS);
+  walk(DJ_MEMORY);
+  walk(DJ_TRAVEL);
+  walk(DJ_SCENE);
+  walk(DJ_CONTROLLER);
+  walk(DJ_WARDROBE);
+  walk(DJ_PANEL);
   return out;
 }
 
@@ -93,7 +107,7 @@ describe('화면 글이 한 파일(texts.ts)에 모여 있다', () => {
 
   it('화면 코드(src, 내용 자료·개발 도구·개발자용 오류 제외)에 글이 따로 박혀 있지 않다', () => {
     const skipDir = [join('src', 'data'), join('src', 'world'), join('src', 'tools')];
-    const skipFile = [join('src', 'ui', 'texts.ts'), join('src', 'tide', 'fit.ts'), join('src', 'tide', 'tide-file.ts'), join('src', 'journal', 'store.ts')];
+    const skipFile = [join('src', 'ui', 'texts.ts'), join('src', 'ui', 'deokjeok-texts.ts'), ...['memory','travel','scene','controller','wardrobe','panel'].map(x=>join('src','ui','deokjeok-'+x+'-copy.ts')), join('src', 'tide', 'fit.ts'), join('src', 'tide', 'tide-file.ts'), join('src', 'journal', 'store.ts')];
     const files: string[] = [];
     const walk = (d: string): void => {
       for (const n of readdirSync(d)) {

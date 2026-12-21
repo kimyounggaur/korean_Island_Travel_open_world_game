@@ -4,6 +4,8 @@ import { MemoryStore } from './store';
 import { StampBook } from './stamps';
 import { blankCard, emptySoijak } from '../soijak/memory';
 import { defaultPotteryDesign } from '../mungap/pottery';
+import { DEFAULT_FLAG } from '../deokjeok/flag';
+import { activeFlag } from '../deokjeok/memory';
 import { examplePage } from '../soya/book';
 
 describe('island memories share the journal without overwriting each other', () => {
@@ -29,6 +31,8 @@ describe('island memories share the journal without overwriting each other', () 
       id: 'coexist-first', action: 'firstWork', design: defaultPotteryDesign(), seed: 17,
     });
     expect(first.ok).toBe(true);
+    const deokjeok = await journal.updateDeokjeok({type:'saveFlag', design:DEFAULT_FLAG, pair:true});
+    expect(deokjeok.ok).toBe(true);
     expect(await journal.updateSoijak(journal.soijakMemory, draft => {
       draft.cards[0].caption = 'Island';
       draft.cards[0].revision++;
@@ -38,6 +42,7 @@ describe('island memories share the journal without overwriting each other', () 
     const second = new Journal(store, new StampBook(), () => {});
     await second.init();
     expect(second.soijakMemory.cards[0].caption).toBe('Island');
+    expect(activeFlag(second.deokjeokMemory)).not.toBeNull();
     const oldSoijak = second.soijakMemory;
     await store.clear();
     expect((await store.loadMungap()).memory).toMatchObject({ generation: 1, firstWorkDone: false, pots: [] });
@@ -45,8 +50,11 @@ describe('island memories share the journal without overwriting each other', () 
     expect((await store.saveSoya(soya.memory,{kind:'board',ref:null})).status).toBe('conflict');
     expect((await store.saveMungap(first.memory, { id: 'stale', action: 'leave' })).reason).toBe('conflict');
     expect((await store.saveSoijak(oldSoijak, oldSoijak, [])).ok).toBe(false);
+    expect((await store.saveDeokjeok(deokjeok.memory, {type:'unpair'})).ok).toBe(false);
     const reloaded = new Journal(store, new StampBook(), () => {});
     await reloaded.init();
     expect(reloaded.soijakMemory).toEqual(emptySoijak(1));
+    expect(reloaded.deokjeokMemory.generation).toBe(1);
+    expect(activeFlag(reloaded.deokjeokMemory)).toBeNull();
   });
 });

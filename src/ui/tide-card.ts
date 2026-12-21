@@ -18,7 +18,7 @@ export const compText = (comp: number): string => TIDE_T.comp(comp);
 
 /** 왼쪽 위 '물때 카드'. 0단계 시안의 카드와 같은 모양으로 그린다. */
 export class TideCard {
-  crest: number;
+  crest: number | null;
   crestLabel: string;
   private lastDir = 0;
   private readonly el: Record<'num' | 'st' | 'clock' | 'phase' | 'comp' | 'next', HTMLElement>;
@@ -26,7 +26,7 @@ export class TideCard {
 
   constructor(
     private model: TideModel,
-    opts: { crest: number; crestLabel?: string },
+    opts: { crest: number | null; crestLabel?: string },
   ) {
     this.crest = opts.crest;
     this.crestLabel = opts.crestLabel ?? TIDE_T.crest;
@@ -83,29 +83,31 @@ export class TideCard {
     const span = 14;
     const Y = (v: number) => h / 2 - (v / 4.6) * (h / 2 - 3);
     const X = (x: number) => ((x - t0) / span) * w;
-    g.save();
-    g.beginPath();
-    g.rect(0, Y(C), w, h);
-    g.clip();
-    g.fillStyle = 'rgba(243,221,176,.45)';
-    g.beginPath();
-    g.moveTo(0, Y(C));
-    for (let i = 0; i <= 80; i++) {
-      const tt = t0 + (span * i) / 80;
-      g.lineTo(X(tt), Y(Math.min(level(m, tt), C)));
+    if (C !== null) {
+      g.save();
+      g.beginPath();
+      g.rect(0, Y(C), w, h);
+      g.clip();
+      g.fillStyle = 'rgba(243,221,176,.45)';
+      g.beginPath();
+      g.moveTo(0, Y(C));
+      for (let i = 0; i <= 80; i++) {
+        const tt = t0 + (span * i) / 80;
+        g.lineTo(X(tt), Y(Math.min(level(m, tt), C)));
+      }
+      g.lineTo(w, Y(C));
+      g.closePath();
+      g.fill();
+      g.restore();
+      g.setLineDash([3, 3]);
+      g.strokeStyle = 'rgba(243,221,176,.8)';
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(0, Y(C));
+      g.lineTo(w, Y(C));
+      g.stroke();
+      g.setLineDash([]);
     }
-    g.lineTo(w, Y(C));
-    g.closePath();
-    g.fill();
-    g.restore();
-    g.setLineDash([3, 3]);
-    g.strokeStyle = 'rgba(243,221,176,.8)';
-    g.lineWidth = 1;
-    g.beginPath();
-    g.moveTo(0, Y(C));
-    g.lineTo(w, Y(C));
-    g.stroke();
-    g.setLineDash([]);
     g.strokeStyle = '#8fe0d6';
     g.lineWidth = 2;
     g.beginPath();
@@ -130,7 +132,7 @@ export class TideCard {
     g.fillStyle = 'rgba(255,248,234,.85)';
     g.font = '10px "IBM Plex Sans KR",sans-serif';
     g.textAlign = 'right';
-    g.fillText(this.crestLabel, w - 2, Math.max(11, Y(C) - 3));
+    if (C !== null) g.fillText(this.crestLabel, w - 2, Math.max(11, Y(C) - 3));
     g.textAlign = 'start';
   }
 }

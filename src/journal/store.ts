@@ -10,6 +10,9 @@ import { emptySoijak, cloneSoijak, decodeSoijak, mergeSoijak, normalizeSoijakPho
 import { clearedIjak, cloneIjak, decodeIjak, IJAK_MEMORY_KEY, mergeIjak, type IjakChanges, type IjakMemory } from '../ijak/memory';
 import { applySoya, decodeSoya, SOYA_MEMORY_KEY, type DecodedSoya, type SoyaMemory, type SoyaMutation, type SoyaChangeResult } from '../soya/book';
 
+import { DEOKJEOK_MEMORY_KEY, cloneDeokjeok, decodeDeokjeok, mergeDeokjeok, sameDeokjeokValue, type DeokjeokMemory, type DeokjeokAction, type DeokjeokReason } from '../deokjeok/memory';
+import { invalidCabinLinks } from '../deokjeok/links';
+
 export type PhotoSlot = 'low' | 'high' | 'free';
 
 export interface PhotoRecord {
@@ -42,6 +45,7 @@ export interface Saved {
   photos: PhotoRecord[];
   quiz: QuizAnswer | null;
   ijak?: unknown;
+  deokjeok?: unknown;
   soijak?: unknown;
   soya?: unknown;
 }
@@ -54,6 +58,7 @@ export interface JournalStore {
   deletePhoto(id: string, generation?: number): Promise<void>;
   setQuiz(q: QuizAnswer, generation?: number): Promise<void>;
   saveIjak(expected: IjakMemory, changes: IjakChanges, pins: readonly PinCheck[]): Promise<StoreIjakResult>;
+  saveDeokjeok(expected: DeokjeokMemory, action: DeokjeokAction): Promise<StoreDeokjeokResult>;
   loadMungap(): Promise<MungapRead>;
   saveMungap(expected: MungapMemory, operation: MungapOperation): Promise<MungapResult>;
   saveSoijak(expected: SoijakMemory, desired: SoijakMemory, pins: readonly PinCheck[], repair?: boolean): Promise<StoreSoijakResult>;
@@ -93,6 +98,23 @@ export interface StorePhotoResult {
 export interface StoreSoijakResult { ok: boolean; memory: SoijakMemory; writable: boolean }
 export interface StoreSoyaResult extends SoyaChangeResult { writable: boolean }
 export interface StoreIjakResult { ok: boolean; memory: IjakMemory; writable: boolean }
+export interface StoreDeokjeokResult { ok:boolean; memory:DeokjeokMemory; writable:boolean; changed?:boolean; reason?:DeokjeokReason }
+function updateDeokjeokRecord(raw:unknown, ijak:unknown, photos:PhotoRecord[], expected:DeokjeokMemory, action:DeokjeokAction):StoreDeokjeokResult {
+  const common=decodeIjak(ijak),generation=common.memory.generation;
+  const decoded=decodeDeokjeok(raw,generation),memory=decoded.memory,writable=decoded.writable && common.writable;
+  if(!writable)return {ok:false,memory,writable,reason:'readonly'};
+  const result=mergeDeokjeok(memory,expected,action);
+  if(!result.ok)return {...result,writable};
+  // The source owner must validate new references, in the same transaction.
+  // Existing lost sources remain removable instead of preventing unrelated changes.
+  if(action.type==='cabin'){
+    const invalid=invalidCabinLinks(result.memory.cabin,{photos,ijak},generation);
+    if(invalid.some(key=>!sameDeokjeokValue(result.memory.cabin[key as keyof typeof memory.cabin], memory.cabin[key as keyof typeof memory.cabin])))return {ok:false,memory,writable,reason:'missing'};
+  }
+  // No Seungbong owner records in this baseline: never synthesize a new stitch.
+  if(action.type==='saveFlag' && action.design.stitchRef && !memory.flags.some(f=>sameDeokjeokValue(f.stitchRef,action.design.stitchRef)))return {ok:false,memory,writable,reason:'missing'};
+  return {...result,writable,changed:result.memory.version!==memory.version};
+}
 export class StaleJournalError extends Error {}
 function checkGeneration(raw: unknown, generation: number | undefined): void {
   if (generation !== undefined && decodeIjak(raw).memory.generation !== generation) throw new StaleJournalError(JOURNAL_T.staleGeneration);
@@ -255,12 +277,13 @@ export class MemoryStore implements JournalStore {
   private photos = new Map<string, PhotoRecord>();
   private quiz: QuizAnswer | null = null;
   private ijak: unknown;
+  private deokjeok: unknown;
   private mungap: unknown;
   private soijak: unknown;
   private soya: unknown;
 
   async load(): Promise<Saved> {
-    return { stamps: [...this.stamps.values()], photos: [...this.photos.values()], quiz: this.quiz, ijak: this.ijak ? structuredClone(this.ijak) : undefined, soijak: this.soijak ? structuredClone(this.soijak) : undefined, soya: this.soya ? structuredClone(this.soya) : undefined };
+    return { stamps: [...this.stamps.values()], photos: [...this.photos.values()], quiz: this.quiz, ijak: this.ijak ? structuredClone(this.ijak) : undefined, deokjeok: this.deokjeok ? structuredClone(this.deokjeok) : undefined, soijak: this.soijak ? structuredClone(this.soijak) : undefined, soya: this.soya ? structuredClone(this.soya) : undefined };
   }
   async putStamp(s: Stamp, generation?: number): Promise<void> {
     checkGeneration(this.ijak, generation);
@@ -287,6 +310,11 @@ export class MemoryStore implements JournalStore {
     for (const p of records) if (p) this.photos.set(p.id, p);
     this.ijak = cloneIjak(next);
     return { ok: true, memory: next, writable };
+  }
+  async saveDeokjeok(expected:DeokjeokMemory,action:DeokjeokAction):Promise<StoreDeokjeokResult>{
+    const result=updateDeokjeokRecord(this.deokjeok,this.ijak,[...this.photos.values()],expected,action);
+    if(result.ok)this.deokjeok=cloneDeokjeok(result.memory);
+    return result;
   }
   async loadMungap(): Promise<MungapRead> { return readMungap(this.mungap, this.ijak); }
   async saveMungap(expected: MungapMemory, operation: MungapOperation): Promise<MungapResult> {
@@ -328,6 +356,7 @@ export class MemoryStore implements JournalStore {
     return { ...change, writable: decoded.writable };
   }
   async clear(): Promise<IjakMemory> {
+    this.deokjeok=undefined;
     this.soya = undefined;
     this.stamps.clear();
     this.photos.clear();
@@ -421,15 +450,16 @@ class IdbStore implements JournalStore {
 
   async load(): Promise<Saved> {
     const tx = this.db.transaction([S_STAMPS, S_PHOTOS, S_META], 'readonly');
-    const [stamps, photos, quiz, ijak, soijak, soya] = await Promise.all([
+    const [stamps, photos, quiz, ijak, deokjeok, soijak, soya] = await Promise.all([
       asPromise(tx.objectStore(S_STAMPS).getAll() as IDBRequest<Stamp[]>),
       asPromise(tx.objectStore(S_PHOTOS).getAll() as IDBRequest<PhotoRecord[]>),
       asPromise(tx.objectStore(S_META).get('quiz') as IDBRequest<{ key: string; ok: boolean; pick: string } | undefined>),
       asPromise(tx.objectStore(S_META).get(IJAK_MEMORY_KEY)),
+      asPromise(tx.objectStore(S_META).get(DEOKJEOK_MEMORY_KEY)),
       asPromise(tx.objectStore(S_META).get(SOIJAK_MEMORY_KEY)),
       asPromise(tx.objectStore(S_META).get(SOYA_MEMORY_KEY)),
     ]);
-    return { stamps, photos, quiz: quiz ? { ok: quiz.ok, pick: quiz.pick } : null, ijak, soijak, soya };
+    return { stamps, photos, quiz: quiz ? { ok: quiz.ok, pick: quiz.pick } : null, ijak, deokjeok, soijak, soya };
   }
   putStamp(s: Stamp, generation?: number): Promise<void> {
     return this.write(S_STAMPS, (st) => void st.put(s), generation);
@@ -468,6 +498,21 @@ class IdbStore implements JournalStore {
       try { tx.abort(); } catch { /* 이미 종료 */ }
       await done.catch(() => {});
       throw e;
+    }
+  }
+  async saveDeokjeok(expected:DeokjeokMemory,action:DeokjeokAction):Promise<StoreDeokjeokResult>{
+    const tx=this.db.transaction([S_META,S_PHOTOS],'readwrite'),done=txDone(tx),meta=tx.objectStore(S_META);
+    try {
+      const [raw,ijak,photos]=await Promise.all([
+        asPromise(meta.get(DEOKJEOK_MEMORY_KEY)),asPromise(meta.get(IJAK_MEMORY_KEY)),
+        action.type==='cabin'?asPromise(tx.objectStore(S_PHOTOS).getAll() as IDBRequest<PhotoRecord[]>):Promise.resolve([] as PhotoRecord[]),
+      ]);
+      const result=updateDeokjeokRecord(raw,ijak,photos,expected,action);
+      if(result.ok&&result.changed)meta.put({key:DEOKJEOK_MEMORY_KEY,...result.memory});
+      await done;return result;
+    }catch(e){
+      try{tx.abort();}catch{/* already complete */}
+      await done.catch(()=>{});throw e;
     }
   }
   async loadMungap(): Promise<MungapRead> {
