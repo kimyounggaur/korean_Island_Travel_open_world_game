@@ -44,7 +44,7 @@ const region=(page:Page)=>page.evaluate(()=>(window.__iiv as unknown as Probe).r
 const time=(page:Page)=>page.evaluate(()=>(window.__iiv as unknown as Probe).clock.t);
 
 test('Q01–Q06: 인천 전체에서 실제 덕적도 왕복, 취소 후 정확히 반 시간 인계',async({page},info)=>{
-  test.setTimeout(240_000);
+  test.setTimeout(process.env.PW_SWIFTSHADER === '1' ? 720_000 : 240_000);
   test.skip(info.project.name!=='desktop','권역·저장 인계는 화면 크기와 무관');
   const errors=trackErrors(page);
   await start(page);
@@ -64,6 +64,8 @@ test('Q01–Q06: 인천 전체에서 실제 덕적도 왕복, 취소 후 정확�
   const broken='**/terrain/deokjeok.json';
   await page.route(broken, r=>r.abort());
   await dialog.getByRole('button',{name:'이 바다로 이동',exact:true}).click();
+  // The action is renamed after a failed preflight, so the original dialog filter no longer matches.
+  dialog=page.locator('dialog[open]').filter({has:page.getByRole('button',{name:'다시 시도',exact:true})});
   await expect(dialog.getByRole('button',{name:'다시 시도',exact:true})).toBeEnabled();
   expect(await region(page)).toBe('ijak');
   expect(await time(page)).toBeCloseTo(t0,6);
