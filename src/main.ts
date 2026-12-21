@@ -1,3 +1,4 @@
+import { SOYA_T_TEXT } from './ui/texts';
 import { IJAK_CORE_T } from './ui/texts';
 import './styles.css';
 import './ui/neighbor.css';
@@ -77,6 +78,12 @@ import { islandWeather, weatherFog } from './ijak/ambience';
 import type { MungapAboard } from './mungap/aboard';
 import { MUNGAP_ABOARD_T } from './ui/texts';
 import { SOIJAK_MAIN_T } from './ui/texts';
+import type { SoyaLayout } from './soya/layout';
+import type { SoyaController } from './soya/controller';
+import type { SoyaScene } from './soya/scene';
+import type { SoyaEcology } from './soya/ecology';
+import { CanvasTexture, SRGBColorSpace, type Texture } from 'three';
+import { tidePhase } from './soya/shoreline';
 
 
 /** 운영에서 쾌속정 변신을 켠다. 필요할 때 빌드 설정으로 끌 수 있고 시험 통로는 DEV에서만 남는다. */
@@ -86,6 +93,12 @@ const FORM_ENABLED = import.meta.env.DEV || import.meta.env.VITE_SPEEDBOAT !== '
 const tideFiles = import.meta.glob<TideFile>('./data/tide.json', { eager: true, import: 'default' });
 const tideFile: TideFile | undefined = Object.values(tideFiles)[0];
 const model: TideModel = tideFile?.model ?? PROTOTYPE_MODEL;
+function modelFingerprint():string {
+  if (!tideFile) return 'prototype-m2-s2-v1';
+  let h=2166136261;
+  for(const c of JSON.stringify(model)) h=Math.imul(h^c.charCodeAt(0),16777619);
+  return 'tide-'+(h>>>0).toString(16).padStart(8,'0');
+}
 /**
  * 이 화면이 여는 바다: 주소의 ?terrain=<지형 이름>, 없으면 대이작도 권역.
  * 카드 목록, 물때 장소의 역할, 안내 말풍선, 시작 물때 어긋남은 권역 설명(src/data/regions.ts)에서 읽는다.
@@ -113,6 +126,27 @@ const ijakFeatures: IjakFeatures = {
 let ijak: IjakController | undefined;
 let soijak: SoijakController | undefined;
 let soijakSurface: (x:number,z:number)=>number|null = ()=>null;
+// Unreviewed Soya remains read-only outside an explicit development session. No registry promotion.
+const SOYA_ENABLED = terrainName === 'deokjeok' && import.meta.env.VITE_SOYA_CORE !== '0' &&
+  !(import.meta.env.DEV && new URLSearchParams(location.search).get('soya') === '0');
+const SOYA_TRIAL = import.meta.env.DEV && SOYA_ENABLED && !MUNGAP_ENABLED && new URLSearchParams(location.search).get('soya') === '1';
+let soya: SoyaController | undefined;
+let soyaScene: SoyaScene | undefined;
+let soyaEcology: SoyaEcology | undefined;
+let soyaCameraActive = false;
+let soyaQuiet = false;
+let soyaQuietButton: HTMLButtonElement | null = null;
+let soyaSavedFov = 55;
+function restoreSoyaCamera(): void {
+  if (!soyaCameraActive) return;
+  soyaCameraActive = false;
+  sea.camera.clearViewOffset();
+  sea.camera.aspect = innerWidth / innerHeight;
+  sea.camera.fov = soyaSavedFov;
+  sea.camera.updateProjectionMatrix();
+  rig.snap();
+}
+
 /**
  * 시작 시각 이동(시간). 놀이를 시작하고 풀등이 드러나기까지 실제 3분 안팎이 되도록 시작을 앞뒤로 옮기는 설정값이다.
  * 물때 파일을 새로 맞춘 뒤 `npm run tide:start`를 돌려 보고, 안내하는 값을 권역 설명(src/data/regions.ts)의 startShiftH에 넣는다. 기본 모형은 0으로 3.0분이다.
@@ -204,7 +238,7 @@ function neighborReading(): boolean {
 }
 function canOpenNeighbor(): boolean {
   return started && !!play && !play.missedOpen && !play.warnOn && !clock.skipping &&
-    !photo?.isOpen && !photo?.fullAsking && !rollbook.isOpen && !soijak?.isOpen && !mungap?.isOpen;
+    !photo?.isOpen && !photo?.fullAsking && !rollbook.isOpen && !soijak?.isOpen && !mungap?.isOpen && !soya?.isOpen;
 }
 function neighborActivityChanged(active: boolean): void {
   if (active) {
@@ -283,7 +317,7 @@ function closeSheets(): void {
   chartReturnFocus = null;
 }
 function openSheet(id: string): void {
-  ijak?.cancel(); soijak?.cancel();
+  ijak?.cancel(); soijak?.cancel(); soya?.cancel();
   photo?.cancelPendingJournal();
   const active = document.activeElement as HTMLElement | null;
   const fromChart = $('seaMap').classList.contains('open');
@@ -515,7 +549,9 @@ function syncGuide(): void {
     canTrySpeedboat,
     busy,
   });
-  const line = id ? guideTextOf(region?.guide, id) : null;
+  const line = id && terrainName === 'deokjeok'
+    ? id === 'drive' ? {msg:SOYA_TRIAL ? SOYA_T_TEXT.main_001 : SOYA_T_TEXT.main_002,sec:5} : null
+    : id ? guideTextOf(region?.guide, id) : null;
   if (id && line && toaster.showIfIdle(line.msg, line.sec)) guide.mark(id);
 }
 
@@ -557,7 +593,7 @@ function resetPlay(): void {
   if (!play) return;
   clearNeighborReading();
   mungap?.forceClose();
-  ijak?.reset(); soijak?.reset();
+  ijak?.reset(); soijak?.reset(); soya?.reset();
   leverNotice.reset();
   input.resetRun();
   if (settings.value.lever) input.releaseAll();
@@ -579,6 +615,13 @@ function resetPlay(): void {
 
 /** 실제 누름과 보행 상태만 가볍게 표시한다. 토글 선택은 잠금 중에도 보존한다. */
 function syncRun(): void {
+  if (soyaQuietButton) {
+    const show = !!soyaScene && started && play?.mode==='walk' && play.walkSupport.kind==='ground' &&
+      !play.uiLock && !play.warnOn && !play.missedOpen && !clock.skipping;
+    if(!show) soyaQuiet=false;
+    soyaQuietButton.hidden=!show;
+    soyaQuietButton.setAttribute('aria-pressed',String(soyaQuiet));
+  }
   hud.setRun(started && play?.mode === 'walk', input.running, input.runLatched);
 }
 
@@ -587,9 +630,14 @@ function syncLocks(): void {
   input.sheetOpen = !!document.querySelector('.sheet.open');
   if (!play) return;
   const full = !!photo?.fullAsking;
-  play.uiLock = full || !!photo?.isOpen || input.sheetOpen || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!soijak?.isOpen || !!mungap?.isOpen;
+  play.uiLock = full || !!photo?.isOpen || input.sheetOpen || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!soijak?.isOpen || !!mungap?.isOpen || !!soya?.isOpen;
   if (play.uiLock) { activePierTarget = null; pierHud.render(null); }
-  input.locked = play.missedOpen || full || !started || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!soijak?.isOpen || !!mungap?.isOpen;
+  input.locked = play.missedOpen || full || !started || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!soijak?.isOpen || !!mungap?.isOpen || !!soya?.isOpen;
+  if (soya?.isOpen) {
+    input.resetRun();
+    input.releaseAll();
+  }
+  if (!soya?.cameraPose) restoreSoyaCamera();
   // 사진기에서는 F·Escape와 둘러보기를 유지하고 달리기 입력만 별도로 막는다.
   input.runBlocked = play.uiLock || clock.skipping || neighborReading();
   syncRun();
@@ -719,11 +767,12 @@ function syncButtons(): void {
 }
 
 function doAct(): void {
-  if (!started || !play || photo?.isOpen || neighborReading() || soijak?.isOpen || input.locked || input.sheetOpen) return;
+  if (!started || !play || photo?.isOpen || neighborReading() || soijak?.isOpen || soya?.isOpen || input.locked || input.sheetOpen) return;
   const beforeBerth = play.mooring?.berth ?? null;
   const k = play.doAct();
   ijak?.act(k, beforeBerth, play.mooring?.berth.pierId ?? null);
   soijak?.act(k, beforeBerth, play.mooring?.berth.pierId ?? null, play.at);
+  soya?.act(k, beforeBerth, play.mooring?.berth.pierId ?? null);
   if (k) {
     if (settings.value.lever) input.releaseAll();
     neutralLeverIfNeeded();
@@ -740,7 +789,7 @@ function doAct(): void {
 }
 
 function doForm(): void {
-  if (!FORM_ENABLED || !started || !play || input.locked || input.sheetOpen || photo?.isOpen || photo?.fullAsking) return;
+  if (!FORM_ENABLED || !started || !play || input.locked || input.sheetOpen || photo?.isOpen || photo?.fullAsking || soya?.isOpen) return;
   play.requestForm();
   syncButtons();
 }
@@ -774,14 +823,14 @@ function doPhoto():void {
   photo?.doShot();
 }
 function toggleView(): void {
-  if (!started || photo?.isOpen || neighborReading() || soijak?.isOpen || mungap?.isOpen) return;
+  if (!started || photo?.isOpen || neighborReading() || soijak?.isOpen || mungap?.isOpen || soya?.isOpen) return;
   soijak?.leaveView();
   high = !high;
   hud.setView(high);
 }
 
 function skipTo(kind: 'low' | 'high'): void {
-  if (neighborReading() || mungap?.isOpen || soijak?.isOpen) return;
+  if (neighborReading() || mungap?.isOpen || soijak?.isOpen || soya?.isOpen) return;
   mungap?.discontinuity();
   soijak?.cancel();
   const to = nextExtreme(model, clock.t, kind);
@@ -798,9 +847,14 @@ function skipTo(kind: 'low' | 'high'): void {
 }
 
 function wireUi(): void {
+  if (terrainName === 'deokjeok' && !MUNGAP_ENABLED) {
+    const intro=$('start').querySelector('p');
+    if(intro)intro.textContent=SOYA_TRIAL ? SOYA_T_TEXT.main_003 :
+      SOYA_T_TEXT.main_004;
+  }
   $('keys').textContent = FORM_ENABLED ? `${HUD_T.keys} · ${FORM_T.key}` : HUD_T.keys;
   search.beforeOpen = () => {
-    ijak?.cancel(); soijak?.cancel();
+    ijak?.cancel(); soijak?.cancel(); soya?.cancel();
     photo?.cancelPendingJournal(); photo?.close();
     // 지도에서 연 검색은 기존 지도 탭과 시야를 보존한다. dialog가 게임 입력을 차단하고 취소 시 포커스를 되돌린다.
     if (!$('seaMap').classList.contains('open') && !journalUi?.neighborActive) closeSheets();
@@ -871,7 +925,7 @@ function wireUi(): void {
     if (play?.recoverPier()) {
       input.resetRun();
       syncLocks();
-      ijak?.reset(); soijak?.reset();
+      ijak?.reset(); soijak?.reset(); soya?.reset();
       trails.clear(); track.cut(); input.camYaw = 0;
       lookSeen = input.lookMoves;
       camFollow.reset(play.pl.yaw);
@@ -885,7 +939,7 @@ function wireUi(): void {
     openSheet('seaMap'); mapTabs.show('sea'); refreshMap();
     mapSheet.select('pier', id, true);
   };
-  rollbook.beforeOpen = () => { ijak?.cancel(); soijak?.cancel(); photo?.cancelPendingJournal(); closeSheets(); };
+  rollbook.beforeOpen = () => { ijak?.cancel(); soijak?.cancel(); soya?.cancel(); photo?.cancelPendingJournal(); closeSheets(); };
   rollbook.onChange = () => { mungap?.pauseReading(); syncLocks(); };
   $('go').addEventListener('click', () => {
     started = true;
@@ -937,7 +991,7 @@ function wireUi(): void {
     if (e.detail === 0) chooseLever(e);
   });
   const jumpSpringNeap = (kind: 'spring' | 'neap') => {
-    if (neighborReading() || photo?.isOpen || photo?.fullAsking || soijak?.isOpen || mungap?.isOpen) return;
+    if (neighborReading() || photo?.isOpen || photo?.fullAsking || soijak?.isOpen || mungap?.isOpen || soya?.isOpen) return;
     mungap?.discontinuity();
     soijak?.cancel();
     const t = nextSpringNeap(model, clock.t, kind);
@@ -959,7 +1013,7 @@ function wireUi(): void {
   onFirstGesture(window, () => audio.unlock(), () => audio.settled);
   document.addEventListener('visibilitychange', () => {
     audio.setHidden(document.hidden);
-    if (document.hidden) { ijak?.cancel(); soijak?.cancel(); mungap?.discontinuity(); }
+    if (document.hidden) { ijak?.cancel(); soijak?.cancel(); soya?.cancel(); mungap?.discontinuity(); }
     if (document.hidden) input.releaseAll();
     syncRun();
     if (document.hidden && neighborReading()) {
@@ -986,13 +1040,13 @@ function wireUi(): void {
   hud.onAct(doAct);
   hud.onView(toggleView);
   hud.onForm(doForm);
-  hud.onShot(doPhoto);
+  hud.onShot(() => { if (!soya?.isOpen) doPhoto(); });
   hud.onRestartFromBoat(() => {
     if (neighborReading() || mungap?.isOpen || soijak?.isOpen) return;
     mungap?.discontinuity();
     if (settings.value.lever) input.releaseAll();
     neutralLeverIfNeeded();
-    ijak?.reset(); soijak?.reset();
+    ijak?.reset(); soijak?.reset(); soya?.reset();
     play?.restartFromBoat();
     if (play?.mode === 'boat') input.resetRun();
     syncLocks();
@@ -1007,7 +1061,7 @@ function wireUi(): void {
     act: doAct,
     view: toggleView,
     form: FORM_ENABLED ? doForm : undefined,
-    shot: doPhoto,
+    shot: () => { if (!soya?.isOpen) doPhoto(); },
     journal: toggleJournal,
     card: toggleCard,
     map: toggleMap,
@@ -1016,6 +1070,7 @@ function wireUi(): void {
       if (soijak?.isOpen) { soijak.panel.escape(); return; }
       if (soijak?.isTelescope || soijak?.isResting) { soijak.leaveView(); return; }
       if (ijak?.isOpen) { ijak.cancel(); return; }
+      if (soya?.isOpen) { soya.cancel(); return; }
       if (rollbook.isOpen || search.isOpen) return; // dialog의 Esc 취소는 롤북 자체에서 처리한다
       if (photo?.fullAsking) photo.dismissFull();
       else if (photo?.isOpen) photo.close();
@@ -1030,13 +1085,18 @@ function wireUi(): void {
 function updatePlay(dt: number, lv: number, rawDt=dt): void {
   const p = play;
   if (!p) return;
-  const held = Boolean(photo?.isOpen || photo?.fullAsking || clock.skipping);
+  const held = Boolean(photo?.isOpen || photo?.fullAsking || clock.skipping || soya?.isOpen);
   input.runBlocked = p.uiLock || clock.skipping || neighborReading();
   const raw = held ? { x: 0, y: 0 } : input.read();
   const useLever = leverMode();
   const canOperate = canOperateLever();
   if (!canOperate) neutralLeverIfNeeded();
-  const command = useLever ? (canOperate ? { x: raw.x, y: lever.y() } : { x: 0, y: 0 }) : raw;
+  let command = useLever ? (canOperate ? { x: raw.x, y: lever.y() } : { x: 0, y: 0 }) : raw;
+  if(soyaQuiet && p.mode==='walk') {
+    const k=(1.1/2.8)/Math.max(1,Math.hypot(command.x,command.y));
+    command={x:command.x*k,y:command.y*k};
+    p.runMix=0;
+  }
   if (started) {
     // 낮은 프레임률에서도 얕은 물을 건너뛰지 않도록 판정은 최대 50 ms씩 나눈다.
     const steps = Math.max(1, Math.ceil(dt / .05));
@@ -1053,7 +1113,7 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
     const x0 = p.pl.x;
     const z0 = p.pl.z;
     const at0 = { ...p.at };
-    const requestRun = !held && !p.uiLock && input.running;
+    const requestRun = !held && !p.uiLock && !soyaQuiet && input.running;
     for (let i = 0; i < steps; i++) p.update(dt / steps, command, f.move, requestRun);
     syncRun();
     // 행동 대상 탐색은 기존 주기를 지키고 기본 보행 글만 바로 갱신한다.
@@ -1069,6 +1129,12 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
     ijak?.tick(p, dt, moved, manual);
     mungap?.tick(dt,moved,manual);
     soijak?.tick(p, dt, rawDt, moved, manual);
+    const speed = dt > 0 ? Math.hypot(p.at.x-at0.x,p.at.z-at0.z)/dt : 0;
+    soya?.tick(p, dt, {
+      tide: lv, clockText: clock.clockText(), hour: clock.hourOfDay(), timeSec: simT,
+      actualSpeed: speed, running: p.runMix > 0 && speed > 3.4, physicalInput: Math.hypot(command.x,command.y)>1e-5,
+      phase: tidePhase(p.rt,level(model,clock.t-1/60)+level(model,clock.t+1/60)-2*lv),
+    });
     if (p.formEnabled && p.form.dir !== wasDir) syncButtons();
   }
   const b = p.boat;
@@ -1095,6 +1161,26 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
     return;
   }
   trails.update(dt, simT, lv, actors.calm, b, p.pl, p.mode === 'walk', heightAtFn, visual, p.walkSupport.kind !== 'ground');
+  const soyaPose = soya?.cameraPose;
+  if (soyaPose) {
+    if (!soyaCameraActive) { soyaCameraActive = true; soyaSavedFov = sea.camera.fov; }
+    const camera = sea.camera;
+    camera.position.set(soyaPose.x,soyaPose.y,soyaPose.z);
+    camera.fov = soyaPose.fov;
+    const aperture = soyaPose.frame;
+    if (aperture && aperture.width > 0 && aperture.height > 0) {
+      camera.setViewOffset(aperture.width, aperture.height, -aperture.left, -aperture.top, innerWidth, innerHeight);
+    } else {
+      camera.clearViewOffset();
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+    }
+    camera.lookAt(soyaPose.x + Math.sin(soyaPose.yaw)*Math.cos(soyaPose.pitch),
+      soyaPose.y + Math.sin(soyaPose.pitch), soyaPose.z + Math.cos(soyaPose.yaw)*Math.cos(soyaPose.pitch));
+    sea.setShadowFocus(null);
+    return;
+  }
+  restoreSoyaCamera();
   if (photo?.applyCamera(sea.camera, lv)) {
     sea.setShadowFocus(null);
     return;
@@ -1139,7 +1225,7 @@ function syncWaves(): void {
 function advancePlayFrame(dt: number,rawDt=dt): { t: number; lv: number } | null {
   // 읽는 사이에 물때가 바뀌거나 배가 표류하지 않도록 게임 전체를 잠시 멈춘다.
   if (discardMungapFrame) { discardMungapFrame = false; return null; }
-  if (rollbook.isOpen || search.isOpen || neighborReading() || mungap?.isOpen || soijak?.paused) {
+  if (rollbook.isOpen || search.isOpen || neighborReading() || mungap?.isOpen || soijak?.paused || soya?.freezeClock) {
     soijak?.pause();
     if (FORM_ENABLED) audio.setSpeedboat(0, 0);
     // 정지 중에도 화면 회전과 카드 크기 변경은 반영한다. 해도 draw는 dirty일 때만 실행된다.
@@ -1181,6 +1267,7 @@ function frame(dt: number,rawDt=dt): void {
   coast?.update(sea.camera.position);
   ijak?.render(sea.camera, dt, clock.hourOfDay(), actors.calm, sea.U.uLight.value);
   soijak?.render(sea.camera, dt, clock.hourOfDay(), actors.calm, sea.U.uLight.value);
+  if (soyaScene && soyaEcology) soyaScene.update(soyaEcology, clock.hourOfDay(), actors.calm, dt, journal?.soyaBook.season ?? 'summer');
   // 불빛은 화면 시간(simT, 실제 초)으로 깜빡인다. 바다 시간은 압축돼 있어 쓰지 않는다.
   lamp?.update(sea.camera, simT, sea.U.uLight.value, actors.calm, sea.renderer.domElement.height);
   const chartOpen = $('seaMap').classList.contains('open');
@@ -1262,13 +1349,17 @@ async function init(): Promise<void> {
 
   // 장소 파일(실제 m) → 게임 좌표. 없으면 선착장·이름표 없이 바다만 연다.
   const places = await loadPlaces(base, hf.meta.realSize);
-  const gp = places ? toGamePlaces(places, hf.meta.scale) : null;
+  let gp = places ? toGamePlaces(places, hf.meta.scale) : null;
+  const normalPlaces = gp;
+  // Dynamic import is removed from production builds. Never authorize ordinary beach landing in Deokjeok trial terrain.
+  const trial = SOYA_TRIAL ? await import('./soya/trial') : null;
+  if (trial) { try { gp = trial.makeSoyaTrialPlaces(hf.meta.scale, hf.meta.realSize); } catch(e) { console.warn('[soya trial]', e); gp=normalPlaces; } }
 
   // 항구 시설(방파제·대합실, 항구 설계서 5장). 장소 파일에 없으면 비어 있고 놀이는 지금과 똑같이 움직인다.
   // 개발 서버에서 주소에 ?harbor=test를 붙이면 시험 항구를 더한다(배포 빌드에는 이 가지와 시험 항구 파일이 들어가지 않는다).
   let harborPlaces = gp;
   let testHarbor: { breakwater: unknown; shelter: unknown; check: unknown } | null = null;
-  if (import.meta.env.DEV && new URLSearchParams(location.search).get('harbor') === 'test') {
+  if (import.meta.env.DEV && !SOYA_TRIAL && new URLSearchParams(location.search).get('harbor') === 'test') {
     const { withTestHarbor } = await import('./world/harbor-fixture');
     const highWater = model.z0 + model.terms.reduce((sum, c) => sum + Math.abs(c.amp), 0);
     const t = withTestHarbor(gp, hAt, { highWater });
@@ -1285,14 +1376,37 @@ async function init(): Promise<void> {
   surfaceAt = (x, z) => Math.max(terrainSurface(x, z), harbor.raisedAt(x, z));
   const inMungapVillage = (x:number,z:number) => MUNGAP_ENABLED && x>=-526&&x<=-472&&z>=1189&&z<=1252;
   const trees = planTrees(hAt, { size: hf.size, scale: hf.meta.scale }).filter(p=>!inMungapVillage(p.x,p.z));
-  const piers = (gp?.piers ?? []).map((p) => planPier(p, hAt));
+  let piers = (gp?.piers ?? []).map((p) => planPier(p, hAt));
   const harborPlan = planHarbor(harborPlaces, hAt);
   pierSites = buildPierSites(gp?.piers ?? [], surfaceAt, playH, {
     limit: hf.size * BOAT_LIMIT_FRAC,
     highWater: model.z0 + model.terms.reduce((sum, c) => sum + Math.abs(c.amp), 0),
-    blockedGround: (x, z) => isNoLanding(gp?.noLanding, x, z) || harbor.keepOut(x, z),
+    blockedGround: (x, z) => (trial ? trial.soyaTrialRampBlocked(x,z) : isNoLanding(gp?.noLanding, x, z)) || harbor.keepOut(x, z),
     harborPathBlocked: (x0, z0, x1, z1, lv) => harbor.boatPathBlocked(x0, z0, x1, z1, lv),
   });
+  let soyaLayout: SoyaLayout | null = null;
+  let soyaWalkGate: ((p:SoyaLayout, site:PierSite, x0:number,z0:number,x1:number,z1:number)=>'ok'|'wall'|'edge'|'armor') | undefined;
+  let soyaSite: PierSite | undefined;
+  if (trial && gp) {
+    soyaSite = pierSites.find(p=>p.id==='soya-test-pier');
+    if (soyaSite) {
+      try {
+        const layoutModule = await import('./soya/layout');
+        soyaWalkGate = layoutModule.soyaWalkGate;
+        soyaLayout = layoutModule.buildSoyaLayout(soyaSite, surfaceAt, model.z0 + model.terms.reduce((sum,c)=>sum+Math.abs(c.amp),0),
+          (x,z)=>harbor.keepOut(x,z), (x0,z0,x1,z1)=>harbor.walkGate(x0,z0,x1,z1), playH);
+      } catch(e) { console.warn(SOYA_T_TEXT.main_005, e); }
+    }
+    if (!soyaLayout) {
+      // A failed validation must not leave an actionable trial ladder or a trial spawn.
+      pierSites = pierSites.filter(p=>p.id!=='soya-test-pier');
+      gp = normalPlaces;
+      harborPlaces = normalPlaces;
+      piers = (gp?.piers ?? []).map(p=>planPier(p,hAt));
+      soyaSite = undefined;
+      console.warn(SOYA_T_TEXT.main_006);
+    }
+  }
   let ijakLayout: IjakLayout | null = null;
   if (IJAK_ENABLED && ijakFeatures.walks) {
     const site = pierSites.find(p=>p.id==='ijak-pier');
@@ -1340,6 +1454,17 @@ async function init(): Promise<void> {
     for(const key of ['pine_round','pine_windswept','shore_rock','pebble_patch'] as const) {
       scenery[key]=scenery[key].filter(p=>!inMungapVillage(p.x,p.z));
     }
+  }
+  if (soyaLayout) {
+    // Decorations cannot obstruct the validated central corridor.
+    const route = soyaLayout;
+    const clear = (x:number,z:number) => Object.values(route.points).some(p=>p && Math.hypot(p.x-x,p.z-z)<4) ||
+      route.routes.some(r=>r.points.slice(1).some((b,i)=>{
+        const a=r.points[i],dx=b.x-a.x,dz=b.z-a.z,len=dx*dx+dz*dz;
+        const k=len?Math.max(0,Math.min(1,((x-a.x)*dx+(z-a.z)*dz)/len)):0;
+        return Math.hypot(x-a.x-k*dx,z-a.z-k*dz)<r.width/2+1.2;
+      }));
+    for(const key of ['pine_round','pine_windswept','shore_rock','pebble_patch'] as const) scenery[key]=scenery[key].filter(p=>!clear(p.x,p.z));
   }
   pierSignPositions = scenery.pier_sign.flatMap(p => p.pierId ? [{pierId: p.pierId, x: p.x, z: p.z}] : []);
   pierVisual = new PierMooringVisual(pierSites);
@@ -1464,16 +1589,19 @@ async function init(): Promise<void> {
     clock,
     heightAt: playH,
     size: hf.size,
+    dryGroundOnlyRun: !!soyaLayout,
     formEnabled: FORM_ENABLED,
     slowZone: FORM_ENABLED ? puldeungSlowZone(region?.id ?? null, bar, hAt) : undefined,
-    pier: { sites: terrainName === 'deokjeok' ? [] : pierSites, terrainSurface: surfaceAt, promenade: soijakLayout?.promenade ?? undefined },
+    pier: { sites: terrainName === 'deokjeok' && !soyaLayout ? [] : pierSites, terrainSurface: surfaceAt, promenade: soijakLayout?.promenade ?? undefined },
     bar: bar ? { x: bar.x, z: bar.z, crest: bar.crest } : null,
     road: road ? { x: road.x, z: road.z, crest: road.crest } : null,
     noLanding: terrainName === 'deokjeok' ? () => true :
       harbor.empty ? (x, z) => isNoLanding(gp?.noLanding, x, z) : (x, z) => isNoLanding(gp?.noLanding, x, z) || harbor.keepOut(x, z),
-    // 방파제·대합실이 없으면 세 항목을 넘기지 않아 놀이가 지금과 똑같이 움직인다(5-8)
-    gate: harbor.empty && !soijakLayout ? undefined : (x0, z0, x1, z1) => {
-      const k=harbor.walkGate(x0,z0,x1,z1);return k==='ok'&&(soijakScene?.walkGate(x0,z0,x1,z1)==='wall')?'wall':k;
+    gate: harbor.empty && !soijakLayout && !soyaLayout ? undefined : (x0, z0, x1, z1) => {
+      const k=harbor.walkGate(x0,z0,x1,z1);
+      if(k!=='ok')return k;
+      if(soijakScene?.walkGate(x0,z0,x1,z1)==='wall')return 'wall';
+      return soyaLayout && soyaSite && soyaWalkGate ? soyaWalkGate(soyaLayout,soyaSite,x0,z0,x1,z1) : k;
     },
     pathBlocked: harbor.empty ? undefined : (x0, z0, x1, z1, lv) => harbor.boatPathBlocked(x0, z0, x1, z1, lv),
     structureNear: harbor.empty ? undefined : (x, z, r) => harbor.near(x, z, r),
@@ -1486,7 +1614,7 @@ async function init(): Promise<void> {
       warn: (html) => {
         hud.showWarn(html);
         if (html) {
-          ijak?.cancel(); soijak?.cancel();
+          ijak?.cancel(); soijak?.cancel(); soya?.cancel();
           mungap?.forceClose();
           photo?.close(); // 물이 돌아온다는 경고가 뜨면 사진기를 닫는다
           if ($('seaMap').classList.contains('open')) closeSheets();
@@ -1495,7 +1623,7 @@ async function init(): Promise<void> {
       missed: (open) => {
         hud.showMissed(open);
         if (open) {
-          ijak?.reset(); soijak?.reset();
+          ijak?.reset(); soijak?.reset(); soya?.reset();
           mungap?.forceClose();
           photo?.close();
           if ($('seaMap').classList.contains('open')) closeSheets();
@@ -1525,7 +1653,7 @@ async function init(): Promise<void> {
       const v=soijakLayout?.zones.lookout;
       return !!v&&!!soijak&&Math.hypot(sp.x-v.x,sp.z-v.z)<.05&&pl.mode==='walk'&&pl.walkSupport.kind==='ground'&&Math.hypot(pl.at.x-v.x,pl.at.z-v.z)<3;
     },
-    canShoot: () => started && !mungap?.isOpen && !neighborReading() && !clock.skipping && !pl.missedOpen && !pl.warnOn && !soijak?.isOpen,
+    canShoot: () => started && !mungap?.isOpen && !neighborReading() && !clock.skipping && !pl.missedOpen && !pl.warnOn && !soijak?.isOpen && !soya?.isOpen,
     toast: (msg, sec) => toaster.show(msg, sec),
     tone,
     shutter: () => {
@@ -1533,7 +1661,7 @@ async function init(): Promise<void> {
       audio.shutter();
     },
     beforeOpen: () => {
-      ijak?.cancel(); soijak?.cancel();
+      ijak?.cancel(); soijak?.cancel(); soya?.cancel();
       mungap?.discontinuity();
       pl.resetForm();
       setGameFov(55);
@@ -1619,6 +1747,78 @@ async function init(): Promise<void> {
         });
     }catch(e){console.warn(SOIJAK_MAIN_T.init_2,e);}
   }
+  if (SOYA_ENABLED) {
+    try {
+      const {SoyaController} = await import('./soya/controller');
+      if (soyaLayout) {
+        const [{SoyaEcology},{SoyaScene}] = await Promise.all([import('./soya/ecology'),import('./soya/scene')]);
+        soyaEcology = new SoyaEcology(surfaceAt);
+        soyaScene = new SoyaScene(surfaceAt, soyaLayout);
+        sea.scene.add(soyaScene.root);
+      }
+      soya = new SoyaController({
+        layout: soyaLayout, ecology: soyaEcology ?? null, book: jr.soyaBook, ground: surfaceAt,
+        playing: ()=>started,
+        blocked: ()=>!started || !!play?.warnOn || !!play?.missedOpen || clock.skipping || document.hidden ||
+          !!photo?.isOpen || !!photo?.fullAsking || rollbook.isOpen || search.isOpen || !!document.querySelector('.sheet.open'),
+        syncLocks: ()=>{syncLocks();syncButtons();},
+        toast: msg=>toaster.show(msg,4),
+        map: ()=>{openSheet('seaMap');mapTabs?.show('sea');refreshMap();},
+        motionReduced: ()=>actors.calm,
+        modelRef: ()=>modelFingerprint(),
+      });
+      if (soyaScene) {
+        let boardTexture:Texture|null=null,boardKey='';
+        const updateExhibit=()=>{
+          const memory=jr.soyaBook.memory;
+          const page=memory.pages.find(p=>p.pageId===memory.board?.pageId);
+          const sample=page?.samples.find(v=>v.sampleId===memory.board?.sampleId);
+          const key=sample?memory.generation+':'+memory.epoch+':'+sample.sampleId:'';
+          if(key===boardKey)return;
+          boardKey=key;
+          const previous=boardTexture;boardTexture=null;
+          if(sample){
+            const paper=document.createElement('canvas');paper.width=480;paper.height=360;
+            const c=paper.getContext('2d');
+            if(c){
+              c.fillStyle='#fff5da';c.fillRect(0,0,480,360);
+              c.strokeStyle='#183e44';c.lineWidth=2.8;c.beginPath();
+              let prev:number|null=null;
+              sample.waterlineY.forEach((y,i)=>{
+                if(y===null){prev=null;return;}
+                const x=i*15;
+                if(prev===null||Math.abs(y-prev)>72)c.moveTo(x,y/2);else c.lineTo(x,y/2);
+                prev=y;
+              });c.stroke();
+              if(sample.pointPx){const [x,y]=sample.pointPx.map(n=>n/2);c.strokeStyle='#956344';c.beginPath();c.moveTo(x,y);c.lineTo(x-8,y-8);c.moveTo(x,y);c.lineTo(x,y-12);c.moveTo(x,y);c.lineTo(x+8,y-8);c.stroke();}
+              boardTexture=new CanvasTexture(paper);boardTexture.colorSpace=SRGBColorSpace;
+            }
+          }
+          soyaScene?.setBoard(boardTexture);previous?.dispose();
+        };
+        jr.soyaBook.onChange(updateExhibit);updateExhibit();
+        soyaQuietButton=document.createElement('button');
+        soyaQuietButton.className='btn';soyaQuietButton.type='button';soyaQuietButton.hidden=true;
+        soyaQuietButton.textContent=SOYA_T_TEXT.main_007;soyaQuietButton.setAttribute('aria-pressed','false');
+        soyaQuietButton.addEventListener('click',()=>{
+          if(!play||play.mode!=='walk'||play.uiLock||play.warnOn||play.missedOpen)return;
+          soyaQuiet=!soyaQuiet;input.resetRun();syncRun();
+        });
+        $('acts').prepend(soyaQuietButton);
+      }
+      const bookButton=document.createElement('button');
+      bookButton.className='btn';
+      bookButton.type='button';
+      bookButton.textContent=SOYA_T_TEXT.controller_095;
+      bookButton.addEventListener('click',()=>{closeSheets();soya?.openBook();});
+      $('journal').querySelector('header')?.insertBefore(bookButton,$('journal').querySelector('[data-close]'));
+    } catch(e) {
+      soyaScene?.root.removeFromParent();soyaScene?.dispose();soyaScene=undefined;soyaEcology=undefined;
+      if (soyaSite) {const i=pierSites.indexOf(soyaSite);if(i>=0)pierSites.splice(i,1);}
+      soyaQuietButton?.remove();soyaQuietButton=null;
+      console.warn(SOYA_T_TEXT.main_008,e);
+    }
+  }
   play.refresh();
   resetGuide();
   if (mungap) startPose={x:-499,z:1018,h:0};
@@ -1665,6 +1865,7 @@ async function init(): Promise<void> {
       ijak: ijak ? { layout: ijak.layout, state: ()=>ijak?.state() } : null,
       mungap: mungap ? {state:()=>mungap?.state,open:()=>mungap?.isOpen} : null,
       soijak:soijak?{layout:soijak.layout,state:()=>soijak?.state()}:null,
+      soya: soya ? {controller:soya,layout:soyaLayout,ecology:soyaEcology,scene:soyaScene} : null,
       assetsReady, actors, trails, sea, rig, scenery,
       model,
       clock,

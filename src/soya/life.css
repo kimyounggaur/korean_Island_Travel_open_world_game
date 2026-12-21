@@ -1,0 +1,27 @@
+.sy-life{display:grid;gap:12px;min-width:0;overflow-wrap:anywhere;max-width:100%;color:inherit}
+.sy-life h3,.sy-life h4,.sy-life p{margin:0}
+.sy-life h3{font-size:1.35em;font-weight:650;line-height:1.4}
+.sy-life h4{font-size:1.15em;line-height:1.4}
+.sy-life-options,.sy-life-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0}
+.sy-life-btn{min-height:44px;white-space:normal;flex:1 1 auto;max-width:100%;text-align:center}
+.sy-life-btn[aria-pressed=true]{color:#153d40;background:#f1dfa8;border-color:#efdfa8;font-weight:bold}
+.sy-life-btn[disabled]{opacity:.5;cursor:default}
+.sy-life-status{font-size:.92em;line-height:1.55;min-height:1.5em}
+.sy-season-preview{box-shadow:inset 0 0 0 1px #4d746f;display:grid;gap:8px;border-radius:10px;padding:10px}
+.sy-season-art{height:80px;position:relative;background:var(--sy-paper);border-radius:6px;overflow:hidden}
+.sy-season-water{position:absolute;inset:37% 0 0;background:var(--sy-water);border-radius:50% 45% 0 0}
+.sy-season-grass{position:absolute;inset:63% 15% 0 -30%;transform:rotate(-8deg);background:var(--sy-plants);border-radius:80% 55% 0 0;box-shadow:160px 17px 0 var(--sy-plants)}
+.sy-life-quote{font-style:italic;color:inherit}
+.sy-star-graph{position:relative;width:100%;max-width:480px;min-height:200px;aspect-ratio:1.35;margin:0 auto;background:#fff5da;color:#183e44;border-radius:10px;overflow:hidden;touch-action:none}
+.sy-star-graph.sky{background:#092842;color:#e7f1be}
+.sy-star-graph svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.sy-star-graph line{stroke:currentColor;stroke-width:1;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.sy-star-graph line.solved{stroke-width:3.5px}
+.sy-star-graph line.hint{stroke-dasharray:5 4;stroke-width:3px;opacity:.6}
+.sy-star-points{position:absolute;inset:0;pointer-events:none}
+.sy-star-dot{position:absolute;transform:translate(-50%,-50%);width:44px;height:44px;min-width:44px;pointer-events:auto;font-size:12px;font-weight:650;color:inherit;border:0;border-radius:50%;background:transparent;cursor:pointer;touch-action:none;isolation:isolate}
+.sy-star-dot::before{content:'';position:absolute;width:24px;height:24px;top:50%;left:50%;transform:translate(-50%,-50%);border-radius:50%;background:#ffe0a8;border:2px solid currentColor;z-index:-1}
+.sy-star-dot[aria-pressed=true]::before{background:#f58b4e;box-shadow:0 0 0 4px rgba(245,139,78,.3)}
+.sy-star-dot:focus-visible{outline:3px solid #e78046;outline-offset:0}
+.sy-star-graph.sky .sy-star-dot::before{background:#254b62}
+@media(max-width:360px){.sy-star-graph{min-height:182px}.sy-life-options,.sy-life-actions{gap:4px}.sy-life-btn{padding:5px 8px}}
