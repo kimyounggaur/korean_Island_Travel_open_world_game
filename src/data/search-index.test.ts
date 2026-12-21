@@ -22,7 +22,7 @@ describe('통합 검색 색인', () => {
     const named = index.filter((entry) => entry.kind === 'island');
     expect(named).toHaveLength(registry.islands.length);
     expect(new Set(named.map((entry) => entry.id)).size).toBe(named.length);
-    expect(index.filter((entry) => entry.kind === 'rollbook')).toHaveLength(ROLLBOOK_SECTIONS.flatMap((section) => section.cards).length);
+    expect(index.filter((entry) => entry.kind === 'rollbook')).toHaveLength(ROLLBOOK_SECTIONS.flatMap((section) => section.cards).length + 3);
     expect(index.filter((entry) => entry.kind === 'card').map((entry) => entry.id).sort()).toEqual([...CARD_IDS].sort());
     expect(index.filter((entry) => entry.kind === 'journal')).toHaveLength(0);
     for (const entry of named) expect(entry.hasPoint).toBe(chart.islands.some((point) => point.id === entry.id));
@@ -185,12 +185,15 @@ describe('이웃 섬 검색', () => {
 describe('문갑도 선상 체험판 검색', () => {
   const build = (enabled: boolean, benchReplySeen = false, land = false) =>
     buildSearchIndex(registry, chart, islands, null, [], null, [], [], {enabled, benchReplySeen, land});
-  it('꺼진 기능은 이전 색인과 동일하고 섬 명부에서 문갑도 자체는 유지한다', () => {
+  it('일반 색인에서도 선상 안내를 찾되 개인 답례나 육상 안내는 만들지 않는다', () => {
     const original = buildSearchIndex(registry, chart, islands, null);
     expect(build(false, true, true)).toEqual(original);
+    expect(original.filter(entry=>entry.section === 'mungap-garden').map(entry=>entry.id)).toEqual(['mungap-first-pot','mungap-share-bud','mungap-return']);
+    expect(searchEntries(original, '모종', 'rollbook').some(entry=>entry.id==='mungap-share-bud')).toBe(true);
+    expect(searchEntries(build(false,true,true), '빈 의자', 'journal')).toEqual([]);
     expect(searchEntries(original, '문갑도')[0]).toMatchObject({kind:'island',id:'287201010',hasPoint:true});
   });
-  it('선상 체험판의 설명 세 장만 추가하며 섬 이름의 지도 결과를 우선한다', () => {
+  it('선상 체험에서도 설명 세 장과 섬 이름의 지도 결과를 유지한다', () => {
     const index = build(true);
     expect(index.filter(entry=>entry.section === 'mungap-garden').map(entry=>entry.id)).toEqual([
       'mungap-first-pot', 'mungap-share-bud', 'mungap-return',
