@@ -1,3 +1,4 @@
+import { DJ_ARCH_T } from './texts';
 import { portsOf, type PortPlan } from '../play/port-travel';
 import { ANCHOR_SVG } from './port-marks';
 import { portCardText } from './port-card-text';
@@ -44,7 +45,8 @@ export function fmtLevel(lv: number): string {
 }
 
 type Label = MapSpec['labels'][number] & { id?: string; noLanding?: boolean };
-type Spot = MapSpec['spots'][number] & { lowLevel?: number; highLevel?: number };
+export type GuideSpot = { id:string; name:string; x:number; z:number; guide:string };
+type Spot = MapSpec['spots'][number] & { lowLevel?: number; highLevel?: number; guide?:string };
 type Bar = MapSpec['bars'][number] & { crest?: number };
 export interface MapSheetSpec extends MapSpec {
   labels: Label[];
@@ -66,7 +68,7 @@ const labelId = (label: Label): string => label.id ?? label.name;
  * 카드 ID는 이 권역의 카드와 정확한 이름 또는 명시된 검색어로만 연결한다.
  * 이름이 같은 모래톱은 데이터의 ID를 사용하며 다른 섬으로 위치를 추측하지 않는다.
  */
-export function buildMapSpec(gp: Places | null, bars: Bar[], size: number, pierSites: readonly PierSite[] = []): MapSheetSpec {
+export function buildMapSpec(gp: Places | null, bars: Bar[], size: number, pierSites: readonly PierSite[] = [], guides:readonly GuideSpot[] = []): MapSheetSpec {
   const pts: XZ[] = [];
   const cards = [...new Set(gp?.cards?.map((v) => v.id) ?? [])].filter(isCardId).map(id => FACTS[id]);
   const labels: Label[] = (gp?.labels ?? []).map(l => {
@@ -89,6 +91,7 @@ export function buildMapSpec(gp: Places | null, bars: Bar[], size: number, pierS
   const spots: Spot[] = (gp?.viewpoints ?? []).map((v) => ({
     id: v.id, name: v.name, x: v.x, z: v.z, lowLevel: v.lowLevel, highLevel: v.highLevel,
   }));
+  spots.push(...guides.map(g=>({...g})));
   for (const c of gp?.cards ?? []) for (const q of c.poly) pts.push(q);
   for (const l of labels) pts.push([l.x, l.z]);
   for (const p of piers) pts.push([p.x0, p.z0], [p.x1, p.z1]);
@@ -437,6 +440,7 @@ export class MapSheet {
     if (item.kind === 'hint') return this.spec.hints?.find(h => h.id === item.id)?.visited ? VILLAGE_T.visited : '';
     if (item.kind === 'pin') return '';
     if (item.kind === 'spot') {
+      if(this.spec.spots.find(s=>s.id===item.id)?.guide)return DJ_ARCH_T.mapSheet01;
       switch (this.records.spots.get(item.id)) {
         case 'both': return D.complete;
         case 'low': return D.lowDone;
@@ -511,6 +515,8 @@ export class MapSheet {
     return `<figure>${p ? `<img src="${esc(p.url)}" alt="${D.photoAlt(name)}">` :  `<div class="chart-photo-empty">${D.absent}</div>`}<figcaption><strong>${name}</strong><br>${p ? D.photoMeta(esc(p.clock), fmtLevel(p.level)) : record ? D.recorded : D.unshot}</figcaption></figure>`;
   }
   private spotCard(item: PlaceItem): string {
+    const guide=this.spec.spots.find(s=>s.id===item.id)?.guide;
+    if(guide)return DJ_ARCH_T.mapSheet02(esc(item.name), esc(guide), D.game);
     const n = this.spec.spots.findIndex(s => s.id === item.id) + 1;
     const pair = this.journal?.pair(item.id);
     const state = this.records.spots.get(item.id);
@@ -581,7 +587,7 @@ export class MapSheet {
       }
     } else if (selection.kind === 'spot') {
       const spot = this.spec.spots.find(s => s.id === selection.id);
-      if (!spot) return;
+      if (!spot||spot.guide) return;
       if (this.crest === null) return this.setText(el('mapSpotTide'), D.unknownTide);
       const th = thresholds(spot, this.crest);
       const kind = photoKind(this.now.lv, th);

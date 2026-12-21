@@ -36,7 +36,7 @@ const distance=(a:Point,b:Point):number=>Math.hypot(a.x-b.x,a.z-b.z);
 const key=(flag:FlagRecord,memory:DeokjeokMemory):Identity=>({id:flag.id,revision:flag.revision,generation:memory.generation});
 const same=(a:Identity|null,b:Identity):boolean=>!!a&&a.id===b.id&&a.revision===b.revision&&a.generation===b.generation;
 const goodDt=(dt:number):boolean=>Number.isFinite(dt)&&dt>0&&dt<=.25;
-const knownPier=(id:string|null|undefined):boolean=>id===DEOKJEOK_PIER_ID || id==='dj-test-pier';
+const testPierIds: readonly string[] = [DEOKJEOK_PIER_ID, 'dj-test-pier'];
 function facing(f:ReturnFrame,tip:Point):boolean{
   const dx=tip.x-f.x,dz=tip.z-f.z,m=Math.hypot(dx,dz);
   if(m<1e-6)return false;
@@ -53,7 +53,8 @@ export class DeokjeokReturnMachine{
   private visible=0;
   private pending:PhaseAction|null=null;
   private pendingGeneration=-1;
-  constructor(private readonly tip:Point={x:-1092,z:-378}){}
+  constructor(private readonly tip:Point={x:-1092,z:-378}, private readonly pierIds:readonly string[]=testPierIds){}
+  private knownPier(id:string|null|undefined):boolean{return typeof id==='string'&&this.pierIds.includes(id);}
   reset():void{
     this.departure=null;this.landing=null;this.approach=null;this.lastBoat=null;
     this.recognition=0;this.visible=0;this.pending=null;this.pendingGeneration=-1;
@@ -69,9 +70,9 @@ export class DeokjeokReturnMachine{
     const flag=activeFlag(memory);
     if(!flag)return;
     const identity=key(flag,memory);
-    if(kind==='board'&&knownPier(beforeBerth?.pierId)&&beforeBerth&&finite(beforeBerth.boat)&&flag.phase==='paired'){
+    if(kind==='board'&&this.knownPier(beforeBerth?.pierId)&&beforeBerth&&finite(beforeBerth.boat)&&flag.phase==='paired'){
       this.departure={...identity,anchor:point(beforeBerth.boat),last:point(beforeBerth.boat),elapsed:0};
-    }else if(kind==='land'&&knownPier(afterPierId)&&(flag.phase==='away'||flag.phase==='raised')){
+    }else if(kind==='land'&&this.knownPier(afterPierId)&&(flag.phase==='away'||flag.phase==='raised')){
       this.landing={...identity,elapsed:0};
     }
   }
@@ -131,7 +132,7 @@ export class DeokjeokReturnMachine{
     }else{this.approach=null;this.lastBoat=null;this.recognition=0;this.visible=0;}
     const l=this.landing;
     if(l){
-      if(!same(l,identity)||f.mode!=='walk'||!knownPier(f.pierId)||(flag.phase!=='away'&&flag.phase!=='raised'))this.landing=null;
+      if(!same(l,identity)||f.mode!=='walk'||!this.knownPier(f.pierId)||(flag.phase!=='away'&&flag.phase!=='raised'))this.landing=null;
       else if(!goodDt(f.dt)||f.blocked||!f.ground||!f.inWorkshop)l.elapsed=0;
       else{
         l.elapsed+=f.dt;

@@ -111,3 +111,23 @@ export function measureMungapRoute(route: MungapRoute, opts: RouteCheckOptions):
 export function inspectMungapRoutes(opts: RouteCheckOptions) {
   return MUNGAP_ROUTES.map(route => ({ route, ...measureMungapRoute(route, opts) }));
 }
+
+/** From the verified inlet, only keep bidirectionally verified edges that
+ * can be walked from the inlet. Each admitted node inherits a return path.
+ * Do not infer new beaches from a disconnected but dry route. */
+export function reachableMungapRoutes(reports:ReturnType<typeof inspectMungapRoutes>, entryVerified:boolean): {nodes:ReadonlySet<MungapRouteNode>; routes:readonly MungapRoute[]} {
+  const nodes=new Set<MungapRouteNode>(), routes:MungapRoute[]=[];
+  if(!entryVerified)return {nodes,routes};
+  nodes.add('I');
+  const candidate=reports.filter(r=>r.passes&&r.reason==='ok'&&r.clear);
+  for(let changed=true;changed;){
+    changed=false;
+    for(const {route} of candidate){
+      if(routes.some(r=>r.id===route.id))continue;
+      if(nodes.has(route.from)||nodes.has(route.to)){
+        routes.push(route);nodes.add(route.from);nodes.add(route.to);changed=true;
+      }
+    }
+  }
+  return {nodes,routes};
+}

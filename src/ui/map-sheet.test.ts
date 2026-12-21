@@ -219,3 +219,16 @@ describe('해도의 방파제·대합실 자료', () => {
     expect(harborSymbols(draft)).toEqual({ breakwater: true, light: true, shelter: true, proposed: true });
   });
 });
+
+describe('덕적군도 선상 지도 안내',()=>{
+  it('uses opt-in guide marks without inventing piers or a photo tide threshold',()=>{
+    const base=buildMapSpec(null,[],4000);
+    const marks=[{id:'dj-a',name:'먹도 관측 시작',x:450,z:595,guide:'게임 속 선상 안내'},{id:'dj-s',name:'출발 수역',x:-1750,z:-375,guide:'하선 지점 아님'}];
+    const spec=buildMapSpec(null,[],4000,[],marks);
+    expect(base.spots).toEqual([]);
+    expect(spec.spots).toEqual(marks);
+    expect(spec.piers).toEqual(base.piers);
+    expect(spec.bounds.x0).toBeLessThanOrEqual(-1750);
+    expect(spec.spots[0].lowLevel).toBeUndefined();
+  });
+});

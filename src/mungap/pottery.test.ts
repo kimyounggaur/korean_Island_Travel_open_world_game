@@ -59,3 +59,36 @@ describe('MG8 pottery profile and topology',()=>{
     }
   });
 });
+
+import { potPatternStrokes } from './travel-pattern';
+describe('덕적군도 공예 무늬',()=>{
+  const ink=Array.from({length:65},(_,i)=>i===17?255:80+i);
+  const waves=Array.from({length:33},(_,i)=>i===8||i===9?null:i>20?600:230+i);
+  const pattern={ink,waves,flower:'rugosa'} as const;
+  it('ink preserves all 65 ridge points and shore gaps, including a large discontinuity',()=>{
+    const strokes=potPatternStrokes(pattern);
+    expect(strokes[0].points).toHaveLength(65);
+    expect(strokes[0].points[17].v).toBeCloseTo(.70);
+    expect(strokes.filter(s=>s.kind==='shore').map(s=>s.points.length)).toEqual([8,11,12]);
+    expect(strokes.at(-1)?.kind).toBe('flower');
+    expect(potPatternStrokes({ink:[42],waves:[400,null,140]})).toEqual([]);
+  });
+  it('round and square near models preserve the diagram; clearing decoration restores base marks',()=>{
+    const design=defaultPotteryDesign('round','teal','wave');
+    const original=JSON.stringify(design);
+    for(const form of ['round','square'] as const){
+      const d={...design,form};
+      const model=createPotteryModel(d,{pattern});
+      const simplified=createPotteryModel(d,{pattern,lod:1});
+      const diagram=potPatternStrokes(pattern).map(s=>s.points.map(p=>[p.u,p.v]));
+      for(const m of [model,simplified]){
+        const decoration=m.children.filter(c=>c.name.startsWith('TravelPattern-'));
+        expect(decoration.map(c=>c.userData.diagram)).toEqual(diagram);
+        for(const c of decoration)expect((c as THREE.Mesh).geometry.attributes.position.array.every(Number.isFinite)).toBe(true);
+      }
+      expect(createPotteryModel(d).children.filter(c=>!c.name)).toHaveLength(1);
+      expect(createPotteryModel(d,{pattern,lod:2}).children.every(c=>!c.name.startsWith('TravelPattern-'))).toBe(true);
+    }
+    expect(JSON.stringify(design)).toBe(original);
+  });
+});

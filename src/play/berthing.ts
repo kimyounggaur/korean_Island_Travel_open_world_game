@@ -20,6 +20,8 @@ export interface BoatCheckOptions {
   need?: number;
   allowShallowerEscape?: boolean;
   preferred?: Berth;
+  /** Optional whole-hull structure checks, independent of pier/harbour lists. */
+  bridgeBlocked?: (from: Pose, to: Pose, water: number) => boolean;
 }
 export const angleDifference = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 export const berthHeightGap = (water: number) => PIER.DECK_Y - (water + PIER.DECK_ABOVE_WATER);
@@ -77,7 +79,7 @@ export function sweptBoat(
     // Inflating the midpoint hull by half the translation and angular corner
     // travel encloses both endpoints and every intermediate pose.
     const pad = distance / steps / 2 + hullR * Math.abs(turn) / steps / 2;
-    if (pierBoatCollision(sites, middle, pad) || harborHullBlocked(last, p, water, opts.harborPathBlocked)) {
+    if (pierBoatCollision(sites, middle, pad) || harborHullBlocked(last, p, water, opts.harborPathBlocked) || opts.bridgeBlocked?.(last, p, water)) {
       return { pose: last, blocked: true };
     }
     const depth = minDepth(p);

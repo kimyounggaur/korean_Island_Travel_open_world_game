@@ -35,6 +35,15 @@ describe('D-9 validated first and second arrival',()=>{
     for(let i=0;i<3;i++)expect(machine.tick(frame(-1176+i),m)).toBeNull();
     expect(machine.tick(frame(-1173),m)?.to).toBe('raised');
   });
+  it('excludes legacy trial ids when an explicit reviewed pier list is supplied',()=>{
+    const m=paired(),closed=new DeokjeokReturnMachine({x:-1092,z:-378},[]);
+    closed.act('board',berth,null,m);
+    for(let i=0;i<250;i++)expect(closed.tick(frame(-1089-i),m)).toBeNull();
+    const open=new DeokjeokReturnMachine({x:-1092,z:-378},['reviewed-berth']);
+    open.act('board',{...berth,pierId:'reviewed-berth'},null,m);
+    for(let i=0;i<=200;i++)expect(open.tick(frame(-1089-i),m)).toBeNull();
+    expect(open.tick(frame(-1290),m)?.to).toBe('away');
+  });
   it('never completes on arbitrary beach landing; missed view recovers at dry workshop',()=>{
     let m=away();const machine=new DeokjeokReturnMachine();
     machine.act('land',null,'other-pier',m);

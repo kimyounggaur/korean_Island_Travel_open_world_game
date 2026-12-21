@@ -479,9 +479,129 @@ export const MUNGAP_ROLLBOOK_SECTION: RollbookSection = {
   ],
 };
 
+/** 통합 선상판 전용 길잡이. 실제 개방 상태에 맞춰 조작 문구를 바꾼다. */
+export interface ArchipelagoRollbookOptions {
+  readonly enabled: boolean;
+  readonly meok?: boolean;
+  readonly shore?: boolean;
+  readonly pottery?: boolean;
+  readonly cabin?: boolean;
+  readonly music?: boolean;
+  readonly bridgeNavigation?: boolean;
+  readonly bridgeWalk?: boolean;
+  readonly tidalWalk?: boolean;
+}
+
+/** 개인 항해 자료를 읽지 않는, 게임 원리·조작만 담은 일곱 장. 삽화는 기존 참고 그림을 재사용한다. */
+export function archipelagoRollbookSections(flags: ArchipelagoRollbookOptions): readonly RollbookSection[] {
+  if (!flags.enabled) return [];
+  return [
+    {
+      id: 'arch-meok', title: '두 산 사이의 물빛',
+      summary: '먹도(검은 섬)와 덕적도의 윤곽 사이로 드러나는 바다를 살피는 게임 속 수묵화 관찰입니다.',
+      cards: [{
+        id: 'arch-meok-view', title: '두 산 사이의 물빛',
+        caption: '참고 삽화 · 바다 위에서 바라보는 섬의 실루엣',
+        body: (flags.meok
+          ? '해도에서 먹도 관측 시작과 관측 끝을 확인하고 두 표식 사이를 안전한 수심에서 직접 항해하세요. 두 산 사이의 물빛이 가까워져 맞닿거나 다시 갈라지는 순간을 관측창으로 살펴봐요. 먹빛 능선이 담기면 중립으로 멈추고 [담은 그림 보기]를 열어 검토한 뒤 [남기기]를 눌러요. 해도의 표식을 누르거나 그림만 열어 보는 일은 관측이 아닙니다. '
+          : '먹빛 윤곽 담기 기능은 현재 열려 있지 않습니다. 섬의 풍경만 바라보세요. ')
+          + '먹도에서는 배 위에서만 관찰합니다. 그림은 실제 섬의 높이·통행·관측 위치를 기록한 사진이 아닙니다.',
+        image: 'island-observatory.webp',
+        alt: '바위와 해송 사이로 멀리 바다를 보는 기존 전망 관찰 참고 그림',
+      }],
+    }, {
+      id: 'arch-shore', title: '물이 그린 한 줄',
+      summary: '소야도 서쪽 선상 물결 도감에서 같은 시점·같은 위치의 물때 차이를 이해합니다.',
+      cards: [{
+        id: 'arch-shore-view', title: '물이 그린 한 줄',
+        caption: '참고 삽화 · 같은 전망에서 물이 닿은 두 선 비교',
+        body: (flags.shore
+          ? '해도에서 소야도 선상 물결 지점을 확인하고 일반 탐사선을 안전한 수심에서 중립에 놓아 멈춰요. [물결선 뜨기]가 열리면 고정 시점으로 물결 도감을 살펴보고 [이 선 남기기]로 저장하세요. [이전 그림과 비교]에서 같은 구도와 판본의 두 물때를 겹쳐 봐요. 비교할 내 기록이 없다면 이 장의 예시 그림을 보세요. 예시는 내 기록이나 소재가 되지 않습니다. '
+          : '소야도의 선상 물결 관측 기능은 현재 열려 있지 않습니다. 그림 속 비교 예시의 원리만 살펴보세요. ')
+          + '서쪽 선상 물결은 소야도 동쪽 바닷길의 통행 가능 여부를 알려 주지 않습니다. 게임 속 조위는 실제 물때표가 아닙니다.',
+        image: 'soijak-tides.webp',
+        alt: '소이작도에서 같은 전망의 두 물때를 비교하는 기존 원리 설명 참고 그림',
+      }],
+    }, {
+      id: 'arch-pot', title: '배 위의 옹기',
+      summary: '문갑도 앞바다에서 화분에 해당화 모종을 심어요. 정원과 작업대는 게임 창작 설정입니다.',
+      cards: [{
+        id: 'arch-pot-guide', title: '배 위의 옹기',
+        caption: '참고 삽화 · 모종을 심고 물을 주는 배 위 작업대',
+        body: '해도에서 문갑도 선상 작업대 위치를 확인한 뒤 안전하게 직접 접근하세요. 일반 탐사선을 중립에 놓고 잠시 멈추면 [배에서 화분 만들기]를 열 수 있습니다. 기본 화분에 유약과 무늬를 골라 해당화를 심고 물을 주세요. '
+          + (flags.pottery
+            ? '여행 기록을 갖고 있다면 원래 화분 무늬 위에 먹도 산을 넣거나 아래 띠를 소야도 물결로 꾸며요. 사용할 수 있는 기록만 선택됩니다. '
+            : '여행 기록으로 화분에 새 무늬를 더하는 기능은 현재 열려 있지 않습니다. 기본 무늬를 사용하세요. ')
+          + '모종을 하나 보내도 배에 남긴 화분은 보존됩니다. 검색과 미리보기는 모종을 보내거나 이웃의 답례를 만들지 않습니다. 육상 정원은 열리기 전까지 바다에서만 바라보세요.',
+        image: 'mungap-first-pot.webp',
+        alt: '배 위 작업대에서 옹기에 해당화 모종을 심고 물을 주는 기존 창작 참고 그림',
+      }],
+    }, {
+      id: 'arch-harbor', title: '나를 알아보는 항구',
+      summary: '덕적도 도윤의 한 쌍 깃발과 장식 천은 항해의 추억을 표현하는 게임 창작 설정입니다.',
+      cards: [{
+        id: 'arch-flag-guide', title: '나를 알아보는 항구',
+        caption: '참고 삽화 · 한 무늬를 나누는 항구와 내 배의 천',
+        body: (flags.cabin
+          ? '덕적도 출발 수역의 안전한 자리에서 일반 탐사선을 중립으로 완전히 멈추고 [선실 보기]를 여세요. [장식 천]에서 바탕을 고르고 [짝으로 남기기]를 누르면 한 쌍의 바탕을 보관합니다. 내 기록이 있다면 기존 천에 산과 물결, 해당화 무늬를 더할 수 있어요. '
+          : '선실에서 천을 만드는 기능은 현재 열려 있지 않습니다. 한 쌍 깃발의 그림과 풍경만 살펴보세요. ')
+          + '주황 귀항 표식·항구와 배의 바탕 깃발·낮은 장식 천은 다른 역할을 합니다. 내 장식은 항해 안전 표식을 바꾸지 않아요. 실제 하선로가 검증되지 않은 항구에서는 육지로 내리지 않습니다.',
+        image: 'dj-return.webp',
+        alt: '항구 공방과 항해하는 작은 배에 같은 무늬의 천이 보이는 기존 창작 참고 그림',
+      }],
+    }, {
+      id: 'arch-drawers', title: '내 배의 네 서랍',
+      summary: '한 문갑에 보관하는 네 섬의 전시와 기념품. 빈 서랍은 여행의 안내 자리입니다.',
+      cards: [{
+        id: 'arch-drawer-guide', title: '내 배의 네 서랍',
+        caption: '참고 삽화 · 그림과 기념품을 전시하는 작은 선실',
+        body: (flags.cabin
+          ? '안전하게 배를 중립으로 멈추고 [선실 보기]를 누른 뒤 [네 서랍]을 펼쳐요. 덕적도의 천, 소야도의 물결, 먹도의 먹선, 문갑도의 꽃을 남겼을 때 해당 서랍에 내 기록을 고를 수 있어요. 선택한 전시를 해제해도 원본은 지워지지 않습니다. 원본 삭제는 확인이 필요하며 이미 보낸 선물은 그대로 남습니다. '
+          : '네 서랍과 전시 편집은 현재 열려 있지 않습니다. 참고 그림만 살펴보세요. ')
+          + '개인 작품과 답례는 실제 내 항해에 기록된 경우에만 나타납니다. 롤북은 조작 안내이고 개인 항해 기록이 아닙니다.',
+        image: 'dj-cabin.webp',
+        alt: '선실 벽과 선반, 책상에 작은 그림과 기념품을 놓은 기존 창작 참고 그림',
+      }],
+    }, {
+      id: 'arch-music', title: '네 섬, 네 마디',
+      summary: '귀항곡의 네 마디에 모인 기록을 소리와 무늬로 만나요. 게임 창작 음악입니다.',
+      cards: [{
+        id: 'arch-music-guide', title: '네 섬, 네 마디',
+        caption: '참고 삽화 · 소리와 박자, 쉼을 표현하는 음판',
+        body: (flags.cabin && flags.music
+          ? '배를 안전하게 멈춘 뒤 [선실 보기]에서 [귀항곡] 탭과 [귀항곡 듣기]를 선택하세요. 서랍에 남긴 기록은 80 BPM · 12초의 네 마디에 반영되며 빈 자리에는 파도 소리가 이어집니다. 무음에서도 네 마디와 진행을 눈으로 따라갈 수 있어요. [정지]는 연주를 멈추며 배가 움직일 때 귀항곡은 우선하지 않습니다. '
+          : '귀항곡 재생 기능은 현재 열려 있지 않습니다. 무음·박자와 쉼을 나타낸 참고 그림만 살펴보세요. ')
+          + '연주 자체는 새 원본 기록이나 방문 보상이 아닙니다.',
+        image: 'ijak-music.webp',
+        alt: '다섯 음판과 간격을 보여 주는 대이작도 음악 활동의 기존 참고 그림',
+      }],
+    }, {
+      id: 'arch-crossings', title: '다리와 바닷길',
+      summary: '덕적소야교와 소야도 곁섬의 개방 상태를 따로 확인하는 게임 안내입니다.',
+      cards: [{
+        id: 'arch-crossing-guide', title: '다리와 바닷길',
+        caption: '참고 삽화 · 물이 낮을 때 이어지는 모래톱의 원리',
+        body: (flags.bridgeNavigation
+          ? '덕적소야교 아래 수로는 게임의 열린 수로 표시와 지원 선형을 확인하고 통과하세요. '
+          : '덕적소야교 아래 수로 통과는 현재 열려 있지 않습니다. 넓은 바다로 우회하고 다리는 풍경 보기만 하세요. ')
+          + (flags.bridgeWalk
+            ? '교량 보행은 양쪽 개방 표시와 귀환 길을 따로 확인하세요. '
+            : '교량 보행로는 현재 열려 있지 않습니다. ')
+          + (flags.tidalWalk
+            ? '갓섬·간뎃섬·물푸레섬 바닷길은 현장 게임 안내로 열린 길과 돌아올 수 있는 길을 확인할 때만 진입합니다. 물때 경고가 먼저입니다. '
+            : '갓섬·간뎃섬·물푸레섬 바닷길은 현재 열려 있지 않습니다. 열린 선상 수역에서 풍경만 바라보세요. ')
+          + '그림은 다른 섬의 바닷길 원리 설명입니다. 게임의 다리와 물때는 실제 장소의 시설, 출입 허용, 통행 안전을 보장하지 않습니다.',
+        image: 'mokseom-road.webp',
+        alt: '물이 낮아지면 이어지는 목섬 모래길을 그린 기존 원리 설명 참고 그림',
+      }],
+    },
+  ];
+}
+
 export interface MungapRollbookOptions {
   readonly mungap?: boolean;
   readonly sailing?: SailingFeatures;
+  readonly archipelago?: ArchipelagoRollbookOptions;
   /** 실제 육상 경로 검수 완료 후에만 true로 제공한다. */
   readonly land?: boolean;
 }
@@ -541,6 +661,13 @@ export function isMungapOptIn(
 }
 
 export function getRollbookSections(options: MungapRollbookOptions = {}): readonly RollbookSection[] {
-  const cards = options.mungap && options.land ? MUNGAP_ROLLBOOK_SECTION.cards : MUNGAP_ROLLBOOK_SECTION.cards.slice(0, 3);
-  return [...sailingGuidance(ROLLBOOK_SECTIONS, options.sailing), { ...MUNGAP_ROLLBOOK_SECTION, cards }];
+  const integrated = options.archipelago?.enabled === true;
+  const base = integrated ? rollbookSections(enableGimpoObservation, SOIJAK_FEATURES, false) : ROLLBOOK_SECTIONS;
+  const selectedCards = options.mungap && options.land ? MUNGAP_ROLLBOOK_SECTION.cards : MUNGAP_ROLLBOOK_SECTION.cards.slice(0, 3);
+  const cards = integrated ? selectedCards.map(card => card.id === 'mungap-first-pot' ? {
+    ...card,
+    body: card.body.replace('시작 화면에서 [문갑도 선상 체험]을 누른 뒤 [출항하기]를 선택하세요.', '덕적군도 해도에서 문갑도 선상 작업대를 확인하고 배로 직접 항해하세요.'),
+  } : card) : selectedCards;
+  return [...sailingGuidance(base, options.sailing), { ...MUNGAP_ROLLBOOK_SECTION, cards },
+    ...(options.archipelago ? archipelagoRollbookSections(options.archipelago) : [])];
 }

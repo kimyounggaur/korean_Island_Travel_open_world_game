@@ -5,6 +5,7 @@
  */
 import { MASTER_GAIN, seaNoise, shutterNoise, toneNotes } from './synth';
 import { concertEvents, isConcertMotif, type ConcertMotif } from '../deokjeok/concert';
+import { returnEvents, type ReturnTimbre } from '../archipelago/music';
 import { SOIJAK_PHRASE } from '../soijak/ambience';
 import { GREETING, greetingEvents, isNoteKey, type GreetingEvent, type GreetingTimbre } from '../ijak/greeting';
 
@@ -39,6 +40,7 @@ export interface SrcLike extends NodeLike {
   buffer: unknown;
   loop: boolean;
   start(t?: number): void;
+  stop?(t?: number): void;
 }
 export interface CtxLike {
   readonly currentTime: number;
@@ -89,7 +91,8 @@ export class GameAudio {
   private speedTarget = 0;
   private speedTried = false;
   private greetingVoices = new Set<GreetingVoice>();
-  private musicalOwner: 'greeting' | 'deokjeok' | null = null;
+  private musicalOwner: 'greeting' | 'deokjeok' | 'archipelago' | null = null;
+  private returnWaves=new Set<{src:SrcLike;gain:GainLike;filter:NodeLike;until:number}>();
   private soijakVoices = new Set<GreetingVoice>();
   private pencilTimes: number[] = [];
   private beatOscs: { osc: OscLike; gain: GainLike; until: number }[] = [];
@@ -299,13 +302,14 @@ export class GameAudio {
 
   private releaseGreetingVoice(voice: GreetingVoice): void {
     this.greetingVoices.delete(voice);
-    if (!this.greetingVoices.size) this.musicalOwner = null;
+    if (!this.greetingVoices.size && !this.returnWaves.size) this.musicalOwner = null;
     try { voice.osc.onended = null; voice.osc.disconnect?.(); } catch { /* already disconnected */ }
     try { voice.gain.disconnect?.(); } catch { /* already disconnected */ }
   }
 
   /** Cancel nodes even if their scheduled start time is still in the future. */
   cancelGreeting(): void {
+    if(this.musicalOwner==='archipelago'){this.cancelArchipelagoReturn();return;}
     this.musicalOwner = null;
     const now = this.ctx?.currentTime ?? 0;
     for (const voice of this.greetingVoices) {
@@ -376,6 +380,95 @@ export class GameAudio {
     if (this.musicalOwner === 'deokjeok') this.cancelGreeting();
   }
 
+  /** Four-bar return song uses the same unlocked context/master and musical owner.
+   * The visual panel starts from the returned AudioContext time. */
+  playArchipelagoReturn(mask:number):number|null {
+    const events=returnEvents(mask);
+    this.cancelGreeting();
+    this.cancelSoijak();
+    const c=this.ctx;
+    if(!events.length||!c||!this.master||!this.on||this.hidden||c.state!=='running')return null;
+    const base=c.currentTime;
+    try {
+      this.musicalOwner='archipelago';
+      for(const event of events){
+        const st=base+event.startMs/1000,duration=event.durationMs/1000;
+        if(event.timbre==='wave')this.archipelagoWave(st,duration);
+        else this.archipelagoVoice(event.timbre,event.freq,st,duration);
+      }
+      return base;
+    }catch{this.cancelArchipelagoReturn();return null;}
+  }
+  get archipelagoAudioTime():number|null {return this.ctx?.state==='running'&&this.musicalOwner==='archipelago'?this.ctx.currentTime:null;}
+  private archipelagoVoice(timbre:Exclude<ReturnTimbre,'wave'>,freq:number,start:number,duration:number):void{
+    const c=this.ctx!,m=this.master!;
+    const colors={
+      wood:[[1,.12,1,'sine'],[2.76,.027,.41,'sine']],
+      flute:[[1,.075,1,'sine'],[2,.01,1,'sine']],
+      strings:[[1,.063,1,'triangle'],[2,.012,1,'sine']],
+      ceramic:[[1,.085,1,'sine'],[3.01,.022,.39,'sine']]
+    } as const;
+    const attack=timbre==='strings'?.07:timbre==='flute'?.034:.006;
+    for(const [ratio,amplitude,decay,type] of colors[timbre]){
+      const osc=c.createOscillator(),gain=c.createGain(),dur=duration*decay,until=start+dur;
+      const voice={osc,gain,until};this.greetingVoices.add(voice);
+      osc.type=type;osc.frequency.value=freq*ratio;
+      gain.gain.setValueAtTime(0,start);gain.gain.linearRampToValueAtTime(amplitude,start+attack);
+      if(timbre==='flute'||timbre==='strings')gain.gain.linearRampToValueAtTime(amplitude*.72,start+dur*.72);
+      gain.gain.exponentialRampToValueAtTime(.0001,until);
+      osc.connect(gain);gain.connect(m);
+      osc.onended=()=>this.releaseGreetingVoice(voice);
+      osc.start(start);osc.stop(until);
+    }
+  }
+  private archipelagoWave(start:number,duration:number):void {
+    const c=this.ctx!,m=this.master!;
+    const src=c.createBufferSource(),gain=c.createGain(),filter=c.createBiquadFilter();
+    const until=start+duration,voice={src,gain,filter,until};
+    this.returnWaves.add(voice);
+    const length=Math.ceil(c.sampleRate*duration);
+    const buf=c.createBuffer(1,length,c.sampleRate);buf.getChannelData(0).set(seaNoise(length));
+    src.buffer=buf;src.loop=false;filter.type='lowpass';filter.frequency.value=360;
+    gain.gain.setValueAtTime(0,start);
+    gain.gain.linearRampToValueAtTime(.11,start+Math.min(.35,duration/3));
+    gain.gain.linearRampToValueAtTime(.04,start+duration*.73);
+    gain.gain.linearRampToValueAtTime(0,until);
+    src.connect(filter);filter.connect(gain);gain.connect(m);
+    src.onended=()=>this.releaseArchipelagoWave(voice);
+    src.start(start);src.stop?.(until);
+  }
+  private releaseArchipelagoWave(voice:{src:SrcLike;gain:GainLike;filter:NodeLike;until:number}):void {
+    const owned=this.returnWaves.delete(voice);
+    if(owned&&!this.greetingVoices.size&&!this.returnWaves.size&&this.musicalOwner==='archipelago')this.musicalOwner=null;
+    try{voice.src.onended=null;voice.src.disconnect?.();}catch{/* ended */}
+    try{voice.gain.disconnect?.();voice.filter.disconnect?.();}catch{/* ended */}
+  }
+  cancelArchipelagoReturn():void {
+    if(this.musicalOwner!=='archipelago')return;
+    this.musicalOwner=null;
+    const now=this.ctx?.currentTime??0,end=now+.025;
+    for(const voice of this.greetingVoices){
+      this.greetingVoices.delete(voice);
+      try{
+        voice.gain.gain.cancelScheduledValues?.(now);
+        voice.gain.gain.setTargetAtTime(0,now,.004);
+        voice.gain.gain.setValueAtTime(0,end);
+        voice.osc.onended=()=>{try{voice.osc.disconnect?.();voice.gain.disconnect?.();}catch{/* ended */}};
+        voice.osc.stop(Math.min(end,voice.until));
+      }catch{this.releaseGreetingVoice(voice);}
+    }
+    for(const voice of this.returnWaves){
+      this.returnWaves.delete(voice);
+      try{
+        voice.gain.gain.cancelScheduledValues?.(now);
+        voice.gain.gain.setTargetAtTime(0,now,.004);
+        voice.gain.gain.setValueAtTime(0,end);
+        if(voice.src.stop)voice.src.stop(Math.min(end,voice.until));
+        else this.releaseArchipelagoWave(voice);
+      }catch{this.releaseArchipelagoWave(voice);}
+    }
+  }
+
   /** A deliberate D5 stamp press is a short wooden impact; no timer is created. */
   tapDeokjeokStamp(): boolean {
     const c = this.ctx;
@@ -399,6 +492,7 @@ export class GameAudio {
     if (!isNoteKey(key) || !c || !this.master || !this.on || this.hidden || c.state !== 'running') return false;
     try {
       this.cancelDeokjeokConcert();
+      this.cancelArchipelagoReturn();
       this.cancelSoijak();
       for (const voice of this.greetingVoices) if (voice.until <= c.currentTime) this.releaseGreetingVoice(voice);
       // Bound the number of nodes if direct input comes from a rapid pointer sequence.
@@ -465,7 +559,7 @@ export class GameAudio {
     if (!this.on || this.hidden || !c || !this.master || c.state !== 'running') return false;
     // A background attempt must not interrupt an existing Daeijak greeting.
     for (const voice of this.greetingVoices) if (voice.until <= c.currentTime) this.releaseGreetingVoice(voice);
-    if (kind === 'background' && this.greetingVoices.size) return false;
+    if (kind === 'background' && (this.greetingVoices.size||this.returnWaves.size)) return false;
     this.cancelGreeting();
     try {
       const background = kind === 'background';
@@ -489,6 +583,7 @@ export class GameAudio {
   /** Short local craft sounds; pointer-heavy pencil events are limited to four
    * starts in any real second and all voices have an absolute node bound. */
   playSoijakEffect(kind: SoijakEffect): boolean {
+    if(this.musicalOwner==='archipelago')return false;
     const c = this.ctx;
     if (!this.on || this.hidden || !c || !this.master || c.state !== 'running') return false;
     const now = c.currentTime;

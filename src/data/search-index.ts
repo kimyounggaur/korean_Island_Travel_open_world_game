@@ -1,4 +1,4 @@
-import { getRollbookSections } from './rollbook-content';
+import { getRollbookSections, type ArchipelagoRollbookOptions } from './rollbook-content';
 import type { SailingFeatures } from '../play/sailing-features';
 import { CARD_IDS, FACTS, GRADE, NOTES, tideNote } from './island-facts';
 import { isUnnamed, type RegistryFile } from './island-registry';
@@ -40,6 +40,7 @@ export interface BookSearchEntry {id:string;title:string}
 export interface MungapSearchContext {
   readonly enabled: boolean;
   readonly land?: boolean;
+  readonly archipelago?: ArchipelagoRollbookOptions;
   /** 실제 받은 답례를 확인한 상태에서만 색인한다. */
   readonly benchReplySeen?: boolean;
 }
@@ -62,7 +63,7 @@ export function buildSearchIndex(
   sailing?:SailingFeatures,
 ): SearchEntry[] {
   const out: SearchEntry[] = [];
-  for (const s of getRollbookSections({ mungap: mungap?.enabled, land: mungap?.land, sailing })) for (const c of s.cards) {
+  for (const s of getRollbookSections({ mungap: mungap?.enabled, land: mungap?.land, sailing, archipelago: mungap?.archipelago })) for (const c of s.cards) {
     out.push({kind:'rollbook',id:c.id,section:s.id,title:c.title,description:s.title,text:[s.title,s.summary,c.title,c.caption,c.body,c.alt].join(' ')});
   }
   const chartIds = new Set(chart.islands.map(x => x.id));

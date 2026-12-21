@@ -1,0 +1,40 @@
+.arch-shore-context{position:fixed;z-index:9;bottom:74px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:8px;background:#253c3de8;border:1px solid #abc2b9;border-radius:12px;max-width:min(520px,calc(100vw - 180px));color:#ffefd3;flex-wrap:wrap}
+.arch-shore-context[hidden]{display:none}
+.arch-shore-hint{font-size:.9rem;line-height:1.45}
+.arch-shore-button{line-height:1.35;color:#21474a;background:#f7e8c1;border:1px solid #dccca5;border-radius:10px;min-height:48px;min-width:48px;padding:8px 14px;font-family:inherit;font-size:1rem;font-weight:600;cursor:pointer;overflow-wrap:anywhere}
+.arch-shore-button:disabled{cursor:default;opacity:.57}
+.arch-shore-button:focus-visible,.arch-shore-select:focus-visible{outline:3px solid #db8e51;outline-offset:2px}
+.arch-shore-primary,.arch-shore-button[aria-pressed=true]{background:#f1ab74;color:#172d31;border-color:#bd683e}
+.arch-shore-dialog{color:#1e4244;background:#f5ecd8;border:1px solid #c4b495;border-radius:16px;width:min(900px,calc(100% - 24px));max-width:calc(100% - 16px);max-height:calc(100dvh - 16px);padding:0;box-sizing:border-box;overflow:auto}
+.arch-shore-dialog::backdrop{background:#15252b9c}
+.arch-shore-header{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 16px;background:#f5ecd8;border-bottom:1px solid #d1c3a5}
+.arch-shore-header h2{font-size:1.35rem;margin:0;overflow-wrap:anywhere}
+.arch-shore-body{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(180px,1fr);padding:16px;gap:16px}
+.arch-shore-stage,.arch-shore-side{min-width:0;display:flex;flex-direction:column;gap:8px;align-items:stretch}
+.arch-shore-paper{aspect-ratio:4/3;border:1px solid #b8a88c;border-radius:8px;overflow:hidden;background:#f7ecd2}
+.arch-shore-paper svg,.arch-shore-comparison svg{display:block;width:100%;height:100%;max-width:100%}
+.arch-shore-row{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}
+.arch-shore-meta,.arch-shore-help,.arch-shore-status{margin:0;line-height:1.45;overflow-wrap:anywhere}
+.arch-shore-status{min-height:1.5em;padding:0 16px 16px}
+.arch-shore-select{width:100%;max-width:100%;min-height:48px;padding:8px;color:#21474a;background:#fff7e3;border-radius:8px;border:1px solid #b8a88c;font:inherit}
+.arch-shore-comparison{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-items:start}
+.arch-shore-comparison:has(figure){grid-template-columns:repeat(2,minmax(0,1fr))}
+.arch-shore-comparison figure{margin:0;min-width:0}
+.arch-shore-comparison svg{aspect-ratio:4/3;height:auto;max-height:48dvh;border-radius:6px}
+.arch-shore-comparison figcaption{margin-top:6px;font-size:.85rem}
+.arch-shore-stage h3{margin:0;font-size:1.1rem}
+@media(max-width:600px){.arch-shore-dialog{width:calc(100% - 16px)}.arch-shore-body{grid-template-columns:minmax(0,1fr);gap:10px;padding:10px}.arch-shore-paper{max-width:min(100%,56dvh * 4 / 3);margin:0 auto;width:100%}.arch-shore-context{left:12px;right:145px;bottom:184px;transform:none;max-width:none;flex-direction:column;align-items:stretch}.arch-shore-header{padding:8px 10px}}
+@media(max-height:430px) and (min-width:601px){.arch-shore-context{bottom:12px;left:140px;right:215px;transform:none;max-width:none}.arch-shore-body{padding:10px;gap:10px;grid-template-columns:minmax(140px,1fr) minmax(170px,1fr)}.arch-shore-paper{max-height:45dvh;max-width:min(100%,45dvh * 4 / 3);margin:auto;width:100%}.arch-shore-header{padding:3px 10px}.arch-shore-header h2{font-size:1.15rem}}
+@media(max-height:430px) and (max-width:530px){.arch-shore-context{bottom:90px;max-height:46dvh;overflow:auto}}
+/* With an explicit main-loop camera, only the observation window is transparent. */
+.arch-shore-camera-dialog:has(.arch-shore-live){background:transparent;border-color:transparent}
+.arch-shore-camera-dialog:has(.arch-shore-live)::backdrop{background:transparent}
+.arch-shore-camera-dialog:has(.arch-shore-live) .arch-shore-side,.arch-shore-camera-dialog:has(.arch-shore-live) .arch-shore-status{background:#f5ecd8;padding:10px;border-radius:8px}
+.arch-shore-paper.arch-shore-live{background:transparent;border-color:#f7ecd2}
+.arch-shore-camera-dialog:has(.arch-shore-live) .arch-shore-row{background:#f5ecd8;border-radius:8px;padding:6px}
+.arch-shore-stage>svg{display:block;width:100%;height:auto;max-height:24dvh}
+/* The live view is the world canvas, not a second render target. Hide underlying
+   navigation labels and HUD only while this aperture is visible. Native modal
+   controls stay unaffected and remain the only interactive layer. */
+body:has(#arch-shore-panel[open] .arch-shore-live)>#hud,
+body:has(#arch-shore-panel[open] .arch-shore-live)>#labels{visibility:hidden}

@@ -222,3 +222,36 @@ it('롤북과 같은 제공 조건으로 뱃사람 수첩과 해도·계류 도�
   }
   expect(searchEntries(on, '매듭 배우기', 'rollbook')).toEqual([]);
 });
+
+describe('덕적군도 통합 선상판 검색', () => {
+  const archipelago = {enabled:true, meok:true, shore:true, pottery:true, cabin:true, music:true};
+  const build = () => buildSearchIndex(registry,chart,islands,null,[],null,[],[],{enabled:true,archipelago});
+  it('설계서의 일곱 장과 모든 예시 키워드를 조작 안내로만 찾는다', () => {
+    const rows = build();
+    expect(rows.filter(r => r.section?.startsWith('arch-'))).toHaveLength(7);
+    const examples = [
+      ['arch-meok','먹도','검은 섬','먹빛','윤곽'],
+      ['arch-shore','소야도','물결','물때','도감'],
+      ['arch-pot','문갑도','화분','해당화','모종'],
+      ['arch-harbor','덕적도','도윤','깃발'],
+      ['arch-drawers','문갑','전시','기념품'],
+      ['arch-music','음악','귀항곡','무음'],
+      ['arch-crossings','덕적소야교','갓섬','물푸레섬'],
+    ];
+    for (const [section, ...words] of examples) for (const query of words) {
+      expect(searchEntries(rows,query,'rollbook')).toContainEqual(expect.objectContaining({kind:'rollbook',section}));
+    }
+    expect(rows.filter(r => r.kind === 'journal')).toHaveLength(0);
+    expect(searchEntries(rows,'먹도','journal')).toEqual([]);
+    expect(searchEntries(rows,'빈 의자','journal')).toEqual([]);
+    expect(rows.filter(r=>r.kind==='island')).toEqual(buildSearchIndex(registry,chart,islands,null).filter(r=>r.kind==='island'));
+  });
+  it('전체 끔은 안내를 추가하지 않고 하위 기능 끔도 허위 조작·개인 자료를 검색에 넣지 않는다', () => {
+    const off = buildSearchIndex(registry,chart,islands,null,[],null,[],[],{enabled:true,archipelago:{...archipelago,enabled:false}});
+    expect(off.some(r=>r.section?.startsWith('arch-'))).toBe(false);
+    const partial = buildSearchIndex(registry,chart,islands,null,[],null,[],[],{enabled:true,archipelago:{enabled:true}});
+    for (const query of ['담은 그림 보기','이전 그림과 비교','귀항곡 듣기']) expect(searchEntries(partial, query, 'rollbook').filter(r=>r.section?.startsWith('arch-'))).toEqual([]);
+    const seen = buildSearchIndex(registry,chart,islands,null,[],null,[],[],{enabled:true,archipelago,benchReplySeen:true});
+    expect(searchEntries(seen,'빈 의자','journal').map(r=>r.id)).toEqual(['mungap-bench-reply']);
+  });
+});

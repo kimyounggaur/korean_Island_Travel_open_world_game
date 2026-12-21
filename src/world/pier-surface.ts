@@ -1,11 +1,13 @@
 /** Pier walking surfaces are separate from the underwater heightfield. */
 import { PIER, pierLocal, rampY, type HeightAt, type PierSite, type XZ } from './pier-plan';
 import { promenadeStep, type PromenadePlan } from './promenade';
+import type { BridgeSafety } from './deokjeok-bridge';
 
 export type Support =
   | { kind: 'ground'; y: number; pierId?: undefined }
   | { kind: 'deck' | 'ramp'; y: number; pierId: string }
-  | { kind: 'promenade'; y: number; pathId: string; pierId?: undefined };
+  | { kind: 'promenade'; y: number; pathId: string; pierId?: undefined }
+  | { kind: 'bridge'; y: number; bridgeId: string; entry: 0 | 1; pierId?: undefined };
 
 const EPS = 1e-6;
 
@@ -39,7 +41,7 @@ function singleStep(sites: readonly PierSite[], terrain: HeightAt, previous: Sup
     }
     return { kind: 'ground', y: terrain(to.x, to.z) };
   }
-  if (previous.kind === 'promenade') return null;
+  if (previous.kind === 'promenade' || previous.kind === 'bridge') return null;
   const site = sites.find(p => p.id === previous.pierId);
   if (!site) return null;
   const a = pierLocal(site, from.x, from.z), p = pierLocal(site, to.x, to.z);
@@ -73,14 +75,15 @@ function singleStep(sites: readonly PierSite[], terrain: HeightAt, previous: Sup
 /** Check small pieces of the movement so a large frame cannot skip an edge. */
 export function walkSupport(
   sites: readonly PierSite[], terrain: HeightAt, previous: Support, from: XZ, to: XZ,
-  promenade?: PromenadePlan | null,
+  promenade?: PromenadePlan | null, bridge?: BridgeSafety | null,
 ): Support | null {
   const n = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.z - from.z) / .10));
   let prior: Support = previous;
   let a = from;
   for (let i = 1; i <= n; i++) {
     const p = { x: from.x + (to.x - from.x) * i / n, z: from.z + (to.z - from.z) * i / n };
-    const elevated = promenade ? promenadeStep(promenade, terrain, prior, a, p) : undefined;
+    const bridgeStep = bridge?.walkStep(terrain, prior, a, p);
+    const elevated = bridgeStep !== undefined ? bridgeStep : promenade ? promenadeStep(promenade, terrain, prior, a, p) : undefined;
     const next = elevated === undefined ? singleStep(sites, terrain, prior, a, p) : elevated;
     if (!next) return null;
     prior = next;
