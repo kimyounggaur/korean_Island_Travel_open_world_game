@@ -570,3 +570,15 @@ body:has(.sheet.open) #pierHud,body:has(#finder.on) #pierHud,body:has(#missed.on
 }
 
 #soijakCabin[hidden]{display:none!important}
+
+/* 항구 카드와 배 이동 전환막 */
+#seaMap .chart-symbols .symbol-port{width:18px;height:18px;display:inline-block;flex:none;border-radius:50%;box-sizing:border-box;background:#fbf3df url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke='%233b2a0b' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='4.6' r='2.1'/%3E%3Cpath d='M12 6.7v14.2M7.4 10.2h9.2M4.2 14.2c.6 3.9 3.7 6.7 7.8 6.7s7.2-2.8 7.8-6.7M4.2 14.2l-1.1 2.4M4.2 14.2l2.5.6M19.8 14.2l1.1 2.4M19.8 14.2l-2.5.6'/%3E%3C/g%3E%3C/svg%3E") center/12px no-repeat;border:1.5px solid #745032}
+#seaMap .port-title{display:flex;align-items:center;gap:6px}
+#seaMap .port-title .anchor-glyph{flex:none;color:#3b2a0b}
+#seaMap .port-note.port-why{color:#8d4730;font-weight:600}
+#seaMap .chart-detail .chart-card-actions .btn.port-go{background:#14515b;color:#fff;border-color:#14515b;font-weight:600;min-height:36px}
+#seaMap .chart-detail .chart-card-actions .btn.port-go:disabled{background:#e4d8bd;color:#6d5a40;border-color:#b9a57f;cursor:not-allowed;font-weight:400}
+#portFade{position:fixed;inset:0;z-index:5;background:#f6e9cb;opacity:0;pointer-events:none;transition:opacity .25s ease-in}
+#portFade[hidden]{display:none}
+#portFade.on{opacity:1;pointer-events:auto}
+#portFade.out{pointer-events:auto;transition:opacity .35s ease-out}

@@ -40,6 +40,8 @@ import type { NeighborItem } from '../data/neighbors';
 import { NeighborMap } from './neighbor-map';
 import { combinedHits, fitNeighborGroup, NEIGHBOR_GROUP, revealNeighbor } from './neighbor-view';
 import { strokeTrack } from './track-draw';
+import type { PortSpec } from '../play/port-travel';
+import { drawPort, layoutGlobalPortMarks, portAt, portBox, type PortMark, type PortObstacle } from './port-marks';
 
 export interface IncheonEls {
   /** 캔버스를 감싼 상자(너비를 여기서 읽는다) */
@@ -123,6 +125,8 @@ export class IncheonChart {
   private readonly bounds: Bounds;
   private readonly half: number;
   private readonly buttons = new Map<string, HTMLElement>();
+  private ports: readonly PortSpec[] = [];
+  private visiblePorts: PortMark[] = [];
 
   private css = { w: 0, h: 0 };
   private base: View = { k: 1, ox: 0, oz: 0 };
@@ -166,6 +170,7 @@ export class IncheonChart {
       canOpenNeighbor?: () => boolean;
       onCard?: (id: CardId) => void;
       onLocalMap?: () => void;
+      onPortPick?: (id: string) => void;
       onSelect?: (id: string | null) => void;
       /** Separate observation-sea movement from island landing permissions. */
       travelLabel?: (id: string) => string | null;
@@ -199,6 +204,18 @@ export class IncheonChart {
 
   get view(): View {
     return this.v;
+  }
+
+  /** 현재 권역의 항구 목록. 원점이 없는 권역은 전체 지도에 표시하지 않는다. */
+  setPorts(ports: readonly PortSpec[] | undefined): void {
+    this.ports = ports ?? [];
+    this.visiblePorts = [];
+    this.dirty = true;
+  }
+
+  /** 실제 마지막으로 그린 표와 동일한 누름 영역이다. */
+  get portMarks(): readonly PortMark[] {
+    return this.visiblePorts;
   }
 
   /** 지금 캔버스의 CSS 크기(그릴 수 없었으면 0) */
@@ -698,12 +715,19 @@ export class IncheonChart {
 
   /** 캔버스를 눌렀다: 가까운 섬을 고른다(여럿이면 가장 가까운 것, 나머지 수를 알린다). 빈 곳을 누르면 선택을 푼다 */
   private onTap(x: number, y: number): void {
-    const hits: Hit[] = hitTest(this.withPoint, this.v, x, y, HIT_R);
-    const all = combinedHits(hits, this.neighbor.visible, this.v, x, y);
     if (this.neighbor.choosing) {
       this.backNeighbor();
       return;
     }
+    if (!this.neighborActive && this.opts.onPortPick) {
+      const id = portAt(this.visiblePorts, x, y);
+      if (id) {
+        this.opts.onPortPick(id);
+        return;
+      }
+    }
+    const hits: Hit[] = hitTest(this.withPoint, this.v, x, y, HIT_R);
+    const all = combinedHits(hits, this.neighbor.visible, this.v, x, y);
     if (all.length > hits.length && this.opts.canOpenNeighbor?.() !== false) {
       if (all.length === 1) this.selectNeighbor(all[0].id);
       else {
@@ -761,7 +785,8 @@ export class IncheonChart {
   }
 
   private draw(): void {
-    if (!this.fit() || !this.dirty) return;
+    if (!this.fit()) { this.visiblePorts = []; return; }
+    if (!this.dirty) return;
     this.dirty = false;
     const cv = this.els.canvas;
     const ctx = cv.getContext('2d');
@@ -781,10 +806,33 @@ export class IncheonChart {
     if (this.terrainShown) this.paintTrack(ctx);
     const grow = Math.min(1.9, 1 + Math.log2(this.v.k / this.base.k) * 0.15);
     this.paintDots(ctx, w, h, grow);
+    this.visiblePorts = this.portMarksNow(w, h);
     this.paintLabels(ctx, w, h, grow);
+    for (const port of this.visiblePorts) drawPort(ctx, port);
     this.paintNow(ctx, w, h);
     this.paintedNow = this.now;
     this.paintScale(ctx, w, h);
+  }
+
+  /** 섬 점·김포 관측점·내 표시의 선택 영역을 덮지 않는 닻을 배치한다. */
+  private portMarksNow(w: number, h: number): PortMark[] {
+    const origin = this.origin;
+    if (!origin || this.neighborActive || this.neighbor.choosing || !this.opts.onPortPick) return [];
+    const reserved: PortObstacle[] = [];
+    const here = this.hereXZ();
+    if (here) {
+      const [x, y] = toPx(this.v, ...here);
+      reserved.push({ x, y, r: MARKER_PX / 2 + MARKER_PAD });
+    }
+    for (const it of this.withPoint) {
+      const [x, y] = toPx(this.v, ...it.at!);
+      if (x >= -40 && x <= w + 40 && y >= -40 && y <= h + 40) reserved.push({ x, y, r: HIT_R });
+    }
+    for (const point of this.neighbor.points) {
+      const [x, y] = toPx(this.v, ...point.at);
+      if (x >= -40 && x <= w + 40 && y >= -40 && y <= h + 40) reserved.push({ x, y, r: HIT_R });
+    }
+    return layoutGlobalPortMarks(this.ports, (x, z) => toPx(this.v, x + origin[0], z + origin[1]), w, h, reserved);
   }
 
   /** 지금 바다 네모 안의 지형. 네모가 작으면(멀리 보면) 칠하지 않는다. 칠했으면 true */
@@ -895,6 +943,7 @@ export class IncheonChart {
     const reqs: LabelReq[] = [];
     const text = new Map<string, { s: string; px: number }>();
     const reserved = this.blockedAreas();
+    for (const p of this.visiblePorts) reserved.push(portBox(p.x, p.y));
     const here = this.hereXZ();
     if (here) {
       const [px, py] = toPx(this.v, here[0], here[1]);

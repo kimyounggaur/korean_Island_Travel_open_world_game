@@ -1,11 +1,11 @@
 import type { Journal } from '../journal/journal';
 import type { IjakDisplay } from '../ijak/memory';
 import { availablePhotos, defaultDisplay, hasPair, makeDisplay, pairDisplay, resolveDisplay } from '../ijak/exhibit';
-import { IJAK_PANEL_T as T } from './texts';
+import { IJAK_PANEL_T as T, LOOP_ACTION_T } from './texts';
 import './ijak.css';
 
-export type IjakAction = 'music' | 'exhibit' | 'sit' | 'stand' | 'replay' | 'buoy' | 'map' | 'talk';
-export interface IjakActionView { id: IjakAction; label: string }
+export type IjakAction = 'music' | 'exhibit' | 'sit' | 'stand' | 'replay' | 'buoy' | 'map' | 'talk' | 'rest' | 'board';
+export interface IjakActionView { id: IjakAction; label: string; target?:string; disabled?:boolean }
 type Result = boolean | void | Promise<boolean | void>;
 export interface IjakPanelHooks {
   onOpenChange: (open: boolean) => void;
@@ -103,6 +103,52 @@ export class IjakPanel {
   private readonly contents = el('div', 'ijak-content');
   private readonly notice = el('p', 'ijak-notice');
   private readonly closeButton: HTMLButtonElement;
+  private menu: HTMLDialogElement | null = null;
+  private trigger: HTMLButtonElement | null = null;
+  get menuOpen():boolean { return !!this.menu?.open; }
+  closeMenu(restore=true):void {
+    const m=this.menu;
+    if(!m) return;
+    this.menu=null;
+    m.close();
+    m.remove();
+    this.trigger?.setAttribute('aria-expanded','false');
+    this.hooks.onOpenChange(false);
+    if(restore) this.trigger?.focus({preventScroll:true});
+  }
+  private showMenu(actions:readonly IjakActionView[]):void {
+    if(!this.trigger || this.menu) return;
+    const m=this.menu=el('dialog','ijak-more');
+    m.id='ijak-more';
+    m.setAttribute('aria-label',LOOP_ACTION_T.more);
+    m.append(...actions.map(x=>this.makeAction(x)));
+    m.addEventListener('keydown',e=>{
+      e.stopPropagation();
+      if(e.key==='Escape'){e.preventDefault();this.closeMenu();}
+    });
+    m.addEventListener('cancel',e=>{e.preventDefault();this.closeMenu();});
+    m.addEventListener('click',e=>{ if(e.target===m) this.closeMenu(); });
+    document.body.append(m);
+    const anchor=this.context.getBoundingClientRect();
+    m.style.bottom=(innerHeight-anchor.top+5)+'px';
+    m.style.maxHeight=Math.max(48,anchor.top-12)+'px';
+    this.trigger.setAttribute('aria-expanded','true');
+    m.showModal();
+    this.hooks.onOpenChange(true);
+    m.querySelector('button')?.focus({preventScroll:true});
+  }
+  private makeAction(a:IjakActionView):HTMLButtonElement {
+    const b=button('',a.label,()=>{
+      if(b.disabled || !b.isConnected) return;
+      if(this.menuOpen) this.closeMenu();
+      else b.focus({preventScroll:true});
+      this.hooks.onAction(a.id);
+    },'ijak-context-btn');
+    b.dataset.action=a.id;
+    if(a.target) b.dataset.target=a.target;
+    b.disabled=!!a.disabled;
+    return b;
+  }
   private actionKey = '';
   private opener: HTMLElement | null = null;
   private openerAction: IjakAction | null = null;
@@ -161,11 +207,17 @@ export class IjakPanel {
     if (sig !== this.actionKey) {
       this.actionKey = sig;
       const focus = document.activeElement instanceof HTMLElement && this.context.contains(document.activeElement) ? document.activeElement.dataset.action : null;
-      this.context.replaceChildren(...actions.map(a => {
-        const b = button('', a.label, () => { b.focus({preventScroll:true}); this.hooks.onAction(a.id); }, 'ijak-context-btn');
-        b.dataset.action = a.id;
-        return b;
-      }));
+      this.closeMenu(false);
+      this.trigger=null;
+      const overflow=actions.length>4;
+      this.context.replaceChildren(...(overflow?actions.slice(0,3):actions).map(a=>this.makeAction(a)));
+      if(overflow){
+        const more=this.trigger=button('',LOOP_ACTION_T.more,()=>this.showMenu(actions.slice(3)),'ijak-context-btn');
+        more.dataset.action='more';
+        more.setAttribute('aria-controls','ijak-more');
+        more.setAttribute('aria-expanded','false');
+        this.context.append(more);
+      }
       if (focus) Array.from(this.context.querySelectorAll<HTMLButtonElement>('button')).find(b => b.dataset.action === focus)?.focus({preventScroll:true});
     }
     this.context.hidden = !actions.length || this.isOpen || this.replyActive;
@@ -489,6 +541,7 @@ export class IjakPanel {
 
   showReply(keys: readonly number[], gaps: readonly number[], activeIndex: number | null, message: string): void {
     this.clearTap();
+    this.closeMenu(false);
     this.replyActive = true;
     this.replyKeys = keys.slice(0, 5);
     if (this.mode === 'music' && this.isOpen) {
@@ -534,6 +587,7 @@ export class IjakPanel {
     this.updateContext();
   }
   dispose(): void {
+    this.closeMenu(false);
     this.close(false);
     this.cancelReply();
     this.dialog.remove();

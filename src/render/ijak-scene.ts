@@ -5,7 +5,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { IjakLayout, IjakPoint, IjakZone } from '../ijak/layout';
 import type { ShelterSpec } from '../world/harbor-plan';
-import { RESIDENTS, residentPose, type ResidentLook } from '../ijak/residents';
+import { RESIDENTS, residentPose, type Placements, type ResidentLook } from '../ijak/residents';
 
 type Ground = (x: number, z: number) => number;
 const COLORS = [0xd96756, 0xe59342, 0xeac854, 0x94b85f, 0x379b9a] as const;
@@ -34,6 +34,9 @@ function colored(g: THREE.BufferGeometry, color: number): THREE.BufferGeometry {
 /** Static props form local batches to keep harbor scene draw calls low. */
 class Sculpt {
   private parts: THREE.BufferGeometry[] = [];
+  vertexCount(): number {
+    return this.parts.reduce((n, g) => n + g.getAttribute('position').count, 0);
+  }
   put(g: THREE.BufferGeometry, color: number, x=0,y=0,z=0, rx=0,ry=0,rz=0,sx=1,sy=1,sz=1): void {
     g.scale(sx,sy,sz).rotateX(rx).rotateY(ry).rotateZ(rz).translate(x,y,z);
     this.parts.push(colored(g,color));
@@ -220,7 +223,24 @@ function sketch(tide:'high'|'low'):THREE.CanvasTexture {
   const tex=new THREE.CanvasTexture(c);tex.colorSpace=THREE.SRGBColorSpace;return tex;
 }
 interface ExhibitSlot { material: THREE.MeshStandardMaterial; fallback:THREE.Texture; photo:THREE.Texture|null; source:string|null; token:number; tide: 'high'|'low' }
-interface ResidentModel {look: ResidentLook; root:THREE.Group; arms:THREE.Group[]; legs:THREE.Group[]; tail?:THREE.Group; }
+interface ResidentModel {
+  look: ResidentLook; root:THREE.Group; arms:THREE.Group[]; legs:THREE.Group[]; tail?:THREE.Group;
+  binoculars?: (raised: boolean) => void;
+}
+/** Move the last two merged tubes as one translation. Their normals never change. */
+function binocularPose(body: THREE.Mesh, start: number): (raised: boolean) => void {
+  const pos = body.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const origin = pos.array.slice(start * 3);
+  let raised = false;
+  return next => {
+    if (raised === next) return;
+    raised = next;
+    for (let i = 0; i < origin.length; i += 3) {
+      pos.setXYZ(start + i / 3, origin[i], origin[i + 1] + (raised ? .407 : 0), origin[i + 2] + (raised ? .103 : 0));
+    }
+    pos.needsUpdate = true;
+  };
+}
 function residentModel(look:ResidentLook,mat:THREE.Material):ResidentModel {
   const root=new THREE.Group(), s=new Sculpt();
   root.scale.setScalar(look.size);
@@ -254,6 +274,7 @@ function residentModel(look:ResidentLook,mat:THREE.Material):ResidentModel {
   }
   s.sphere(.022,.025,.025,0,1.403,.207,look.skin,8);
   s.box(.056,.012,.012,0,1.357,.192,0xb67d6f,.004);
+  let binocularStart: number | undefined;
   if(look.id==='yeonok') {
     s.put(new THREE.CylinderGeometry(.31,.31,.045,20),0xc99c59,0,1.637,0);
     s.put(new THREE.CylinderGeometry(.16,.19,.12,16),0xe4c483,0,1.70,0);
@@ -265,13 +286,15 @@ function residentModel(look:ResidentLook,mat:THREE.Material):ResidentModel {
     s.box(.14,.12,.03,-.07,.94,.145,0xc3ab86,.01);
   }else if(look.id==='haneul'){
     s.box(.26,.29,.15,0,.96,-.18,look.trim,.035);
+    binocularStart=s.vertexCount();
     for(const sign of [-1,1])s.tube(.065,.11,sign*.067,1.03,.17,COLOR.iron,Math.PI/2);
   }else{
     s.sphere(.22,.10,.22,0,1.60,0,look.trim);
     s.box(.24,.045,.20,0,1.59,.12,look.trim,.022);
     s.box(.22,.28,.14,0,.90,-.18,0xe8cc71,.05);
   }
-  root.add(s.finish(mat));
+  const body=s.finish(mat);
+  root.add(body);
   for(const sign of [-1,1]){
     const arm=new THREE.Group();arm.position.set(sign*.205,1.08,0);arm.rotation.z=sign*.18;
     const a=new Sculpt();a.sphere(.07,.13,.07,0,-.10,0,look.coat);a.sphere(.053,.15,.053,0,-.285,.015,look.skin);a.sphere(.059,.063,.055,0,-.419,.015,look.skin);arm.add(a.finish(mat));root.add(arm);arms.push(arm);
@@ -279,7 +302,7 @@ function residentModel(look:ResidentLook,mat:THREE.Material):ResidentModel {
     l.box(.145,.49,.15,0,-.245,0,look.trim,.035);l.box(.16,.13,.27,0,-.58,.05,COLOR.wood,.045);
     leg.add(l.finish(mat));root.add(leg);legs.push(leg);
   }
-  return {look,root,arms,legs};
+  return {look,root,arms,legs,binoculars:binocularStart===undefined?undefined:binocularPose(body,binocularStart)};
 }
 
 interface Chunk {group:THREE.Object3D; near:THREE.Vector3; range:number;}
@@ -292,6 +315,7 @@ export class IjakScene {
   private readonly abort=new AbortController();
   private readonly exhibit:ExhibitSlot[]=[];
   private readonly residents:ResidentModel[]=[];
+  private tideResidents: Placements | null = null;
   private readonly highlights:THREE.MeshStandardMaterial[]=[];
   private readonly replyPads:THREE.MeshStandardMaterial[]=[];
   private readonly anchors:Partial<Record<'plaza'|'music',IjakPoint>>={};
@@ -569,6 +593,7 @@ export class IjakScene {
     this.replyPads.forEach((m,i)=>m.emissiveIntensity=note===i+1?1:0);
   }
   setGreeting(active:boolean):void {this.greeting=active;this.greetingAccordion.visible=active;}
+  setTideResidents(placed: Placements | null): void { this.tideResidents = placed; }
   private getSketch(tide:'high'|'low'):THREE.Texture {
     const previous=this.sketches[tide];if(previous)return previous;
     const tex=sketch(tide);this.sketches[tide]=tex;this.disposables.add(tex);return tex;
@@ -599,19 +624,36 @@ export class IjakScene {
     this.elapsed+=Math.max(0,Math.min(.1,dt));
     this.updateAccents(camera);
     for(const chunk of this.chunks){const visible=chunk.group.visible;const d=chunk.near.distanceToSquared(camera);const radius=chunk.range*(visible?1.12:1);chunk.group.visible=d<=radius*radius;}
-    this.warm.emissiveIntensity=this.features.ambience===false?.03:Math.max(.03,(1-light)*.42);
+    const dawn = this.tideResidents && hour >= 4 && hour < 7;
+    this.warm.emissiveIntensity=this.features.ambience===false?.03:Math.max(.03,(1-light)*.42)+(dawn?.42:0);
     for(const slot of this.exhibit)slot.material.emissiveIntensity=Math.max(.03,(1-light)*.25);
     for(const model of this.residents){
-      const p=residentPose(this.layout,model.look.id,hour,this.elapsed,calm,this.ground,this.greeting);if(!p){model.root.visible=false;continue;}
+      const p=this.tideResidents ? this.tideResidents[model.look.id]
+        : residentPose(this.layout,model.look.id,hour,this.elapsed,calm,this.ground,this.greeting);
+      if(!p){model.root.visible=false;continue;}
       const dist=Math.hypot(camera.x-p.x,camera.z-p.z);
       model.root.visible=p.visible&&dist<45;if(!model.root.visible)continue;
-      model.root.position.set(p.x,p.y,p.z);model.root.rotation.y=p.yaw;
-      const k=calm?0:Math.sin(this.elapsed*(p.activity==='walk'?5:2.2));
+      const activity = this.greeting && model.look.id === 'yeonok' ? 'greet' : p.activity;
+      const k=calm?0:Math.sin(this.elapsed*(activity==='walk'?5:2.2));
+      model.root.position.set(p.x,p.y,p.z);
+      model.root.rotation.set(activity==='rope'?.16+.03*k:0,p.yaw,0,'YXZ');
+      model.root.scale.y=model.look.size*(activity==='crouch'?.73:1);
+      model.binoculars?.(activity==='binoculars');
       for(let i=0;i<model.arms.length;i++){
-        const arm=model.arms[i];arm.rotation.x=p.activity==='greet'?-.88+(calm?0:.085*k):p.activity==='work'?-.43+(calm?0:.16*k):p.activity==='walk'?k*(i?-.35:.35):0;
+        const sign=i?1:-1;
+        let x=0, z=sign*.18;
+        switch(activity){
+          case 'greet': x=-.88+.085*k; break;
+          case 'work': x=-.43+.16*k; break;
+          case 'walk': x=-sign*.35*k; break;
+          case 'rope': x=-1.05+sign*.25*k; z=-sign*.31; break;
+          case 'binoculars': x=-2.43; z=-sign*.20; break;
+          case 'point': if(i) { x=-1.77+.045*k; z=.10; } break;
+        }
+        model.arms[i].rotation.set(x,0,z);
       }
-      for(let i=0;i<model.legs.length;i++)model.legs[i].rotation.x=p.activity==='walk'?k*(i?.24:-.24):0;
-      if(model.tail)model.tail.rotation.y=calm?0:.22*k;
+      for(let i=0;i<model.legs.length;i++)model.legs[i].rotation.x=activity==='walk'?k*(i?.24:-.24):0;
+      if(model.tail)model.tail.rotation.set(activity==='crouch'?-1:0,activity==='crouch'?.55:.22*k,0);
     }
     if(this.greetingAccordion.visible)this.greetingAccordion.scale.x=calm?1:1+.13*Math.sin(this.elapsed*3);
   }

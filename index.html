@@ -39,6 +39,7 @@
   </div>
   <button id="miniMap" type="button" aria-label="작은 해도. 누르면 해도가 열려요"><canvas id="miniCv" aria-hidden="true"></canvas></button>
   <div id="msgs"><div id="toast" class="card" role="status" aria-live="polite"></div><div id="warn" role="alert"></div></div>
+  <div id="portFade" aria-hidden="true" hidden></div>
   <div id="perf" class="card"></div>
   <div id="stick" aria-hidden="true"><div id="knob"></div></div>
   <div id="helm" class="card">
@@ -147,6 +148,7 @@
             <ul class="chart-symbols" aria-label="기호 설명">
               <li><b class="symbol-player" aria-hidden="true">➤</b>내 위치</li>
               <li><b class="symbol-spot" aria-hidden="true">◉</b>관측 지점</li>
+              <li id="symPort" hidden><b class="symbol-port" aria-hidden="true"></b>배로 바로 갈 수 있는 항구</li>
               <li id="symPier" hidden><b class="symbol-pier" aria-hidden="true">⚓</b>선착장</li>
               <li><b aria-hidden="true">◎</b>모래톱 자리</li>
               <li><b aria-hidden="true">✓</b>항해록 기록 완료</li>
@@ -167,6 +169,8 @@
             <p id="mapEmptySpots" class="small" hidden>이 바다에는 관측 지점이 없습니다.</p>
             <h3>섬 · 모래톱</h3>
             <ol id="mapPlaces" class="inclist"></ol>
+            <h3 id="mapPortsH" hidden>항구</h3>
+            <ol id="mapPorts" class="inclist" hidden></ol>
             <p id="mapEmptyPlaces" class="small" hidden>표시할 섬 · 모래톱이 없습니다.</p>
           </div>
         </details>

@@ -10,6 +10,7 @@ import {
   checkHarborOnTerrain,
   findShelterSpot,
   makeHarbor,
+  segmentHitsBox,
   shelterFootprintRange,
   type GroundFn,
 } from './harbor';
@@ -268,6 +269,28 @@ describe('내리지 않는 자리(keepOut)', () => {
   });
   it('방파제와 먼 곳은 아니다', () => {
     expect(sea.keepOut(300, 300)).toBe(false);
+  });
+});
+
+describe('방파제 상자의 빠른 선분 검사', () => {
+  const box = [0, 0, 10, 10] as const;
+  it('같은 축 바깥쪽 멀리 있는 선분만 바로 제외한다', () => {
+    for (const [x0, z0, x1, z1] of [[-100, 5, -1, 5], [11, 4, 100, 0], [5, -100, 0, -0.01], [0, 10.01, 10, 20]]) {
+      expect(segmentHitsBox(x0, z0, x1, z1, box)).toBe(false);
+    }
+  });
+  it('대각선·가로지르기·상자 안의 선분은 그대로 검사해 통과시킨다', () => {
+    for (const [x0, z0, x1, z1] of [[-1, -1, 11, 11], [-1, 5, 11, 5], [1, 2, 3, 4], [0, 0, 0, 0]]) {
+      expect(segmentHitsBox(x0, z0, x1, z1, box)).toBe(true);
+    }
+    expect(segmentHitsBox(-1, 2, 2, -1, box)).toBe(true);
+    expect(segmentHitsBox(-4, 1, 1, -4, box)).toBe(false); // 대각선의 범위는 겹치지만 상자에는 닿지 않는다
+  });
+  it('모서리 한 점과 수평·수직 경계에 닿는 선분도 빠뜨리지 않는다', () => {
+    for (const [x0, z0, x1, z1] of [[-1, 1, 1, -1], [-5, 0, 0, 0], [0, -5, 0, 15], [10, -5, 10, 15], [-5, 10, 15, 10]]) {
+      expect(segmentHitsBox(x0, z0, x1, z1, box)).toBe(true);
+      expect(segmentHitsBox(x1, z1, x0, z0, box)).toBe(true);
+    }
   });
 });
 

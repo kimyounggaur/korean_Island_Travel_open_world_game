@@ -1,0 +1,12 @@
+#ijak-tide-line {
+  width:min(332px, calc(100vw - 24px));
+  padding:9px 13px;
+  line-height:1.45;
+  font-size:calc(15px * var(--rt, 1));
+  overflow-wrap:anywhere;
+}
+#ijak-tide-line .ijak-speaker { font-size:.95em; margin-right:.55em }
+#ijak-tide-line p { display:inline; margin:0; font-size:1em }
+@media (max-height:480px) {
+  #ijak-tide-line { padding:6px 10px; width:min(346px, calc(100vw - 28px)) }
+}

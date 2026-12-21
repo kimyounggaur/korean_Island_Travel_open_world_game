@@ -49,9 +49,11 @@ export class GameClock {
   }
 
   /** to(게임 시)까지 건너뛰기 시작. 걸리는 실제 초 = min(5, 1.4 + 건너뛸 시간×0.4) */
-  skipTo(to: number): void {
-    if (this.skip || !(to > this._t)) return;
-    this.skip = { from: this._t, to, dur: Math.min(5, 1.4 + (to - this._t) * 0.4), k: 0 };
+  skipTo(to: number, durationSec?: number): void {
+    if (this.skip || !Number.isFinite(to) || !(to > this._t)) return;
+    const dur = durationSec ?? Math.min(5, 1.4 + (to - this._t) * 0.4);
+    if (!Number.isFinite(dur) || dur <= 0) return;
+    this.skip = { from: this._t, to, dur, k: 0 };
   }
 
   /** 하루 중 시각(0~24) */

@@ -3,6 +3,10 @@
  * 저장이 안 되는 환경에서도 이번 접속 동안은 그대로 쓰이며, 한 번만 안내한다.
  */
 import type { StampBook } from './stamps';
+import {
+  cloneVillage, decodeVillage, emptyVillage,
+  type VillageAction, type VillageMemory, type VillageWriteResult,
+} from './record-box';
 import { JOURNAL_T } from '../ui/texts';
 import { MEMORY_NOTICE, StaleJournalError, type JournalStore, type PhotoRecord, type PhotoSlot, type QuizAnswer, type PinCheck, planPhotoWrite, type PhotoPlan } from './store';
 import { clearedIjak, cloneIjak, decodeIjak, defaultIjak, mergeIjak, type IjakChanges, type IjakMemory, type IjakWriteResult } from '../ijak/memory';
@@ -47,6 +51,12 @@ export class Journal {
   quiz: QuizAnswer | null = null;
   /** 항해록을 열어 보지 않은 새 기록 수(배지) */
   unseen = 0;
+  private unseenFound = false;
+  get firstUnseenTab(): 'found' | 'photos' {
+    return this.unseen > 0 && !this.unseenFound ? 'photos' : 'found';
+  }
+  private village = emptyVillage();
+  private villageCanWrite = true;
   private warned = false;
   private writeChain: Promise<void> = Promise.resolve();
   private readonly listeners: Array<() => void> = [];
@@ -75,6 +85,7 @@ export class Journal {
       if (this.clearing) return;
       this.mutation++;
       this.unseen++;
+      this.unseenFound = true;
       const generation = this.memory.generation;
       void this.enqueue(() => this.store.putStamp(s, generation));
       this.emit();
@@ -99,6 +110,58 @@ export class Journal {
     this.listeners.push(f);
     return () => { const i = this.listeners.indexOf(f); if (i >= 0) this.listeners.splice(i, 1); };
   }
+  get villageMemory(): VillageMemory { return cloneVillage(this.village); }
+  get villageWritable(): boolean {
+    return this.villageCanWrite && this.memoryWritable && !this.clearing && !this.temporary;
+  }
+
+  async updateVillage(action: VillageAction, expected = this.villageMemory): Promise<VillageWriteResult> {
+    const life = this.life, request = structuredClone(action), baseline = cloneVillage(expected);
+    const reject = (): VillageWriteResult =>
+      ({ ok: false, changed: false, persisted: false, memory: this.villageMemory });
+    if (!this.villageWritable || baseline.generation !== this.memory.generation) return reject();
+    this.mutation++;
+    const task = this.writeChain.then(async (): Promise<VillageWriteResult> => {
+      if (life !== this.life || !this.villageWritable) return reject();
+      let stored;
+      try {
+        stored = await this.store.saveVillage(baseline, request);
+      } catch {
+        // Do not apply either half of a failed visit, even as a provisional stamp.
+        if (life === this.life && !this.clearing) void this.refreshIjak();
+        return reject();
+      }
+      if (life !== this.life || this.clearing) return reject();
+      if (stored.memory.generation !== this.memory.generation) {
+        this.life++;
+        this.clearViews();
+        const generation = stored.memory.generation;
+        this.memory = defaultIjak(0, generation);
+        this.djMemory = defaultDeokjeok(generation);
+        this.soijak = emptySoijak(generation);
+        this.village = emptyVillage(generation);
+        this.emit();
+        void this.refreshIjak();
+        return reject();
+      }
+      this.villageCanWrite = stored.writable;
+      const updated = this.village.version !== stored.memory.version || !stored.writable;
+      this.village = stored.memory;
+      const stampAdded = stored.stamp && this.stamps.applyStored(stored.stamp);
+      if (stored.changed && stampAdded) {
+        this.unseen++;
+        this.unseenFound = true;
+      }
+      if (updated || stampAdded) this.emit();
+      if (!stored.ok) return reject();
+      if (stored.changed) this.announce();
+      return { ok: true, changed: stored.changed, persisted: this.store.kind === 'idb',
+        memory: this.villageMemory, stamp: stored.stamp };
+    });
+    this.writeChain = task.then(() => {}, () => {});
+    return task;
+  }
+
   get isClearing(): boolean { return this.clearing; }
   get ijakMemory(): IjakMemory { return cloneIjak(this.memory); }
   get ijak(): IjakMemory {return this.ijakMemory;}
@@ -128,6 +191,7 @@ export class Journal {
         if(stored.memory.generation!==this.memory.generation){
           this.life++;this.clearViews();
           this.memory=defaultIjak(this.memory.version,stored.memory.generation);
+          this.village=emptyVillage(stored.memory.generation);
           this.emit();void this.refreshIjak();
           return rejected('conflict');
         }
@@ -163,11 +227,15 @@ export class Journal {
       if (life !== this.life || mutation !== this.mutation || this.clearing) return;
       const { memory, writable } = decodeIjak(saved.ijak);
       const so = decodeSoijak(saved.soijak,memory.generation);
+      const village = decodeVillage(saved.village, memory.generation);
+      if (village.writable && village.memory.generation === this.village.generation &&
+          village.memory.version < this.village.version) return;
       if (memory.generation < this.memory.generation || (memory.generation === this.memory.generation && memory.version < this.memory.version) ||
         (so.memory.generation===this.soijak.generation && so.memory.version<this.soijak.version && so.writable)) return;
       const newGeneration = memory.generation !== this.memory.generation;
       this.memory = memory;
       this.memoryWritable = writable;
+      this.village = village.memory; this.villageCanWrite = village.writable;
       const dj=decodeDeokjeok(saved.deokjeok,memory.generation);
       if(newGeneration||dj.memory.version>=this.djMemory.version){
         this.djMemory=dj.memory; this.djWritable=dj.writable && this.memoryWritable;
@@ -179,7 +247,7 @@ export class Journal {
       this.reconcilePhotos(saved.photos);
       this.stamps.load(saved.stamps);
       this.quiz = saved.quiz;
-      if (newGeneration) this.unseen = 0;
+      if (newGeneration) { this.unseen = 0; this.unseenFound = false; }
       this.emit();
       await this.normalizeIjak();
       await this.repairSoijak();
@@ -254,6 +322,7 @@ export class Journal {
               this.life++;
               this.clearViews();
               this.memory = stored.memory;
+              this.village = emptyVillage(stored.memory.generation);
               this.djMemory=defaultDeokjeok(stored.memory.generation);this.djWritable=false;
               this.soijak = emptySoijak(this.memory.generation);
             } else this.memory = stored.memory;
@@ -319,6 +388,7 @@ export class Journal {
           if (this.soijak.generation!==result.memory.generation) {
             this.life++; this.clearViews();
             this.memory = defaultIjak(0,result.memory.generation);
+            this.village = emptyVillage(result.memory.generation);
           }
           this.soijak = result.memory;
           this.emit();
@@ -428,6 +498,8 @@ export class Journal {
     const decoded = decodeIjak(saved.ijak);
     this.memory = decoded.memory;
     this.memoryWritable = decoded.writable;
+    const village = decodeVillage(saved.village, this.memory.generation);
+    this.village = village.memory; this.villageCanWrite = village.writable;
     const dj=decodeDeokjeok(saved.deokjeok,decoded.memory.generation);
     this.djMemory=dj.memory;this.djWritable=dj.writable && this.memoryWritable;
     const so=decodeSoijak(saved.soijak,this.memory.generation);
@@ -483,7 +555,7 @@ export class Journal {
         const saved=await this.store.writePhotoAtomic(input,plan,newDisplayTag());
         if(life!==this.life||this.clearing) return {status:'cancelled'};
         const generationChanged=saved.ijak.generation!==this.memory.generation;
-        if(generationChanged) { this.life++; this.clearViews(); }
+        if(generationChanged) { this.life++; this.clearViews(); this.village = emptyVillage(saved.ijak.generation); }
         this.memory=saved.ijak; this.soijak=saved.soijak;
         this.memoryWritable=saved.ijakWritable; this.soijakCanWrite=saved.soijakWritable;
         this.reconcilePhotos(saved.photos);
@@ -523,6 +595,7 @@ export class Journal {
   markSeen(): void {
     if (this.unseen === 0) return;
     this.unseen = 0;
+    this.unseenFound = false;
     this.emit();
   }
 
@@ -537,6 +610,8 @@ export class Journal {
     this.photoRecords=[];
     this.quiz = null;
     this.unseen = 0;
+    this.unseenFound = false;
+    this.village = emptyVillage(this.memory.generation);
     this.stamps.clear();
   }
 
@@ -549,6 +624,7 @@ export class Journal {
     this.life++;
     this.clearViews();
     this.memory = clearedIjak(this.memory);
+    this.village = emptyVillage(this.memory.generation);
     this.djMemory=defaultDeokjeok(this.memory.generation);this.djWritable=false;
     this.soijak = emptySoijak(this.memory.generation);
     this.emit();
@@ -556,6 +632,7 @@ export class Journal {
       try {
         const next = await this.store.clear();
         this.memory = next;
+        this.village = emptyVillage(next.generation); this.villageCanWrite = true;
         this.djMemory=defaultDeokjeok(next.generation);this.djWritable=true;
         this.soyaBook.finishClear(next.generation, true);
         this.memoryWritable = true;
@@ -569,6 +646,8 @@ export class Journal {
           const saved = await this.store.load();
           const a=decodeIjak(saved.ijak), b=decodeSoijak(saved.soijak,a.memory.generation);
           this.memory=a.memory; this.memoryWritable=a.writable;
+          const village = decodeVillage(saved.village, a.memory.generation);
+          this.village = village.memory; this.villageCanWrite = village.writable;
           const dj=decodeDeokjeok(saved.deokjeok,a.memory.generation);
           this.djMemory=dj.memory; this.djWritable=dj.writable && a.writable;
           this.soijak=b.memory; this.soijakCanWrite=b.writable;

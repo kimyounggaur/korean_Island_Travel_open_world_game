@@ -1,4 +1,5 @@
 /** 항해록의 대이작도 메타 기록. 사진 주소, 실제 시각·위치, 임시 재생 상태는 저장하지 않는다. */
+import { canMergeRecord, recordCounter as counter } from '../journal/record-box';
 import { validateGreeting, type Greeting } from './greeting';
 
 export const IJAK_MEMORY_KEY = 'ijak:memory:v1';
@@ -22,7 +23,6 @@ export type IjakChanges = { greeting?: GreetingMemory | null; display?: IjakDisp
 export interface IjakWriteResult { ok: boolean; persisted: boolean; memory: IjakMemory }
 export interface DecodedIjak { memory: IjakMemory; writable: boolean }
 
-const counter = (v: unknown): number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0;
 export const defaultDisplay = (): IjakDisplay => ({
   left: { kind: 'sketch', tide: 'high' }, right: { kind: 'sketch', tide: 'low' },
 });
@@ -70,7 +70,7 @@ export function cloneIjak(m: IjakMemory): IjakMemory {
 const same = <T>(a: T, b: T) => JSON.stringify(a) === JSON.stringify(b);
 /** CAS 충돌 시에는 독립적인 필드 변경만 병합한다. 전체 삭제 이전의 세대는 무조건 거절한다. */
 export function mergeIjak(current: IjakMemory, expected: IjakMemory, changes: IjakChanges): IjakMemory | null {
-  if (current.generation !== expected.generation || current.version < expected.version || current.version >= Number.MAX_SAFE_INTEGER) return null;
+  if (!canMergeRecord(current, expected)) return null;
   if (changes.greeting !== undefined && !same(current.greeting, expected.greeting)) return null;
   if (changes.display !== undefined && !same(current.display, expected.display)) return null;
   const greeting = changes.greeting === undefined ? current.greeting : validateGreeting(changes.greeting);

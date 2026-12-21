@@ -60,6 +60,19 @@ describe('해도 자료 만들기', () => {
     expect(spec.bars.length).toBe(2);
   });
 
+  it('항구 이동 자료는 선착장 정보와 같은 끝점과 ID를 사용한다', () => {
+    const spec = buildMapSpec(gp, BARS, SIZE);
+    expect(spec.ports).toHaveLength(3);
+    for (const port of spec.ports ?? []) {
+      const pier = spec.piers.find(p => p.id === port.id);
+      expect(pier).toBeDefined();
+      expect(port.root).toEqual([pier!.x0, pier!.z0]);
+      expect(port.end[0]).toBeCloseTo(pier!.x1);
+      expect(port.end[1]).toBeCloseTo(pier!.z1);
+    }
+    expect(buildMapSpec(null, [], SIZE).ports).toEqual([]);
+  });
+
   it('범위 안에 이름·선착장 두 끝·관측 지점·모래톱·카드 구역이 모두 들어온다', () => {
     const spec = buildMapSpec(gp, BARS, SIZE);
     const b = spec.bounds;

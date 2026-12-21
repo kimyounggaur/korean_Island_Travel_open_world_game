@@ -95,3 +95,17 @@
  .ijak-frame img,.ijak-frame svg{max-height:62px}
  .ijak-sketch-choices svg{max-height:36px}
 }
+/* 음판을 누르는 중 긴 쉼 안내가 나타나도 버튼 위치가 움직이지 않도록 한 줄을 확보한다. */
+.ijak-dialog:has(.ijak-pads) .ijak-notice:empty{margin:5px 0 0;min-height:1.3em}
+.ijak-more {
+  position:fixed;inset:auto 0 0;margin:0 auto;width:min(320px,calc(100vw - 20px));padding:8px;
+  color:#143c39;background:#f5ecd9;border:1px solid #967e56;border-radius:14px;overflow:auto;overscroll-behavior:contain;
+}
+.ijak-more[open]{display:grid;gap:6px}
+.ijak-more::backdrop{background:#0b242b4d}
+.ijak-context:has([data-target]){width:max-content}
+@media(max-width:380px) {
+  .ijak-context:has([data-target]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:calc(100vw - 24px)}
+  .ijak-context[hidden]:has([data-target]){display:none}
+  .ijak-context [data-target]{white-space:normal;word-break:keep-all}
+}

@@ -1,5 +1,6 @@
 import { getRollbookSections, isMungapOptIn, type MungapRollbookOptions, type RollbookSection, type RollbookCard } from '../data/rollbook-content';
-import { ROLLBOOK_T } from './texts';
+import type {LoopFlags} from '../ijak/loop-flags';
+import { ROLLBOOK_T, LOOP_ACTION_T } from './texts';
 import { pierDiagram } from './pier-diagrams';
 import './rollbook.css';
 
@@ -34,8 +35,13 @@ export class Rollbook {
 
   private readonly sections: readonly RollbookSection[];
 
-  constructor(options: MungapRollbookOptions = { mungap: isMungapOptIn(location.search) }) {
-    this.sections = getRollbookSections(options);
+  constructor(options: MungapRollbookOptions = { mungap: isMungapOptIn(location.search) }, loop?:LoopFlags) {
+    const sections=getRollbookSections(options);
+    const guidance=loop && [loop.board&&LOOP_ACTION_T.notes,loop.tides&&LOOP_ACTION_T.tide,
+      loop.rest&&LOOP_ACTION_T.guide,loop.tabs&&LOOP_ACTION_T.tabs].filter(Boolean).join(' ');
+    this.sections=guidance ? sections.map(section=>section.id==='ijak-remaster'?{...section,
+      cards:section.cards.map(card=>card.id==='ijak-walk'?{...card,body:card.body+' '+guidance}:card)
+    }:section):sections;
     for (const id of ['bRollbook', 'stRollbook']) {
       const trigger = byId<HTMLButtonElement>(id);
       trigger.addEventListener('click', () => this.open(trigger));

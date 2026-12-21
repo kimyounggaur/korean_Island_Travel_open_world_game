@@ -3,6 +3,8 @@ import { buildSearchIndex, searchEntries, type SearchEntry, type SearchKind, typ
 import type { RegistryFile } from '../data/island-registry';
 import type { ChartFile } from '../data/incheon-chart';
 import type { IslandsFile } from '../data/islands';
+import type { HintId } from '../journal/record-box';
+import { revealed, type VillageContext } from '../village/notes';
 import type { Journal } from '../journal/journal';
 import type { ObsSpot } from '../photo/flow';
 import type { PortalFile } from '../data/island-portal';
@@ -24,7 +26,7 @@ function actionLabel(entry: SearchEntry): string {
     case 'island': return entry.hasPoint ? T.map : T.listOnly;
     case 'neighbor': return T.neighborOpen;
     case 'card': return T.cardOpen;
-    case 'journal': return T.journalOpen;
+    case 'journal': return entry.villageHint ? T.localMap : T.journalOpen;
     case 'pier': return T.localMap;
     case 'observation': return T.localMap;
   }
@@ -48,6 +50,8 @@ export class UnifiedSearch {
   onSelect: (entry: SearchEntry) => void = () => {};
   /** 실제 저장 상태 제공. 기본값은 명시적 선상 체험판의 설명만 허용한다. */
   getMungapContext: () => MungapSearchContext = () => ({enabled: isMungapOptIn(location.search)});
+  getVillageContext: () => VillageContext | undefined = () => undefined;
+  onVillageHint?: (id: HintId) => void;
   /** 검색에서 받은 답례를 읽기만 한다. 항해/발송/확인 이벤트를 만들지 않는다. */
   onMungapReply: ((entry: SearchEntry) => void) | null = null;
   getData: () => {
@@ -84,8 +88,7 @@ export class UnifiedSearch {
     if(this.isOpen) return;
     this.beforeOpen();
     this.opener=trigger;
-    const data=this.getData();
-    this.entries=buildSearchIndex(data.registry,data.chart,data.islands,data.journal,data.spots,data.portal,data.piers,data.neighbors,this.getMungapContext());
+    this.index();
     const hasNeighbors = this.entries.some(entry => entry.kind === 'neighbor');
     this.buttons.get('neighbor')!.hidden = !hasNeighbors;
     if (!hasNeighbors && this.kind === 'neighbor') {
@@ -96,6 +99,16 @@ export class UnifiedSearch {
     this.render();
     this.input.focus({preventScroll:true});
     this.onChange();
+  }
+  private index(): void {
+    const data=this.getData();
+    this.entries=buildSearchIndex(data.registry,data.chart,data.islands,data.journal,data.spots,data.portal,
+      data.piers,data.neighbors,this.getMungapContext(),this.getVillageContext());
+  }
+  refreshVillage(): void {
+    if (!this.isOpen) return;
+    this.index();
+    this.render();
   }
   close(restoreFocus = true): void {
     if(!this.isOpen) return;
@@ -127,10 +140,19 @@ export class UnifiedSearch {
       }
       const button=node('button','gs-action');
       button.type='button'; button.dataset.kind=entry.kind;button.dataset.id=entry.id;
-      const ready=this.canSelect(entry) && (!entry.mungapReply || !!this.onMungapReply);
+      const ready=this.canSelect(entry) && (!entry.mungapReply || !!this.onMungapReply) && (!entry.villageHint || !!this.onVillageHint);
       button.textContent=ready?actionLabel(entry):T.beforeStart;button.disabled=!ready;
       button.addEventListener('click', () => {
         if (!this.canSelect(entry)) return;
+        if (entry.villageHint) {
+          const context = this.getVillageContext();
+          if (!this.onVillageHint || !context || !revealed(context).has(entry.villageHint)) {
+            this.refreshVillage();
+            return;
+          }
+          this.close(false); this.onVillageHint(entry.villageHint);
+          return;
+        }
         if (entry.mungapReply) {
           // 검색을 연 뒤 다른 탭에서 삭제되었을 때 낡은 답례를 열지 않는다.
           const context = this.getMungapContext();

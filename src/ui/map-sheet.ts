@@ -1,3 +1,6 @@
+import { portsOf, type PortPlan } from '../play/port-travel';
+import { ANCHOR_SVG } from './port-marks';
+import { portCardText } from './port-card-text';
 /**
  * 해도 시트: 장소 파일(게임 좌표)과 지형에서 해도 자료를 만들고,
  * 물때, 범례, 키보드 접근 가능한 장소 목록과 선택 카드 연결을 관리한다.
@@ -10,8 +13,10 @@ import { FACTS, GRADE, isCardId, type CardId } from '../data/island-facts';
 import type { Journal, PhotoView } from '../journal/journal';
 import { photoKind, thresholds } from '../photo/kind';
 import { esc } from './html';
-import { CELL, SeaMapUi, cellCss, mapBounds, type Cell, type MapNow, type MapPierSide, type MapSpec, type SeaSelection, type XZ } from './sea-map';
-import { MAP_T, PIER_T as PT } from './texts';
+import { CELL, SeaMapUi, cellCss, mapBounds, type Cell, type MapNow, type MapHint, type MapPierSide, type MapSpec, type SeaSelection, type XZ } from './sea-map';
+import { MapPinPanel } from './map-pin-panel';
+import { PIN_STYLE, type MapPin } from './chart-pins';
+import { MAP_T, PIER_T as PT, PORT_T, CHART_PIN_T as T, VILLAGE_T } from './texts';
 import { SOIJAK_FEATURES } from '../data/soijak-content';
 import { SOIJAK_MAP_T } from './texts';
 
@@ -98,7 +103,7 @@ export function buildMapSpec(gp: Places | null, bars: Bar[], size: number, pierS
   const half = size / 2;
   const terrainBounds = { x0: -half, x1: half, z0: -half, z1: half };
   const bounds = { x0: Math.max(-half, raw.x0), x1: Math.min(half, raw.x1), z0: Math.max(-half, raw.z0), z1: Math.min(half, raw.z1) };
-  return { bounds, terrainBounds, labels, piers, spots, bars, ...(harbor ? { harbor } : {}) };
+  return { bounds, terrainBounds, labels, piers, spots, bars, ports: portsOf(gp), ...(harbor ? { harbor } : {}) };
 }
 
 /** 해도에서의 원거리 수심·정적 경로 정보. 플레이어의 자세·조작을 판정하지 않는다. */
@@ -138,12 +143,16 @@ interface PlaceItem extends SeaSelection { name: string }
 /** 기록 카드의 표시는 저장된 사진만 사용하며, 지도 선택은 획득 상태를 바꾸지 않는다. */
 export class MapSheet {
   readonly ui: SeaMapUi;
+  private readonly pinPanel: MapPinPanel;
+  private readonly pinNames = new Map<string, string>();
   private journal: Journal | null = null;
   private crest: number | null = null;
   private records: MapRecords = EMPTY_RECORDS;
   private now: MapNow | null = null;
   private nowRt = 0;
   private candidates: readonly SeaSelection[] | null = null;
+  portPlan?: (id: string) => PortPlan | null;
+  onGoPort?: (id: string) => void;
   onOpenCard?: (id: CardId) => void;
   onOpenJournal?: (spotId: string) => void;
   onBackToGame?: () => void;
@@ -155,9 +164,19 @@ export class MapSheet {
     heightAt: (x: number, z: number) => number,
   ) {
     this.ui = new SeaMapUi(els.canvas, spec, heightAt);
+    this.pinPanel = new MapPinPanel(this.ui, els.canvas, pins => this.setAnnotations(spec.hints ?? [], pins), () => {
+      this.candidates = null;
+      this.ui.clearSelection();
+      this.updateSelection();
+    });
+    el('mapListPanel')?.querySelector('.chart-drawer-content')?.insertAdjacentHTML('beforeend',
+      `<h3 id="mapHintsH" hidden>${T.hints}</h3><ol id="mapHints" class="inclist" hidden></ol>`);
+    el('mapLegendPanel')?.querySelector('.chart-symbols')?.insertAdjacentHTML('beforeend',
+      `<li id="symHint" hidden><b aria-hidden="true">? ✉ ✓</b>${T.hints}</li>
+       <li id="symPersonalPin" hidden><b aria-hidden="true">● ◆ ▲</b>${T.pins}</li>`);
     this.ui.onSelect = selection => {
       this.candidates = null;
-      this.closeDrawers();
+      if (selection) this.closeDrawers();
       this.updateSelection();
       this.onSelection?.(selection);
     };
@@ -184,12 +203,12 @@ export class MapSheet {
       });
     }
 
-    for (const id of ['mapSpots', 'mapPlaces', 'mapInfo']) {
+    for (const id of ['mapSpots', 'mapPlaces', 'mapPorts', 'mapHints', 'mapPins', 'mapInfo']) {
       el(id)?.addEventListener('click', e => {
         const button = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[data-map-kind],button[data-map-action]');
         if (!button) return;
         const kind = button.dataset.mapKind as SeaSelection['kind'] | undefined;
-        const target = button.dataset.mapId;
+        const target = kind === 'hint' ? this.spec.hints?.[Number(button.dataset.mapId)]?.id : button.dataset.mapId;
         if (kind && target) {
           if (this.select(kind, target, button.dataset.mapFocus !== 'false')) {
             el('mapSelectionClose')?.focus({ preventScroll: true });
@@ -198,6 +217,7 @@ export class MapSheet {
         else if (button.dataset.mapAction === 'journal' && target) this.onOpenJournal?.(target);
         else if (button.dataset.mapAction === 'card' && isCardId(target)) this.onOpenCard?.(target);
         else if (button.dataset.mapAction === 'game') this.onBackToGame?.();
+        else if (button.dataset.mapAction === 'port-go' && target && !button.disabled && this.selected?.kind === 'port' && this.selected.id === target) this.onGoPort?.(target);
       });
     }
     // 한 탭 안의 범례·목록이 동시에 펼쳐지지 않게 하되 선택 ID와 지도 위치는 보존한다.
@@ -218,7 +238,25 @@ export class MapSheet {
     }
     const symPier = el('symPier');
     if (symPier) symPier.hidden = !spec.piers.length;
+    const symPort = el('symPort');
+    if (symPort) symPort.hidden = !spec.ports?.length;
     this.renderLists();
+    this.updateSelection();
+  }
+
+  setPinRegion(region: string): void { this.pinPanel.setRegion(region); }
+
+  setHints(hints: readonly MapHint[]): void {
+    const visible = new Map(hints.filter(h => h.notes.length && Number.isFinite(h.x) && Number.isFinite(h.z)).map(h => [h.id, h]));
+    const next = [...visible.values()];
+    if (JSON.stringify(this.spec.hints ?? []) === JSON.stringify(next)) return;
+    this.setAnnotations(next, this.spec.pins ?? []);
+  }
+
+  private setAnnotations(hints: readonly MapHint[], pins: readonly MapPin[]): void {
+    this.candidates = null;
+    this.ui.setAnnotations(hints, pins);
+    this.renderAnnotations();
     this.updateSelection();
   }
 
@@ -242,6 +280,7 @@ export class MapSheet {
   /** 검색·접근 가능한 목록은 지도에 실제 있는 ID로 선택한다. */
   select(kind: SeaSelection['kind'], id: string, focus = true): boolean {
     this.candidates = null;
+    this.pinPanel.cancel();
     const ok = this.ui.select(kind, id, focus);
     if (ok) {
       this.closeDrawers();
@@ -254,6 +293,7 @@ export class MapSheet {
 
   /** 펼친 내부 패널을 먼저 닫는다. 지도 탭과 뷰포트는 바뀌지 않는다. */
   closePanel(): boolean {
+    if (this.pinPanel.cancel(true)) return true;
     const d = document.querySelector<HTMLDetailsElement>('#mapSeaPane .chart-drawer[open]');
     if (d) {
       d.open = false;
@@ -292,6 +332,19 @@ export class MapSheet {
   }
 
   private item(selection: SeaSelection): PlaceItem | null {
+    if (selection.kind === 'pin') {
+      const name = this.pinNames.get(selection.id);
+      return name ? { ...selection, name } : null;
+    }
+    if (selection.kind === 'hint') {
+      const h = this.spec.hints?.find(p => p.id === selection.id);
+      if (!h) return null;
+      return { ...selection, name: h.visited ? '✓ ' + h.name : h.spot ? '✉ ' + h.name : '? ' + h.clue };
+    }
+    if (selection.kind === 'port') {
+      const port = this.spec.ports?.find(p => p.id === selection.id);
+      return port ? { ...selection, name: port.name } : null;
+    }
     const items = selection.kind === 'spot' ? this.spec.spots
       : selection.kind === 'bar' ? this.spec.bars : selection.kind === 'pier' ? this.spec.piers : this.spec.labels;
     const found = items.find(x => ('id' in x ? x.id ?? x.name : x.name) === selection.id);
@@ -311,15 +364,52 @@ export class MapSheet {
     this.els.spots.hidden = !spots.length;
     const placesEl = el('mapPlaces');
     if (placesEl) { placesEl.innerHTML = markup(places) + (piers.length ? `<li class="pier-list-title">${PT.label}</li>` + markup(piers) : ''); placesEl.hidden = !places.length && !piers.length; }
+    const ports: PlaceItem[] = (this.spec.ports ?? []).map(p => ({ kind: 'port', id: p.id, name: p.name }));
+    const portList = el('mapPorts'), portTitle = el('mapPortsH');
+    if (portList) { portList.innerHTML = markup(ports); portList.hidden = !ports.length; }
+    if (portTitle) portTitle.hidden = !ports.length;
     const emptySpots = el('mapEmptySpots'), emptyPlaces = el('mapEmptyPlaces');
     if (emptySpots) emptySpots.hidden = !!spots.length;
     if (emptyPlaces) emptyPlaces.hidden = !!places.length || !!piers.length;
+    this.renderAnnotations();
     this.updateListStates();
   }
+
+  private renderAnnotations(): void {
+    this.pinNames.clear();
+    const counts = new Map<string, number>();
+    for (const {color, id} of this.spec.pins ?? []) {
+      const n = (counts.get(color) ?? 0) + 1;
+      counts.set(color, n);
+      this.pinNames.set(id, PIN_STYLE[color].shape + ' ' + T.name(T.colors[color], n));
+    }
+    for (const [kind, listId, legend, data] of [
+      ['hint', 'mapHints', 'symHint', this.spec.hints],
+      ['pin', 'mapPins', 'symPersonalPin', this.spec.pins],
+    ] as const) {
+      const list = el(listId);
+      if (!list) continue;
+      list.innerHTML = (data ?? []).map(entry => {
+        const item = this.item({kind, id: entry.id});
+        return item ? `<li>${this.listButton(item)}</li>` : '';
+      }).join('');
+      list.hidden = !data?.length;
+      for (const node of [el(legend), el(listId + 'H')]) if (node) node.hidden = list.hidden;
+    }
+  }
+
+  private notes(hint: MapHint): string {
+    return hint.notes.map(n => `<span class="chart-note"><strong>${esc(n.author)}</strong>${esc(n.body)}</span>`).join('');
+  }
   private listButton(item: PlaceItem, focus = true): string {
-    return `<button type="button" data-map-kind="${item.kind}" data-map-id="${esc(item.id)}" data-map-focus="${focus}" aria-current="false"><span class="nm">${esc(item.name)}</span><span class="small" data-map-record></span></button>`;
+    // 새 목적지 ID에는 정답이 들어갈 수 있으므로 DOM에는 현재 목록의 번호만 쓴다.
+    const hint = item.kind === 'hint' && this.spec.hints?.find(h => h.id === item.id);
+    const target = hint ? String(this.spec.hints!.indexOf(hint)) : item.id;
+    return `<button type="button" data-map-kind="${item.kind}" data-map-id="${esc(target)}" data-map-focus="${focus}" aria-current="false"><span class="nm">${esc(item.name)}</span><span class="small" data-map-record></span>${hint && focus ? this.notes(hint) : ''}</button>`;
   }
   private recordText(item: SeaSelection): string {
+    if (item.kind === 'hint') return this.spec.hints?.find(h => h.id === item.id)?.visited ? VILLAGE_T.visited : '';
+    if (item.kind === 'pin') return '';
     if (item.kind === 'spot') {
       switch (this.records.spots.get(item.id)) {
         case 'both': return D.complete;
@@ -329,13 +419,15 @@ export class MapSheet {
       }
     }
     if (item.kind === 'pier') return PT.symbol;
+    if (item.kind === 'port') return '';
     if (item.kind === 'bar') return this.records.bars.has(item.id) ? D.found : D.unfound;
     if (!isCardId(item.id)) return '';
     return this.records.visited.has(item.id) ? D.visited : D.unvisited;
   }
   private updateListStates(): void {
-    document.querySelectorAll<HTMLButtonElement>('#mapSpots button[data-map-kind],#mapPlaces button[data-map-kind]').forEach(b => {
+    document.querySelectorAll<HTMLButtonElement>('#mapSpots button[data-map-kind],#mapPlaces button[data-map-kind],#mapPorts button[data-map-kind],#mapHints button[data-map-kind],#mapPins button[data-map-kind]').forEach(b => {
       const item = { kind: b.dataset.mapKind as SeaSelection['kind'], id: b.dataset.mapId! };
+      if (item.kind === 'hint') item.id = this.spec.hints?.[Number(item.id)]?.id ?? '';
       const current = this.selected?.id === item.id && (this.selected.kind === item.kind || (item.kind === 'bar' && this.selected.kind === 'label'));
       b.setAttribute('aria-current', current ? 'true' : 'false');
       this.setText(b.querySelector<HTMLElement>('[data-map-record]'), this.recordText(item));
@@ -365,7 +457,19 @@ export class MapSheet {
       return;
     }
     // 같은 선착장 카드에 있는 초점과 스크롤은 물때 및 항해록 갱신 중 보존한다.
-    if (item.kind === 'pier') {
+    if (item.kind === 'pin') {
+      const pin = this.spec.pins?.find(p => p.id === item.id);
+      if (pin) this.pinPanel.showCard(info, pin, item.name);
+    } else if (item.kind === 'hint') {
+      const hint = this.spec.hints?.find(h => h.id === item.id);
+      if (!hint) return;
+      const destination = isCardId(hint.cardId)
+        ? `<button type="button" class="btn" data-map-action="card" data-map-id="${esc(hint.cardId)}">${VILLAGE_T.onCard}</button>` : '';
+      info.innerHTML = `<h3>${esc(item.name)}</h3>${this.notes(hint)}<p class="small">${T.explain}</p>
+        <div class="chart-card-actions">${destination} <button type="button" class="btn" data-map-action="game">${D.game}</button></div>`;
+    } else if (item.kind === 'port') {
+      if (info.firstElementChild?.getAttribute('data-port-card') !== item.id) info.innerHTML = this.portCard(item);
+    } else if (item.kind === 'pier') {
       if (info.firstElementChild?.getAttribute('data-pier-card') !== item.id) info.innerHTML = this.pierCard(item);
     } else {
       info.innerHTML = item.kind === 'spot' ? this.spotCard(item) : this.placeCard(item);
@@ -410,7 +514,23 @@ export class MapSheet {
     <p class="small">${PT.note}</p>
     <div class="chart-card-actions">${fact ? `<button type="button" class="btn" data-map-action="card" data-map-id="${esc(fact.id)}">${D.card}</button> ` : ''}<button type="button" class="btn" data-map-action="game">${D.game}</button></div>`;
   }
+  private portCard(item: PlaceItem): string {
+    return `<h3 data-port-card="${esc(item.id)}" class="port-title">${ANCHOR_SVG}<span>${esc(item.name)}</span></h3><p id="mapPortDist"></p><p id="mapPortWhere" hidden></p><p id="mapPortNote" class="port-note"></p><div class="chart-card-actions"><button type="button" class="btn port-go" id="mapPortGo" data-map-action="port-go" data-map-id="${esc(item.id)}" aria-describedby="mapPortWhere mapPortNote" disabled>${PORT_T.go}</button> <button type="button" class="btn" data-map-action="game">${D.game}</button></div>`;
+  }
+  private updatePortCard(id: string): void {
+    const view = portCardText(this.portPlan?.(id) ?? null);
+    this.setText(el('mapPortDist'), view.dist);
+    const where = el('mapPortWhere');
+    this.setText(where, view.where);
+    if (where) where.hidden = !view.where;
+    const note = el('mapPortNote');
+    this.setText(note, view.note);
+    note?.classList.toggle('port-why', !view.ok);
+    const button = el('mapPortGo') as HTMLButtonElement | null;
+    if (button) button.disabled = !view.ok;
+  }
   private updateTideHint(): void {
+    if (this.selected?.kind === 'port' && !this.candidates) { this.updatePortCard(this.selected.id); return; }
     if (!this.now || !this.selected || this.candidates) return;
     const selection = this.selected;
     if (selection.kind === 'pier') {

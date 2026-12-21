@@ -3,6 +3,10 @@
  * IndexedDB를 작은 감싸개로 쓰고, 쓸 수 없는 환경(사생활 보호 모드 등)에서는 메모리로만 돈다.
  */
 import type { Stamp } from './stamps';
+import {
+  cloneVillage, decodeVillage, emptyVillage, mergeVillage, recordCounter, villageStampId, VILLAGE_MEMORY_KEY,
+  type VillageAction, type VillageMemory, type StoredVillage,
+} from './record-box';
 import { JOURNAL_T } from '../ui/texts';
 import { applyMungapOperation, decodeMungap, MUNGAP_CHANNEL, MUNGAP_MEMORY_KEY, type MungapMemory, type MungapOperation, type MungapRead, type MungapResult } from '../mungap/memory';
 import { letterTemplate } from '../soijak/letters';
@@ -45,6 +49,7 @@ export interface Saved {
   photos: PhotoRecord[];
   quiz: QuizAnswer | null;
   ijak?: unknown;
+  village?: unknown;
   deokjeok?: unknown;
   soijak?: unknown;
   soya?: unknown;
@@ -57,6 +62,7 @@ export interface JournalStore {
   putPhoto(p: PhotoRecord, generation?: number): Promise<void>;
   deletePhoto(id: string, generation?: number): Promise<void>;
   setQuiz(q: QuizAnswer, generation?: number): Promise<void>;
+  saveVillage(expected: VillageMemory, action: VillageAction): Promise<StoredVillage>;
   saveIjak(expected: IjakMemory, changes: IjakChanges, pins: readonly PinCheck[]): Promise<StoreIjakResult>;
   saveDeokjeok(expected: DeokjeokMemory, action: DeokjeokAction): Promise<StoreDeokjeokResult>;
   loadMungap(): Promise<MungapRead>;
@@ -271,7 +277,22 @@ function mungapChanged(before: MungapMemory, after: MungapMemory): boolean {
   return before.generation !== after.generation || before.epoch !== after.epoch || before.version !== after.version;
 }
 
+function updateVillageRecord(raw: unknown, ijak: unknown, expected: VillageMemory, action: VillageAction): StoredVillage {
+  const common = decodeIjak(ijak);
+  const village = decodeVillage(raw, common.memory.generation);
+  const writable = common.writable && village.writable;
+  if (!writable) return { ok: false, changed: false, writable, memory: village.memory };
+  return { ...mergeVillage(village.memory, expected, action), writable };
+}
+
+function nextDeletion(ijak: unknown, village: unknown): IjakMemory {
+  const { memory } = decodeIjak(ijak);
+  const previous = recordCounter((village as Partial<VillageMemory> | undefined)?.generation);
+  return clearedIjak({ ...memory, generation: Math.max(previous, memory.generation) });
+}
+
 export class MemoryStore implements JournalStore {
+  private village: unknown;
   readonly kind = 'memory' as const;
   private stamps = new Map<string, Stamp>();
   private photos = new Map<string, PhotoRecord>();
@@ -283,7 +304,10 @@ export class MemoryStore implements JournalStore {
   private soya: unknown;
 
   async load(): Promise<Saved> {
-    return { stamps: [...this.stamps.values()], photos: [...this.photos.values()], quiz: this.quiz, ijak: this.ijak ? structuredClone(this.ijak) : undefined, deokjeok: this.deokjeok ? structuredClone(this.deokjeok) : undefined, soijak: this.soijak ? structuredClone(this.soijak) : undefined, soya: this.soya ? structuredClone(this.soya) : undefined };
+    return structuredClone({
+      stamps: [...this.stamps.values()], photos: [...this.photos.values()], quiz: this.quiz,
+      village: this.village, ijak: this.ijak, deokjeok: this.deokjeok, soijak: this.soijak, soya: this.soya,
+    });
   }
   async putStamp(s: Stamp, generation?: number): Promise<void> {
     checkGeneration(this.ijak, generation);
@@ -300,6 +324,16 @@ export class MemoryStore implements JournalStore {
   async setQuiz(q: QuizAnswer, generation?: number): Promise<void> {
     checkGeneration(this.ijak, generation);
     this.quiz = { ...q };
+  }
+  async saveVillage(expected: VillageMemory, action: VillageAction): Promise<StoredVillage> {
+    const result = updateVillageRecord(this.village, this.ijak, expected, action);
+    if (result.changed) {
+      this.village = cloneVillage(result.memory);
+      if (result.stamp) this.stamps.set(result.stamp.id, { ...result.stamp });
+    } else if (result.ok && action.type === 'visitHint') {
+      result.stamp = structuredClone(this.stamps.get(villageStampId(action.id)));
+    }
+    return result;
   }
   async saveIjak(expected: IjakMemory, changes: IjakChanges, pins: readonly PinCheck[]): Promise<StoreIjakResult> {
     const { memory, writable } = decodeIjak(this.ijak);
@@ -362,7 +396,8 @@ export class MemoryStore implements JournalStore {
     this.photos.clear();
     this.quiz = null;
     this.mungap = undefined;
-    const next = clearedIjak(decodeIjak(this.ijak).memory);
+    const next = nextDeletion(this.ijak, this.village);
+    this.village = emptyVillage(next.generation);
     this.ijak = cloneIjak(next);
     this.soijak = emptySoijak(next.generation);
     return next;
@@ -450,7 +485,7 @@ class IdbStore implements JournalStore {
 
   async load(): Promise<Saved> {
     const tx = this.db.transaction([S_STAMPS, S_PHOTOS, S_META], 'readonly');
-    const [stamps, photos, quiz, ijak, deokjeok, soijak, soya] = await Promise.all([
+    const [stamps, photos, quiz, ijak, deokjeok, soijak, soya, village] = await Promise.all([
       asPromise(tx.objectStore(S_STAMPS).getAll() as IDBRequest<Stamp[]>),
       asPromise(tx.objectStore(S_PHOTOS).getAll() as IDBRequest<PhotoRecord[]>),
       asPromise(tx.objectStore(S_META).get('quiz') as IDBRequest<{ key: string; ok: boolean; pick: string } | undefined>),
@@ -458,8 +493,9 @@ class IdbStore implements JournalStore {
       asPromise(tx.objectStore(S_META).get(DEOKJEOK_MEMORY_KEY)),
       asPromise(tx.objectStore(S_META).get(SOIJAK_MEMORY_KEY)),
       asPromise(tx.objectStore(S_META).get(SOYA_MEMORY_KEY)),
+      asPromise(tx.objectStore(S_META).get(VILLAGE_MEMORY_KEY)),
     ]);
-    return { stamps, photos, quiz: quiz ? { ok: quiz.ok, pick: quiz.pick } : null, ijak, deokjeok, soijak, soya };
+    return { stamps, photos, quiz: quiz ? { ok: quiz.ok, pick: quiz.pick } : null, ijak, deokjeok, soijak, soya, village };
   }
   putStamp(s: Stamp, generation?: number): Promise<void> {
     return this.write(S_STAMPS, (st) => void st.put(s), generation);
@@ -472,6 +508,28 @@ class IdbStore implements JournalStore {
   }
   setQuiz(q: QuizAnswer, generation?: number): Promise<void> {
     return this.write(S_META, (st) => void st.put({ key: 'quiz', ok: q.ok, pick: q.pick }), generation);
+  }
+  async saveVillage(expected: VillageMemory, action: VillageAction): Promise<StoredVillage> {
+    const tx = this.db.transaction([S_META, S_STAMPS], 'readwrite');
+    const done = txDone(tx), meta = tx.objectStore(S_META), stamps = tx.objectStore(S_STAMPS);
+    try {
+      const [raw, ijak] = await Promise.all([
+        asPromise(meta.get(VILLAGE_MEMORY_KEY)), asPromise(meta.get(IJAK_MEMORY_KEY)),
+      ]);
+      const result = updateVillageRecord(raw, ijak, expected, action);
+      if (result.changed) {
+        meta.put({ key: VILLAGE_MEMORY_KEY, ...result.memory });
+        if (result.stamp) stamps.put(result.stamp);
+      } else if (result.ok && action.type === 'visitHint') {
+        result.stamp = await asPromise(stamps.get(villageStampId(action.id)));
+      }
+      await done;
+      return result;
+    } catch (error) {
+      try { tx.abort(); } catch { /* transaction ended */ }
+      await done.catch(() => {});
+      throw error;
+    }
   }
   async saveIjak(expected: IjakMemory, changes: IjakChanges, pins: readonly PinCheck[]): Promise<StoreIjakResult> {
     // 사진 표시의 확인과 구버전 표식 보강, 버전 비교, 메타 쓰기를 한 트랜잭션으로 완료한다.
@@ -619,12 +677,16 @@ class IdbStore implements JournalStore {
     const done = txDone(tx);
     const meta = tx.objectStore(S_META);
     try {
-      const next = clearedIjak(decodeIjak(await asPromise(meta.get(IJAK_MEMORY_KEY))).memory);
+      const [ijak, village] = await Promise.all([
+        asPromise(meta.get(IJAK_MEMORY_KEY)), asPromise(meta.get(VILLAGE_MEMORY_KEY)),
+      ]);
+      const next = nextDeletion(ijak, village);
       tx.objectStore(S_STAMPS).clear();
       tx.objectStore(S_PHOTOS).clear();
       meta.clear();
       // 개인정보가 아닌 삭제 버전만 남겨 다른 탭의 늦은 쓰기를 차단한다.
       meta.put({ key: IJAK_MEMORY_KEY, ...next });
+      meta.put({ key: VILLAGE_MEMORY_KEY, ...emptyVillage(next.generation) });
       await done;
       notifyMungap(next.generation, 0, 0);
       return next;

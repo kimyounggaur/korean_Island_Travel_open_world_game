@@ -338,7 +338,11 @@ export interface Harbor {
 }
 
 /** 선분 (x0,z0)–(x1,z1)이 네모와 만나는가(Liang–Barsky) */
-function segmentHitsBox(x0: number, z0: number, x1: number, z1: number, b: readonly [number, number, number, number]): boolean {
+export function segmentHitsBox(x0: number, z0: number, x1: number, z1: number, b: readonly [number, number, number, number]): boolean {
+  // 바다의 인접 칸 검사 대부분은 방파제 상자에서 멀다.
+  // 사각형 가장자리에 닿는 경우는 그대로 Liang–Barsky의 정확한 판정을 받는다.
+  if ((x0 < b[0] && x1 < b[0]) || (x0 > b[2] && x1 > b[2]) ||
+      (z0 < b[1] && z1 < b[1]) || (z0 > b[3] && z1 > b[3])) return false;
   let t0 = 0;
   let t1 = 1;
   const dx = x1 - x0;
@@ -429,7 +433,14 @@ export function makeHarbor(gp: Places | null | undefined, terrain: GroundFn): Ha
       return false;
     },
     boatPathBlocked(x0, z0, x1, z1, lv) {
-      if (!bws.some((b) => segmentHitsBox(x0, z0, x1, z1, b.box))) return false;
+      let hits = false;
+      for (const b of bws) {
+        if (segmentHitsBox(x0, z0, x1, z1, b.box)) {
+          hits = true;
+          break;
+        }
+      }
+      if (!hits) return false;
       const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.5));
       let started = false;
       // 출발 자리가 어디인가: 윗길 위(사람), 물 밖 더미 위(물이 빠져 더미에 얹힌 배), 그 밖
