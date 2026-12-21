@@ -82,6 +82,8 @@ export interface PlayConfig {
   structureNear?: (x: number, z: number, r: number) => boolean;
   /** 기능 스위치. 개발 중에는 개발 서버만 참, 기존 호출에서는 거짓이다. */
   formEnabled?: boolean;
+  /** Optional restricted trial paths: running is permitted only on dry ground. */
+  dryGroundOnlyRun?: boolean;
   /** 항상 탐사선으로 지나는 실제 풀등 주변. 없으면 별도의 느린 구역이 없다. */
   slowZone?: (x: number, z: number) => boolean;
   pier?: PierAccess;
@@ -535,7 +537,7 @@ export class PlaySession {
         // 상판과 경사로는 발밑 보행면 높이로 판정한다(아래 바다는 무관).
         const wet = walkDepth(x0, z0) > WALK.wadeDepth;
         const wantsRun = run && mv !== null;
-        this.runMix = rampRun(this.runMix, wantsRun && !wet, dt);
+        this.runMix = this.cfg.dryGroundOnlyRun && (previous.kind !== 'ground' || wet) ? 0 : rampRun(this.runMix, wantsRun && !wet, dt);
         const r = stepWalk(this.pl, mv, dt, walkDepth, this.runMix);
         if (!Number.isNaN(r.angle)) this.plAngle = r.angle;
         // 걷기 문: 막히면 걷기 전 자리로 되돌린다(walk.ts는 그대로 둔다). 'wall'은 까닭을 알리지 않는다

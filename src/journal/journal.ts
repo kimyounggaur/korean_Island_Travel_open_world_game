@@ -10,6 +10,7 @@ import { cloneSoijak, decodeSoijak, emptySoijak, mergeSoijak, normalizeSoijakPho
 import { availablePhotos, newDisplayTag, normalizeDisplay, proposedTagMatches } from '../ijak/exhibit';
 import { SOIJAK_JOURNAL_T } from '../ui/texts';
 
+import { SoyaBook } from '../soya/memory';
 
 /** 사진은 모두 합쳐 이 장수까지 저장한다 */
 export { MAX_PHOTOS } from './store';
@@ -57,6 +58,7 @@ export class Journal {
   private clearing = false;
   private mutation = 0;
   private channel: BroadcastChannel | null = null;
+  readonly soyaBook: SoyaBook;
 
   constructor(
     private readonly store: JournalStore,
@@ -65,6 +67,7 @@ export class Journal {
     private readonly ijakEnabled = true,
     private readonly soijakEnabled = true,
   ) {
+    this.soyaBook = new SoyaBook(store, notice);
     stamps.onAdd((s) => {
       if (this.clearing) return;
       this.mutation++;
@@ -360,6 +363,7 @@ export class Journal {
 
   /** 저장된 기록을 불러온다. 저장소가 메모리뿐이면 한 번 안내한다. */
   async init(): Promise<void> {
+    await this.soyaBook.init();
     if (this.store.kind === 'memory') this.warnOnce();
     let saved;
     try {
@@ -486,6 +490,7 @@ export class Journal {
   async clearAll(): Promise<boolean> {
     if (this.clearing) return false;
     this.clearing = true;
+    this.soyaBook.beginClear();
     this.mutation++;
     this.life++;
     this.clearViews();
@@ -496,6 +501,7 @@ export class Journal {
       try {
         const next = await this.store.clear();
         this.memory = next;
+        this.soyaBook.finishClear(next.generation, true);
         this.memoryWritable = true;
         this.soijak = emptySoijak(next.generation); this.soijakCanWrite=true;
         this.temporary = false;
@@ -514,6 +520,7 @@ export class Journal {
           this.temporary=true; this.memoryWritable=false; this.soijakCanWrite=false;
           this.notice(SOIJAK_JOURNAL_T.clearAll_task);
         }
+        this.soyaBook.finishClear(this.memory.generation, false);
         this.notice(JOURNAL_T.clearFailed);
         return false;
       }
