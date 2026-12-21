@@ -1,3 +1,4 @@
+import { VILLAGE_COPY } from "../ui/texts";
 import { nearestNavigator, orderActions, type Candidate, type NavigatorId, type TalkCandidate } from './action-order';
 import type { RouteHints } from './route-hints';
 import type { Speaker } from './residents';
@@ -5,7 +6,7 @@ import { IJAK_CORE_T, LOOP_ACTION_T, ROUTE_T } from '../ui/texts';
 /** The island's optional activities share the original navigation, tide and journal. */
 import type { Camera, Object3D } from 'three';
 import type { GameAudio } from '../audio/audio';
-import type { Journal } from '../journal/journal';
+import type { Journal, PhotoView } from '../journal/journal';
 import type { PlaySession, ActKind } from '../play/session';
 import type { Berth } from '../world/pier-plan';
 import { IjakPanel, type IjakAction, type IjakActionView, type TalkOption } from '../ui/ijak-panel';
@@ -31,9 +32,13 @@ export interface IjakDeps {
   motionReduced(): boolean;
   loop?:boolean;
   boardAction?():Candidate|null;
+  askActions?():Candidate[];
+  askAction?(id:IjakAction):boolean;
   openBoard?():void;
   restEnabled?(seat:'plaza'|'largeBeach'):boolean;
   openRest?():void;
+  rewindEnabled?(seat:'plaza'|'largeBeach'):boolean;
+  openRewind?():void;
   restBusy?():boolean;
   routeHints?: RouteHints;
   practice?(resume: () => void): void;
@@ -44,6 +49,10 @@ function near(p: PlaySession, z: IjakZone | undefined, radius: number): boolean 
   return !!z && p.mode === 'walk' && p.walkSupport.kind === 'ground' &&
     Math.hypot(p.pl.x-z.x,p.pl.z-z.z) <= radius && Math.abs(p.walkSupport.y-z.y) <= 1.3;
 }
+
+// Yeonok is at most 2.8 m from the plaza. A conversation stays active
+// up to 3.8 m away. Opening and confirming her display use the same reach.
+const ASK_EXHIBIT_RADIUS=2.8+3.8;
 
 export class IjakController {
   readonly panel: IjakPanel;
@@ -193,7 +202,7 @@ export class IjakController {
     if (this.panel.currentMode === 'talk' && !person) this.panel.close(false);
     this.navigator = person?.speaker;
     this.inPlaza = near(p, zones.plaza, this.inPlaza ? 5 : 4);
-    this.inBeach=!!this.d.restEnabled?.('largeBeach') && near(p,zones.largeBeach,this.inBeach?5:4);
+    this.inBeach=Boolean(this.d.restEnabled?.('largeBeach')||this.d.rewindEnabled?.('largeBeach')) && near(p,zones.largeBeach,this.inBeach?5:4);
     this.inMusic = near(p, zones.music, this.inMusic ? 2.5 : 2);
     if ((blocked || p.mode === 'boat') && (this.isOpen || this.nowPlaying || this.tapUntil || this.resting || this.actionKey)) this.cancel();
     if (this.resting && (physicalInput || moving || (this.seat==='largeBeach'?!this.inBeach:!this.inPlaza) || blocked)) this.resting = false;
@@ -208,6 +217,9 @@ export class IjakController {
     }, memory.greeting) : null;
     if (event && memory.greeting) void this.transition(event, memory.greeting);
     this.updatePlayback();
+    // The modal menu itself locks movement and temporarily removes nearby
+    // actions. Keep its snapshot until selection, then revalidate the action.
+    if(this.panel.menuOpen && !blocked && p.mode==='walk')return;
     let actions:IjakActionView[] = [];
     if (!blocked && p.mode === 'walk' && (this.isOpen || p.evalAct() === null)) {
       if(this.d.loop || person || (this.d.features.residents && !!this.d.routeHints)) {
@@ -217,12 +229,14 @@ export class IjakController {
         };
         const board=this.d.boardAction?.();
         if(board) candidates.push(board);
+        candidates.push(...(this.d.askActions?.()??[]));
         if(this.d.features.music && this.inMusic) add('music',IJAK_CORE_T.music,zones.music);
         if(this.inPlaza && this.d.features.exhibit) add('exhibit',IJAK_CORE_T.exhibit,zones.plaza);
         if(this.inPlaza||this.inBeach) {
           add(this.resting?'stand':'sit',this.resting?IJAK_CORE_T.stand:IJAK_CORE_T.sit,this.inPlaza?zones.plaza:zones.largeBeach);
           if(this.seat && this.d.restEnabled?.(this.seat)) add('rest',LOOP_ACTION_T.rest);
-          if(this.inPlaza && this.d.features.residents && !person && !this.d.routeHints) add('talk',IJAK_CORE_T.talk);
+          if(this.seat && this.d.rewindEnabled?.(this.seat)) add('rewind',VILLAGE_COPY.controller.text01);
+          if(this.inPlaza && this.d.features.residents && !person && !this.d.routeHints && !this.d.askActions) add('talk',IJAK_CORE_T.talk);
           if(this.inPlaza && this.d.features.music && memory.greeting) add('replay',IJAK_CORE_T.replay);
         }
         if(near(p,zones.largeBeach,4)) add('buoy',IJAK_CORE_T.buoy,zones.largeBeach);
@@ -235,7 +249,7 @@ export class IjakController {
       else if (this.inPlaza) {
         if (this.d.features.exhibit) actions.push({id:'exhibit',label:IJAK_CORE_T.exhibit});
         actions.push({id:this.resting ? 'stand' : 'sit',label:this.resting?IJAK_CORE_T.stand:IJAK_CORE_T.sit});
-        if (this.d.features.residents) actions.push({id:'talk',label:IJAK_CORE_T.talk});
+        if (this.d.features.residents && !this.d.askActions) actions.push({id:'talk',label:IJAK_CORE_T.talk});
         if (this.d.features.music && memory.greeting) actions.push({id:'replay',label:IJAK_CORE_T.replay});
       } else if (near(p,zones.largeBeach,4)) actions.push({id:'buoy',label:IJAK_CORE_T.buoy});
       else if (near(p,zones.lookout,4)) actions.push({id:'map',label:IJAK_CORE_T.map});
@@ -260,10 +274,17 @@ export class IjakController {
     } finally { this.busy = false; }
   }
 
+  openAskExhibit(photo:PhotoView):void {
+    if(this.d.blocked()||!this.d.features.exhibit||!this.currentPlay||!near(this.currentPlay,this.layout.zones.plaza,ASK_EXHIBIT_RADIUS)||this.currentPlay.mode!=='walk')return;
+    this.stopPlayback();this.panel.openExhibit(this.d.journal,photo);
+  }
+
   private action(action: IjakAction): void {
     if (this.d.blocked() || !this.currentPlay || this.currentPlay.mode!=='walk' || this.currentPlay.evalAct()!==null || this.d.restBusy?.()) return;
+    if(this.d.askAction?.(action))return;
     if(action==='board' && this.d.boardAction?.()) {this.d.openBoard?.();return;}
     if(action==='rest' && this.seat && this.d.restEnabled?.(this.seat)) {this.stopPlayback();this.d.openRest?.();return;}
+    if(action==='rewind' && this.seat && this.d.rewindEnabled?.(this.seat)) {if(!this.nowPlaying)this.d.openRewind?.();return;}
     if (action === 'music' && this.inMusic) {
       this.stopPlayback(); this.recorder.clear(); this.panel.openMusic({saved: !!this.d.journal.ijakMemory.greeting});
       this.panel.setNotes([]);
@@ -354,7 +375,8 @@ export class IjakController {
   }
 
   private async display(display: IjakDisplay): Promise<boolean> {
-    if (this.d.blocked() || !this.inPlaza || this.busy) return false;
+    const nearExhibit=this.panel.currentMode==='exhibit' && this.currentPlay && near(this.currentPlay,this.layout.zones.plaza,ASK_EXHIBIT_RADIUS);
+    if (this.d.blocked() || !(this.inPlaza || nearExhibit) || this.busy) return false;
     this.busy = true;
     try {
       const r = await this.d.journal.updateIjak({display}, this.d.journal.ijakMemory);

@@ -5,7 +5,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { IjakLayout, IjakPoint, IjakZone } from '../ijak/layout';
 import type { ShelterSpec } from '../world/harbor-plan';
-import { RESIDENTS, residentPose, type Placements, type ResidentLook } from '../ijak/residents';
+import { RESIDENTS, residentPose, type Placements, type ResidentId, type ResidentPose, type ResidentLook } from '../ijak/residents';
 
 type Ground = (x: number, z: number) => number;
 const COLORS = [0xd96756, 0xe59342, 0xeac854, 0x94b85f, 0x379b9a] as const;
@@ -316,6 +316,39 @@ export class IjakScene {
   private readonly exhibit:ExhibitSlot[]=[];
   private readonly residents:ResidentModel[]=[];
   private tideResidents: Placements | null = null;
+  private currentResidents: Partial<Record<ResidentId, ResidentPose>> = {};
+  private placedResidents: Partial<Record<ResidentId, ResidentPose>> = {};
+  private talkingResident: ResidentId|null = null;
+  holdResident(id:ResidentId|null):void { this.talkingResident=id; }
+  private villageDecor: Partial<Record<'haneul'|'yeonok'|'doyun',THREE.Mesh>> = {};
+  private villageDecorKeys = '';
+  private villagePicture(x:number,y:number,z:number,yaw=0):void {
+    const draw=new Sculpt();
+    draw.box(1.18,.66,.08,0,0,0,COLOR.wood);
+    draw.box(1.10,.58,.015,0,0,.049,COLOR.paper);
+    for(const dx of [-.27,.27]){
+      draw.box(.50,.42,.012,dx,-.025,.06,0x75a5a4);
+      draw.box(.50,.13,.014,dx,.15,.061,0xadc2bb);
+      draw.box(.38,.03,.016,dx,.015,.073,0xe9e4cd);
+    }
+    draw.put(new THREE.CircleGeometry(.15,10),0xe3cc99,.27,-.06,.072,0,0,0,1.5,.44,1);
+    const merged=draw.finish(this.base);
+    // Transform the local, vertex-coloured drawing onto the wall.
+    merged.geometry.rotateY(yaw).translate(x,y,z);
+    merged.name='village-change-haneul';merged.visible=false;
+    this.villageDecor.haneul=merged;
+  }
+  setVillageChanges(ids:readonly ('haneul'|'yeonok'|'doyun')[]):void {
+    const key=ids.join('|');
+    if(key===this.villageDecorKeys)return;
+    this.villageDecorKeys=key;
+    for(const id of ['haneul','yeonok','doyun'] as const){
+      if(this.villageDecor[id])this.villageDecor[id]!.visible=ids.includes(id);
+    }
+  }
+  visibleResidents(): Readonly<Partial<Record<ResidentId, ResidentPose>>> {return this.currentResidents;}
+  residentPlacements(): Readonly<Partial<Record<ResidentId, ResidentPose>>> {return this.placedResidents;}
+
   private readonly highlights:THREE.MeshStandardMaterial[]=[];
   private readonly replyPads:THREE.MeshStandardMaterial[]=[];
   private readonly anchors:Partial<Record<'plaza'|'music',IjakPoint>>={};
@@ -327,7 +360,7 @@ export class IjakScene {
   private dead=false;
   private elapsed=0;
 
-  constructor(private readonly layout:IjakLayout, private readonly ground:Ground, shelter?:ShelterSpec, private readonly features:{walks?:boolean;music?:boolean;residents?:boolean;exhibit?:boolean;ambience?:boolean}={}) {
+  constructor(private readonly layout:IjakLayout, private readonly ground:Ground, shelter?:ShelterSpec, private readonly features:{walks?:boolean;music?:boolean;residents?:boolean;exhibit?:boolean;ambience?:boolean;villageAsks?:boolean}={}) {
     this.group.name='daeijak-remaster';
     this.disposables.add(this.base);this.disposables.add(this.warm);
     if(features.walks!==false) for(const route of layout.routes) this.makePath(route);
@@ -475,6 +508,31 @@ export class IjakScene {
           if(this.features.exhibit!==false)this.makeFrame(group,s,x,y,frameZ,i);
         }
         bench(s,side,height(side,-.3),-.3);
+        if(this.features.villageAsks && this.features.exhibit!==false){
+          const vase=new Sculpt(),z=frameZ+.18,x=-1.25,y=height(x,z);
+          vase.put(new THREE.CylinderGeometry(.12,.18,.29,8),0xd8ddd5,x,y+.155,z);
+          vase.put(new THREE.CylinderGeometry(.07,.09,.12,8),0x427d71,x,y+.355,z);
+          for(const [dx,dy] of [[-.08,.47],[.08,.51],[0,.57]]){
+            vase.box(.022,.17,.022,x+dx*.5,y+dy-.09,z,COLOR.pine);
+            vase.put(new THREE.CircleGeometry(.064,6),0xdc9365,x+dx,y+dy,z+.016);
+          }
+          const mesh=vase.finish(this.base);mesh.name='village-change-yeonok';mesh.visible=false;group.add(mesh);this.villageDecor.yeonok=mesh;
+        }
+        if(this.features.villageAsks){
+        const plaque=new Sculpt(),px=side+.30,pz=.50,py=height(px,pz);
+        plaque.box(.09,.65,.09,px,py+.325,pz,COLOR.wood);
+        plaque.box(.60,.39,.06,px,py+.68,pz,COLOR.lightWood);
+        plaque.put(new THREE.CircleGeometry(.067,10),0x307958,px-.16,py+.68,pz+.035);
+        // Engraved '5' from five small segments.
+        const digitX=px+.10,digitY=py+.68;
+        for(const [w,h,dx,dy] of [[.10,.02,0,.075],[.02,.065,-.04,.04],[.10,.02,0,0],[.02,.065,.04,-.04],[.10,.02,0,-.075]])
+          plaque.box(w,h,.007,digitX+dx,digitY+dy,pz+.035,COLOR.wood);
+        const plaqueMesh=plaque.finish(this.base);plaqueMesh.name='village-change-doyun';plaqueMesh.visible=false;group.add(plaqueMesh);this.villageDecor.doyun=plaqueMesh;
+        if(!this.layout.zones.village){
+          this.villagePicture(0,height(0,frameZ)+2.00,frameZ+.27);
+          if(this.villageDecor.haneul)group.add(this.villageDecor.haneul);
+        }
+        }
         const lampZ=-side*.5, lampX=side*.7,lampY=height(lampX,lampZ);
         s.box(.09,1.90,.09,lampX,lampY+.95,lampZ,COLOR.wood,.015);
         const lamp=new THREE.Mesh(new RoundedBoxGeometry(.28,.32,.28,1,.05),this.warm);lamp.position.set(lampX,lampY+1.96,lampZ);group.add(lamp);
@@ -517,6 +575,12 @@ export class IjakScene {
           s.box(.92,.22,2.07,bx,by+2.02,bz,sign>0?0xc16f4a:COLOR.teal,.035);
           s.box(.64,.10,1.96,bx,by+2.20,bz,sign>0?0xb75e3e:COLOR.navy,.025);
           s.box(.033,.55,.62,bx-sign*.315,by+1.30,bz,0x5b8584,.012);
+        }
+        if(this.features.villageAsks){
+        const wallX=Math.min(zone.radius*.72,3.1)+.17;
+        const wallY=height(wallX,-1.7);
+        this.villagePicture(wallX-.324,wallY+.79,-1.7,-Math.PI/2);
+        if(this.villageDecor.haneul)group.add(this.villageDecor.haneul);
         }
         break;
       }
@@ -635,13 +699,20 @@ export class IjakScene {
     const dawn = this.tideResidents && hour >= 4 && hour < 7;
     this.warm.emissiveIntensity=this.features.ambience===false?.03:Math.max(.03,(1-light)*.42)+(dawn?.42:0);
     for(const slot of this.exhibit)slot.material.emissiveIntensity=Math.max(.03,(1-light)*.25);
+    const previousResidents=this.currentResidents;
+    this.currentResidents={};
+    this.placedResidents={};
     for(const model of this.residents){
-      const p=this.tideResidents ? this.tideResidents[model.look.id]
+      let p=this.tideResidents ? this.tideResidents[model.look.id]
         : residentPose(this.layout,model.look.id,hour,this.elapsed,calm,this.ground,this.greeting);
       if(!p){model.root.visible=false;continue;}
+      const held=previousResidents[model.look.id];
+      if(p.visible&&model.look.id===this.talkingResident&&held)p=held;
+      this.placedResidents[model.look.id]={...p};
       const dist=Math.hypot(camera.x-p.x,camera.z-p.z);
       model.root.visible=p.visible&&dist<45;if(!model.root.visible)continue;
       const activity = this.greeting && model.look.id === 'yeonok' ? 'greet' : p.activity;
+      this.currentResidents[model.look.id]={...p,activity,visible:true};
       const k=calm?0:Math.sin(this.elapsed*(activity==='walk'?5:2.2));
       model.root.position.set(p.x,p.y,p.z);
       model.root.rotation.set(activity==='rope'?.16+.03*k:0,p.yaw,0,'YXZ');

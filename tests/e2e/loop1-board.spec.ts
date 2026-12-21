@@ -100,7 +100,7 @@ test('N01–N05 · U02–U03 세 게시판의 독립적인 읽음, 해도와 섬
   await expect(note(page,1)).toContainText('읽음');
   expect((await read(page)).read).toEqual([1]);
   await checkFit(page);
-  await card(page,1,'소이작도');
+  await card(page,1,'대이작도');
   await closeCard(page);
   await enter(page,'daeijak');
   await expand(page,2);
@@ -137,10 +137,13 @@ test('N01–N05 · U02–U03 세 게시판의 독립적인 읽음, 해도와 섬
   });
   const before = await location();
   await page.locator('#vb-detail-1 .vb-map').click();
-  await expect(page.locator('#mapSelection .chart-note')).toHaveCount(2);
-  await expect(page.locator('#mapHints [data-map-kind=hint]')).toHaveCount(6);
+  await expect(page.locator('#mapSelection .chart-note')).toHaveCount(3);
+  await expect(page.locator('#mapHints [data-map-kind=hint]')).toHaveCount(5);
   expect(await location()).toEqual(before);
   await page.locator('#seaMap [data-close]').click();
+  await expect(page.locator(board)).toBeVisible();
+  await expect(page.locator('#vb-detail-1')).toBeVisible();
+  await page.locator('#villageBoardClose').click();
 
   // A jump right into the music circle cannot issue a stamp. Walk in from outside it.
   await page.evaluate(() => {

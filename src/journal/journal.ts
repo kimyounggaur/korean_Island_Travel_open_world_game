@@ -56,8 +56,15 @@ export class Journal {
   /** 항해록을 열어 보지 않은 새 기록 수(배지) */
   unseen = 0;
   private unseenFound = false;
-  get firstUnseenTab(): 'found' | 'photos' {
-    return this.unseen > 0 && !this.unseenFound ? 'photos' : 'found';
+  private unseenNotebook = false;
+  get firstUnseenTab(): 'found' | 'photos' | 'notebook' {
+    return this.unseen > 0 && !this.unseenFound ? (this.unseenNotebook ? 'notebook' : 'photos') : 'found';
+  }
+  /** A coalesced notebook notification gets one badge, without displacing an unread photo or stamp. */
+  noteNotebookEvidence(): void {
+    if(this.clearing)return;
+    if(this.unseen===0)this.unseenNotebook=true;
+    this.unseen++;this.emit();
   }
   private village = emptyVillage();
   private villageCanWrite = true;
@@ -353,7 +360,7 @@ export class Journal {
       this.reconcilePhotos(saved.photos);
       this.stamps.load(saved.stamps);
       this.quiz = saved.quiz;
-      if (newGeneration) { this.unseen = 0; this.unseenFound = false; }
+      if (newGeneration) { this.unseen = 0; this.unseenFound = false; this.unseenNotebook=false; }
       this.emit();
       await this.normalizeIjak();
       await this.repairSoijak();
@@ -669,6 +676,7 @@ export class Journal {
         const view=availablePhotos(this).find(p=>p.id===saved.photo!.id && p.displayTag===saved.photo!.displayTag);
         if(!view) return {status:'cancelled'};
         this.unseen++;
+        this.unseenNotebook=false;
         this.emit(); this.announce();
         return {status:'added',replaced:!!saved.replaced,pairCompleted:!!saved.pairCompleted,photo:view};
       } catch {
@@ -697,6 +705,7 @@ export class Journal {
     if (this.unseen === 0) return;
     this.unseen = 0;
     this.unseenFound = false;
+    this.unseenNotebook=false;
     this.emit();
   }
 
@@ -712,6 +721,7 @@ export class Journal {
     this.quiz = null;
     this.unseen = 0;
     this.unseenFound = false;
+    this.unseenNotebook=false;
     this.village = emptyVillage(this.memory.generation);
     this.craft=emptySeamanship(this.memory.generation,true);
     this.craftTemporary=false;

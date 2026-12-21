@@ -94,7 +94,7 @@ function setupFakeDom() {
 const VALID_JPEG_URL = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
 const SPOT: ObsSpot = { id: 'buoy-1', name: '관측 부표', x: 0, z: 0, lookX: 0, lookZ: 50, type: 'buoy' };
 
-function makeFlow(opts: { lv?: number; canShoot?: () => boolean; capture?: () => string; beforeOpen?: (cam: THREE.PerspectiveCamera) => void; who?: () => { x: number; z: number }; onOpen?: (open: boolean) => void; onFull?: (open: boolean) => void; openJournal?: () => void } = {}) {
+function makeFlow(opts: { lv?: number; canShoot?: () => boolean; capture?: () => string; beforeOpen?: (cam: THREE.PerspectiveCamera) => void; who?: () => { x: number; z: number }; onOpen?: (open: boolean) => void; onFull?: (open: boolean) => void; openJournal?: (spotId:string,generation:number) => void } = {}) {
   const dom = setupFakeDom();
   const stamps = new StampBook();
   const journal = new Journal(new MemoryStore(), stamps, () => undefined);
@@ -233,6 +233,19 @@ describe('PhotoFlow 상태 기계와 오류 처리', () => {
     expect(ctx.toasts).toContain(TEXT.albumMid);
   });
 
+  it('새 짝이 저장되고 700ms 뒤 유효한 바로 그 관측 지점에 항해록을 연다',async()=>{
+    vi.useFakeTimers();
+    const openJournal=vi.fn();
+    const ctx=makeFlow({lv:2,openJournal});
+    cleanups.push(()=>ctx.dom.restore());
+    await ctx.journal.addPhoto({vp:SPOT.id,slot:'low',blob:new Blob(['a']),clock:'08:00',level:-3,t:2});
+    ctx.flow.doShot();ctx.flow.doShot();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ctx.journal.pair(SPOT.id).high).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(699);expect(openJournal).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);expect(openJournal).toHaveBeenCalledExactlyOnceWith(SPOT.id,ctx.journal.seamanshipGeneration);
+  });
+
   it('짝 사진 완성 뒤 700 ms 항해록 열기 타이머는 close()나 cancelPendingJournal()로 취소된다', async () => {
     vi.useFakeTimers();
     const openJournal = vi.fn();
@@ -242,9 +255,8 @@ describe('PhotoFlow 상태 기계와 오류 처리', () => {
     await ctx.journal.addPhoto({ vp: SPOT.id, slot: 'low', blob: new Blob(['a']), clock: '08:00', level: -3, t: 2 });
     ctx.flow.doShot(); // open finder
     ctx.flow.doShot(); // snap high -> pair completed
-    await Promise.resolve();
-    await Promise.resolve();
-
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ctx.journal.pair(SPOT.id).high).not.toBeNull();
     ctx.flow.cancelPendingJournal();
     vi.advanceTimersByTime(1000);
     expect(openJournal).not.toHaveBeenCalled();

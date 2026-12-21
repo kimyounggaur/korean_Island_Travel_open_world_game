@@ -84,3 +84,33 @@ it('packs oldest after six and respects expiry during suspension',()=>{
   t.canShow=()=>true;step(40);expect(el.textContent).toContain('2개');t.resetQueue();expect(t.busy).toBe(false);
   t.queue('expired','e');step(80.01);expect(t.busy).toBe(false);
 });
+
+it.each([true,false])('귀환과 수첩은 답례가 끝난 뒤 한 줄씩, 수첩 먼저 도착=%s',bookFirst=>{
+  const {el,t,step}=clockToast();
+  let playing=true;
+  t.canShow=()=>!playing;
+  if(bookFirst)t.queue('수첩','village-book','village');
+  for(let i=0;i<3;i++)t.queue('귀환','village-return-changed','village');
+  t.queue('수첩','village-book','village');
+  t.queue('도장','a');
+  t.queue('조금','b','neap');
+  step(1);
+  expect(t.waiting).toBe(3);
+  expect(t.busy).toBe(false);
+  playing=false;
+  step(2);expect(el.textContent).toBe('귀환');
+  step(5.21);step(5.62);expect(el.textContent).toBe('수첩');
+  step(8.83);step(9.24);expect(el.textContent).toBe('도장 · 조금');
+});
+it('대기 중인 귀환과 수첩은 도장 여섯 묶음을 넘겨도 따로 보인다',()=>{
+  const {el,t,step}=clockToast();
+  t.canShow=()=>false;
+  t.queue('귀환','village-return-changed','village');
+  t.queue('수첩','village-book','village');
+  for(let i=1;i<=7;i++){step(i);t.queue(String(i),String(i));}
+  expect(t.waiting).toBe(6);
+  t.canShow=()=>true;
+  step(8);expect(el.textContent).toBe('귀환');
+  step(11.21);step(11.62);expect(el.textContent).toBe('수첩');
+  step(14.83);step(15.24);expect(el.textContent).toContain('4개');
+});

@@ -1,5 +1,5 @@
 import type { IjakLayout } from '../ijak/layout';
-import { noteIds, noteTargets, type HintId } from '../journal/record-box';
+import { hintIds, type HintId } from '../journal/record-box';
 import type { MapHint } from '../ui/sea-map';
 import { VILLAGE_T as T } from '../ui/texts';
 import { hintCards, hintName, isZone, noteAuthor, noteText, revealed, type VillageContext } from './notes';
@@ -13,7 +13,7 @@ export interface HintTarget extends Point {
 
 export function makeTargets(layout: IjakLayout | null, viewpoints: readonly (Point & {id:string})[]): Map<HintId,HintTarget> {
   const targets = new Map<HintId,HintTarget>();
-  for (const id of new Set(noteIds.map(n => noteTargets[n]))) {
+  for (const id of hintIds) {
     const zone = isZone(id) ? layout?.zones[id] : null;
     const p = isZone(id) ? zone : viewpoints.find(v => v.id === id);
     if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) continue;
@@ -35,7 +35,7 @@ export function visibleHints(context: VillageContext, targets: ReadonlyMap<HintI
     hints.push({
       id, x:p.x, z:p.z, visited, spot:!isZone(id), cardId:hintCards[id],
       name: visited || !isZone(id) ? hintName(id) : clue,
-      clue, notes:ids.map(n => ({author:noteAuthor(n),body:noteText(n)})),
+      clue, notes:ids.map(n => ({author:noteAuthor(n),body:noteText(n,context.route)})),
     });
   }
   return hints;

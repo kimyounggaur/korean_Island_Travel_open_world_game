@@ -1,6 +1,6 @@
 import {LOOP_ACTION_T as T} from './texts';
 
-interface Item { id:string; kind:'stamp'|'neap'; message:string; at:number; retried:boolean }
+interface Item { id:string; kind:'stamp'|'neap'|'village'; message:string; at:number; retried:boolean }
 type Group = Item[];
 
 /** Existing notices take priority. Record notices age by wall time, even when rendering pauses. */
@@ -29,7 +29,13 @@ export class Toaster {
     this.display(msg,sec);
   }
   private pack():void {
-    while(this.pending.length>6) this.pending.splice(0,2,this.pending[0].concat(this.pending[1]));
+    // A return and a notebook line are distinct from a stamp summary, even
+    // under back pressure. Only compact adjacent groups of record notices.
+    while(this.pending.length>6) {
+      const i=this.pending.findIndex((g,i)=>i>0 && g[0].kind!=='village' && this.pending[i-1][0].kind!=='village');
+      if(i<0)break;
+      this.pending.splice(i-1,2,this.pending[i-1].concat(this.pending[i]));
+    }
   }
   private expire(now:number):void {
     this.pending=this.pending.map(g=>g.filter(item=>now-item.at<=40)).filter(g=>g.length);
@@ -41,7 +47,12 @@ export class Toaster {
     if(this.showing.some(duplicate) || this.pending.some(g=>g.some(duplicate))) return;
     const tail=this.pending.at(-1);
     const item={id,kind,message,at,retried:false};
-    if(tail && at-tail[0].at<.6 && !tail[0].retried) tail.push(item);
+    if(kind==='village'){
+      // Notebook reconciliation can finish before the last decoration write.
+      // A pending notebook line must still follow the return, one line each.
+      const book=id==='village-return-changed'?this.pending.findIndex(g=>g[0].id==='village-book'):-1;
+      this.pending.splice(book<0?this.pending.length:book,0,[item]);
+    } else if(tail && tail[0].kind!=='village' && at-tail[0].at<.6 && !tail[0].retried) tail.push(item);
     else this.pending.push([item]);
     this.pack();
   }
@@ -79,7 +90,7 @@ export class Toaster {
     this.since=now;
     const stamps=g.filter(i=>i.kind==='stamp');
     const neap=g.find(i=>i.kind==='neap');
-    const text=[stamps.length>1?T.stamps(stamps.length):stamps[0]?.message,neap?.message].filter(Boolean).join(' · ');
+    const text=g[0].kind==='village'?g[0].message:[stamps.length>1?T.stamps(stamps.length):stamps[0]?.message,neap?.message].filter(Boolean).join(' · ');
     this.display(text,g.length===1?3.2:4);
   }
 }

@@ -1,4 +1,4 @@
-import type { Journal } from '../journal/journal';
+import type { Journal, PhotoView } from '../journal/journal';
 import type { IjakDisplay } from '../ijak/memory';
 import { availablePhotos, defaultDisplay, hasPair, makeDisplay, pairDisplay, resolveDisplay } from '../ijak/exhibit';
 import { IJAK_PANEL_T as T, LOOP_ACTION_T, ROUTE_T } from './texts';
@@ -6,7 +6,7 @@ import './ijak.css';
 
 export interface TalkOption { id: string; name: string; select: () => void }
 type IjakMode = 'music' | 'exhibit' | 'talk';
-export type IjakAction = 'music' | 'exhibit' | 'sit' | 'stand' | 'replay' | 'buoy' | 'map' | 'talk' | 'rest' | 'board';
+export type IjakAction = 'ask-haneul' | 'ask-yeonok' | 'ask-doyun' | 'ask-chorong' | 'ask-lamp' | 'music' | 'exhibit' | 'sit' | 'stand' | 'replay' | 'buoy' | 'map' | 'talk' | 'rest' | 'board' | 'rewind';
 export interface IjakActionView { id: IjakAction; label: string; target?:string; disabled?:boolean }
 type Result = boolean | void | Promise<boolean | void>;
 export interface IjakPanelHooks {
@@ -455,11 +455,11 @@ export class IjakPanel {
     }
   }
 
-  openExhibit(journal: Journal): void {
+  openExhibit(journal: Journal, selected?: PhotoView): void {
     this.open('exhibit', T.exhibitTitle);
     this.exhibitJournal = journal;
-    this.display = structuredClone(journal.ijakMemory.display);
-    this.tab = 'sketch';
+    this.display = selected ? makeDisplay(selected) : structuredClone(journal.ijakMemory.display);
+    this.tab = selected ? 'photo' : 'sketch';
     this.exhibitPreview = el('div','ijak-frames');
     this.exhibitPreview.id = 'ijak-exhibit-preview';
     this.exhibitTabs = el('div','ijak-tabs');

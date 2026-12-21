@@ -158,3 +158,25 @@ describe('이웃 김포 독도 읽기 연결', () => {
     expect(body.innerHTML).toContain(JT.quizYes);
   });
 });
+
+describe('두 물때, 한 자리 통합 항해록', () => {
+  it('활성 탭만 표시하고 요청한 짝 사진 아래에 물음 카드를 한 번만 표시한다', async () => {
+    const journal=new Journal(new MemoryStore(),new StampBook(),()=>{});
+    await journal.init();
+    const body={innerHTML:'',addEventListener:vi.fn(),closest:()=>null};
+    const ui=new JournalUi(journal,()=>[{id:'a',name:'A'},{id:'b',name:'B'}],body as unknown as HTMLElement,()=>{});
+    const options={tabs:true,board:false,tides:false,noteText:()=>'',asks:true,book:true,peopleHtml:()=>'<h3>부탁</h3>',notebookHtml:()=>'<h3>바다 수첩</h3>'};
+    ui.configureLoop(options);
+    for(const vp of ['a','b']) for(const slot of ['low','high'] as const)
+      await journal.addPhoto({vp,slot,blob:new Blob([vp]),clock:'12:00',level:slot==='low'?-3:2,t:1});
+    ui.open({spotId:'a'});
+    expect([...body.innerHTML.matchAll(/data-j-tab="([^"]+)"/g)].map(m=>m[1])).toEqual(['found','people','notebook','photos']);
+    expect(body.innerHTML.match(/id="quiz"/g)).toHaveLength(1);
+    expect(body.innerHTML.indexOf('id="quiz"')).toBeLessThan(body.innerHTML.indexOf('data-spot-id="b"'));
+    ui.open({spotId:'b'});
+    expect(body.innerHTML.indexOf('id="quiz"')).toBeGreaterThan(body.innerHTML.indexOf('data-spot-id="b"'));
+    ui.configureLoop({...options,asks:false,book:false});
+    ui.open();
+    expect([...body.innerHTML.matchAll(/data-j-tab="([^"]+)"/g)].map(m=>m[1])).toEqual(['found','photos']);
+  });
+});

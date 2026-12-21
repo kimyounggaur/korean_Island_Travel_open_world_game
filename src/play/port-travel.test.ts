@@ -439,3 +439,33 @@ describe('항구 바로 가기: 대이작 권역 실제 지형', () => {
     expect([warmMs, firstMs, repeatMs, freshMs].every(Number.isFinite)).toBe(true);
   }, 20_000);
 });
+
+describe('validated deck return poses',()=>{
+  const dock={x:3.6,z:-173,h:0};
+  it('uses the same connected berth in preview and on arrival, only when requested',()=>{
+    let active=false;
+    const travel=new PortTravel([A],terrain,LIMIT,undefined,()=>true,id=>active&&id===A.id?[dock]:undefined);
+    const before=travel.plan(A.id,state());
+    expect(before).toMatchObject({ok:true,kind:'beside'});
+    active=true;
+    const shown=travel.plan(A.id,state());
+    expect(shown).toMatchObject({ok:true,kind:'beside',...dock});
+    expect(travel.plan(A.id,state(),true)).toEqual(shown);
+    active=false;
+    expect(travel.plan(A.id,state())).toEqual(before);
+    expect(before).not.toEqual(shown);
+  });
+  it('never turns an unsafe, disconnected or invalid pose into a deck arrival',()=>{
+    for(const s of [state(),state({levelAt:flat(-3.8)}),state({mode:'walk'})]){
+      const allowed=(x:number)=>x!==dock.x;
+      const ordinary=new PortTravel([A],terrain,LIMIT,undefined,allowed).plan(A.id,s);
+      const travel=new PortTravel([A],terrain,LIMIT,undefined,allowed,()=>[
+        {...dock,x:NaN},{...dock,x:3.4},dock,{...dock,x:200},
+      ]);
+      expect(travel.plan(A.id,s,true)).toEqual(ordinary);
+    }
+    const disconnected=state({levelAt:flat(-3.8)});
+    const travel=new PortTravel([A],terrain,LIMIT,undefined,()=>true,()=>[dock]);
+    expect(travel.plan(A.id,disconnected)).toMatchObject({ok:true,kind:'outside'});
+  });
+});

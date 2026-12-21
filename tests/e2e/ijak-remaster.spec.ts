@@ -43,13 +43,22 @@ async function hit(page: Page, locator: Locator, touch: boolean) {
   if (touch) await page.touchscreen.tap(x,y);
   else await page.mouse.click(x,y);
 }
+async function readyAndPause(page:Page){
+  await page.waitForFunction(()=>{
+    const q=window.__iiv as unknown as Probe|undefined;
+    if(!q?.ready)return false;
+    q.pause();
+    return true;
+  });
+}
 async function open(page: Page, query = '') {
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if(m.type()==='warning' && m.text().includes('[IIV] 대이작도')) errors.push(m.text()); });
   await page.route(/fonts\.(googleapis|gstatic)\.com/, r => r.abort());
   await page.goto('/'+query);
-  await page.waitForFunction(() => (window.__iiv as unknown as Probe | undefined)?.ready === true);
+  if(query.includes('preview='))await readyAndPause(page);
+  else await page.waitForFunction(() => (window.__iiv as unknown as Probe | undefined)?.ready === true);
   await page.locator('#go').click();
   await expect(page.locator('#start')).toBeHidden();
   // Software rendering is slow. Stop drawing only; game physics is driven by
@@ -316,4 +325,170 @@ test('실제 IndexedDB 삭제가 느려도 비운 항해록을 보고 즉시 새
   await hit(page,page.locator('#bJournal'),false);
   expect(await page.locator('#jBody .stamp').count()).toBe(0);
   expect(await page.locator('#jBody .grid img').count()).toBe(0);
+});
+
+type ReturnProbe = Probe & {
+  journal: import('../../src/journal/journal').Journal;
+  asks: {d:{scene:import('../../src/render/ijak-scene').IjakScene}};
+  ijak: {state():{playing:boolean}};
+  village: {context:import('../../src/village/notes').VillageContext};
+  toaster: import('../../src/ui/toast').Toaster;
+  returnNotices:{id:string;playing:boolean;phase?:string}[];
+};
+async function returnState(page:Page) {
+  return page.evaluate(async()=>{
+    const q=window.__iiv as unknown as ReturnProbe;
+    const ids=['haneul','yeonok','doyun'] as const;
+    const scene=q.asks.d.scene;
+    const path='/src/village/notes.ts';
+    const {boardNotes}=await import(path) as typeof import('../../src/village/notes');
+    return {
+      phases:ids.map(id=>q.journal.villageMemory.asks[id]?.returnPhase??q.journal.villageMemory.asks[id]?.state),
+      props:ids.map(id=>scene.group.getObjectByName('village-change-'+id)?.visible),
+      stamps:ids.map(id=>q.journal.stamps.all().filter(s=>s.id==='village-ask-'+id).length),
+      note5:boardNotes('daeijak',q.village.context).includes(5),
+      greeting:q.journal.ijakMemory.greeting?.phase,
+      notices:q.returnNotices,
+    };
+  });
+}
+
+test('V4 세 부탁을 함께 마친 귀항에서 인사 뒤에 한 번만 알리고 세 소품과 5번 쪽지를 복원한다',async({page,isMobile})=>{
+  test.setTimeout(300_000);
+  const errors=await open(page,'?terrain=ijak&preview=village-all');
+  const {site,berth}=await placeBoat(page);
+  const plaza=await route(page,'ramp-plaza');
+  await act(page,isMobile,'walk');
+  await walkPoints(page,[...toRamp(site),...plaza]);
+
+  // Seed evidence and completed conversations through the real store. Departures,
+  // disembarkations, walking to the plaza, reply and decorations all use game code.
+  await page.evaluate(async()=>{
+    const q=window.__iiv as unknown as ReturnProbe;
+    const j=q.journal;
+    const blob=await new Promise<Blob>((resolve,reject)=>document.createElement('canvas').toBlob(b=>b?resolve(b):reject(Error('blob'))));
+    await j.addPhoto({vp:'buoy-keunpulan',slot:'low',blob,level:-3,clock:'08:05',t:4});
+    await j.answerQuiz({ok:false,pick:'한 번'});
+    await j.updateIjak({
+      greeting:{revision:j.ijakMemory.version+1,keys:[1,4],gapsMs:[0,425],phase:'waiting'},
+      display:{left:{kind:'sketch',tide:'high'},right:{kind:'slot',vp:'buoy-keunpulan',slot:'low'}},
+    });
+    await j.updateVillage({type:'observeLamp'});
+    await j.updateVillage({type:'finishLamp',method:'color'});
+    for(const id of ['haneul','yeonok','doyun'] as const)await j.updateVillage({type:'acceptAsk',id,...(id==='yeonok'?{route:'buoy-keunpulan' as const}:{})});
+    for(const id of ['doyun','haneul','yeonok'] as const){
+      const r=await j.updateVillage({type:'tellAsk',id,revision:j.villageMemory.asks[id]!.revision,stamp:{title:id,clock:'08:05',level:3}});
+      if(!r.changed)throw Error('tell failed '+id);
+    }
+    q.returnNotices=[];
+    const queue=q.toaster.queue.bind(q.toaster);
+    q.toaster.queue=(message,id,kind)=>{
+      if(id==='village-return-changed')q.returnNotices.push({id,playing:!!q.ijak.state().playing,phase:j.ijakMemory.greeting?.phase});
+      queue(message,id,kind);
+    };
+  });
+  const initial={phases:Array(3).fill('waiting'),props:[false,false,false],stamps:[1,1,1],greeting:'waiting',note5:false,notices:[]};
+  expect(await returnState(page)).toEqual(initial);
+
+  // Reboarding without sailing must leave every request waiting.
+  await walkToPier(page,site,berth,plaza);
+  await act(page,isMobile,'boat');
+  await act(page,isMobile,'walk');
+  await walkPoints(page,[...toRamp(site),...plaza]);
+  await step(page,12);
+  expect(await returnState(page)).toEqual(initial);
+  await walkToPier(page,site,berth,plaza);
+  await act(page,isMobile,'boat');
+  await step(page,300,['KeyW']);
+  await expect.poll(()=>returnState(page)).toEqual({...initial,phases:Array(3).fill('away'),greeting:'away'});
+
+  const returned=await placeBoat(page);
+  await act(page,isMobile,'walk');
+  await expect.poll(()=>returnState(page)).toEqual({...initial,phases:Array(3).fill('landed'),greeting:'away'});
+  await walkPoints(page,[...toRamp(returned.site),...plaza]);
+  await step(page,12);
+  await expect(page.locator('#ijak-reply')).toBeVisible();
+  await expect.poll(async()=>{await step(page,2);return (await returnState(page)).notices;}).toEqual([
+    {id:'village-return-changed',playing:false,phase:'answered'},
+  ]);
+  await step(page,100);
+  const finished={phases:Array(3).fill('changed'),props:[true,true,true],stamps:[1,1,1],greeting:'answered',note5:true};
+  expect(await returnState(page)).toEqual({...finished,notices:[{id:'village-return-changed',playing:false,phase:'answered'}]});
+  await page.reload();
+  await readyAndPause(page);
+  await expect.poll(()=>returnState(page)).toMatchObject(finished);
+  await expect(page.locator('#ijak-reply')).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test('V4 연옥의 전시 미리보기 취소·저장과 도윤의 기존 관찰을 주민 앞에서 직접 알린다',async({page,isMobile})=>{
+  test.setTimeout(300_000);
+  const errors=await open(page,'?terrain=ijak&preview=asks');
+  const {site}=await placeBoat(page);
+  await act(page,isMobile,'walk');
+  await walkPoints(page,[...toRamp(site),...await route(page,'ramp-plaza')]);
+  await page.evaluate(async()=>{
+    const q=window.__iiv as unknown as ReturnProbe & {renderNow():void};
+    const j=q.journal;
+    const blob=await new Promise<Blob>((resolve,reject)=>document.createElement('canvas').toBlob(b=>b?resolve(b):reject(Error('blob'))));
+    await j.addPhoto({vp:'buoy-keunpulan',slot:'low',blob,level:-3,clock:'08:05',t:4});
+    await j.updateIjak({greeting:{revision:j.ijakMemory.version+1,keys:[1,4],gapsMs:[0,425],phase:'waiting'}});
+    await j.updateVillage({type:'observeLamp'});
+    await j.updateVillage({type:'finishLamp',method:'color'});
+    q.stepSim(100,.05);
+    q.renderNow();
+    q.stepSim(4,.05);
+    q.sync();
+  });
+  const panel=page.locator('#village-ask-panel');
+  async function talk(id:'yeonok'|'doyun') {
+    await step(page,2);
+    const target=page.locator('[data-action="ask-'+id+'"]');
+    if(!await target.isVisible()){
+      await hit(page,action(page,'more'),isMobile);
+      // More holds the action list while the modal input lock is active.
+      await step(page,5);
+      await expect(page.locator('#ijak-more')).toBeVisible();
+    }
+    await hit(page,target,isMobile);
+    await expect(panel).toBeVisible();
+  }
+  const press=(name:string)=>hit(page,panel.getByRole('button',{name,exact:true}),isMobile);
+  const records=()=>page.evaluate(()=>(window.__iiv as unknown as ReturnProbe).journal.villageMemory.asks);
+  const initial=(await memory(page)).display;
+  await hit(page,action(page,'more'),isMobile);
+  await step(page,5);
+  await expect(page.locator('#ijak-more')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#ijak-more')).toBeHidden();
+  await talk('yeonok');
+  await press('다음에요');
+  await expect(page.locator('#toast')).toContainText('오늘은 어느 쪽 바다를 걸까요?');
+  expect((await records()).yeonok).toBeUndefined();
+  await talk('yeonok');
+  await press('해 볼게요');
+  await press('액자에 걸기');
+  await expect(page.locator('#ijak-exhibit-preview img')).toHaveCount(1);
+  await hit(page,page.locator('#ijak-close'),isMobile);
+  expect((await memory(page)).display).toEqual(initial);
+  expect((await records()).yeonok?.state).toBe('accepted');
+
+  await talk('yeonok');
+  await press('액자에 걸기');
+  await hit(page,page.locator('#ijak-exhibit-apply'),isMobile);
+  await expect(page.locator('#ijak-panel')).toBeHidden();
+  expect((await memory(page)).display).toMatchObject({right:{kind:'slot',slot:'low',vp:'buoy-keunpulan'}});
+  await talk('yeonok');
+  await press('결과 알리기');
+  await expect.poll(async()=> (await records()).yeonok).toMatchObject({state:'told',returnPhase:'waiting'});
+  await press('닫기');
+  await talk('doyun');
+  await press('해 볼게요');
+  await press('결과 알리기');
+  await expect.poll(async()=> (await records()).doyun).toMatchObject({state:'told',returnPhase:'waiting'});
+  await press('닫기');
+  const stamps=await page.evaluate(()=>(window.__iiv as unknown as ReturnProbe).journal.stamps.all()
+    .filter(s=>s.id.startsWith('village-ask-')).map(s=>s.id).sort());
+  expect(stamps).toEqual(['village-ask-doyun','village-ask-yeonok']);
+  expect(errors).toEqual([]);
 });

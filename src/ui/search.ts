@@ -1,5 +1,5 @@
 import { SEARCH_T as T } from './texts';
-import { buildSearchIndex, searchEntries, type SearchEntry, type SearchKind, type MungapSearchContext } from '../data/search-index';
+import { buildSearchIndex, searchEntries, type SearchEntry, type SearchKind, type MungapSearchContext, type VillageSearchFeatures, type TaskSearchEntry, type BookSearchEntry } from '../data/search-index';
 import type { RegistryFile } from '../data/island-registry';
 import type { ChartFile } from '../data/incheon-chart';
 import type { IslandsFile } from '../data/islands';
@@ -48,10 +48,13 @@ export class UnifiedSearch {
   private buttons = new Map<Filter, HTMLButtonElement>();
   beforeOpen = () => {};
   onChange = () => {};
-  onSelect: (entry: SearchEntry) => void = () => {};
+  onSelect: (entry: SearchEntry, back?:()=>void) => void = () => {};
   /** 실제 저장 상태 제공. 기본값은 명시적 선상 체험판의 설명만 허용한다. */
   getMungapContext: () => MungapSearchContext = () => ({enabled: isMungapOptIn(location.search)});
   getVillageContext: () => VillageContext | undefined = () => undefined;
+  getVillageFeatures:()=>VillageSearchFeatures|undefined=()=>undefined;
+  getTaskEntries:()=>readonly TaskSearchEntry[]=()=>[];
+  getBookEntries:()=>readonly BookSearchEntry[]=()=>[];
   onVillageHint?: (id: HintId) => void;
   /** 검색에서 받은 답례를 읽기만 한다. 항해/발송/확인 이벤트를 만들지 않는다. */
   onMungapReply: ((entry: SearchEntry) => void) | null = null;
@@ -105,7 +108,7 @@ export class UnifiedSearch {
   private index(): void {
     const data=this.getData();
     this.entries=buildSearchIndex(data.registry,data.chart,data.islands,data.journal,data.spots,data.portal,
-      data.piers,data.neighbors,this.getMungapContext(),this.getVillageContext(),data.sailing);
+      data.piers,data.neighbors,this.getMungapContext(),this.getVillageContext(),this.getVillageFeatures(),this.getBookEntries(),this.getTaskEntries(),data.sailing);
   }
   refreshVillage(): void {
     if (!this.isOpen) return;
@@ -120,6 +123,20 @@ export class UnifiedSearch {
     this.dialog.close();
     this.onChange();
     if (restoreFocus) opener?.focus({preventScroll:true});
+  }
+  private returnToResult(entry:SearchEntry):()=>void {
+    const {opener,kind,visible}=this,query=this.input.value;
+    const scroller=this.results.closest<HTMLElement>('.gs-main');
+    const scrollTop=scroller?.scrollTop??0;
+    return ()=>{
+      if(!opener?.isConnected||this.isOpen)return;
+      this.input.value=query;this.kind=kind;this.visible=visible;
+      this.open(opener);
+      const result=Array.from(this.results.querySelectorAll<HTMLButtonElement>('button.gs-action'))
+        .find(b=>b.dataset.id===entry.id&&b.dataset.kind===entry.kind);
+      if(scroller)scroller.scrollTop=scrollTop;
+      if(result&&!result.disabled)result.focus({preventScroll:true});
+    };
   }
   private render(): void {
     for(const [f,b] of this.buttons) b.setAttribute('aria-pressed',String(f===this.kind));
@@ -166,7 +183,13 @@ export class UnifiedSearch {
           this.close(false); this.onMungapReply(entry);
           return;
         }
-        this.close(false); this.onSelect(entry);
+        const drillDown=entry.kind==='journal' && /^village-(task|book)-/.test(entry.id);
+        if(drillDown) {
+          this.index();
+          if(!this.entries.some(e=>e.kind===entry.kind&&e.id===entry.id)){this.render();return;}
+        }
+        const back=drillDown?this.returnToResult(entry):undefined;
+        this.close(false); this.onSelect(entry,back);
       });
       card.append(button);this.results.append(card);
     }
