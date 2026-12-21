@@ -726,6 +726,7 @@ export const IJAK_CORE_T = {
 
 /** 문갑도 선상 시험: 운항 잠금/기록 공지. */
 export const MUNGAP_ABOARD_T = {
+  intro: '문갑도 앞에서 배를 멈추고 선상 작업대를 열어 화분을 만들고 꽃을 나눠 보세요. 지금은 배 위에서만 체험할 수 있어요.',
   reasons: {
     inactive: '', outside: '문갑도 앞 작업 수역에 들어와 주세요.',
     'wrong-form': '일반 탐사선에서 꽃을 심을 수 있어요.',

@@ -118,7 +118,9 @@ const DEOKJEOK_TEST_ENABLED = isDeokjeokTestEnabled(location.search);
 let mungap: MungapAboard | undefined;
 let discardMungapFrame = false;
 let travelState: TravelState | null = null;
-try { travelState = decodeTravelState(sessionStorage.getItem(TRAVEL_STORAGE), terrainName); } catch { /* private browser */ }
+if (!MUNGAP_ENABLED) {
+  try { travelState = decodeTravelState(sessionStorage.getItem(TRAVEL_STORAGE), terrainName); } catch { /* private browser */ }
+}
 let travelBusy = false;
 let travelSerial = 0;
 // Island activities are scoped to this region; the old world remains available by build switch.
@@ -174,6 +176,12 @@ let osReduceMotion = false;
 clock.comp = travelState?.comp ?? settings.value.comp;
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+// 3D 렌더러를 만들기 전에도 선택한 체험과 도움말을 표시한다.
+if (MUNGAP_ENABLED) {
+  const intro=$('start').querySelector('p');
+  if(intro) intro.textContent=MUNGAP_ABOARD_T.intro;
+  $('stMungap').hidden=true;
+}
 // 롤북은 3D 렌더러 초기화 전에도 열 수 있는 독립적인 도움말이다.
 const rollbook = new Rollbook();
 const search = new UnifiedSearch();
@@ -903,7 +911,7 @@ async function travelTo(target:TravelRegion):Promise<void> {
       if(serial!==travelSerial)return;
       const handoff:TravelState={schema:1,target,source,sourcePose,sourceTime:departure,pose:checked.pose,t:departure+.5,comp:clock.comp,clockOffset:clock.clockOffset,test:DEOKJEOK_TEST_ENABLED,formWasSpeedboat:play.form.p===1};
       sessionStorage.setItem(TRAVEL_STORAGE,JSON.stringify(handoff));
-      const url=new URL(location.href);url.searchParams.set('terrain',target);
+      const url=new URL(location.href);url.searchParams.delete('mungap');url.searchParams.set('terrain',target);
       location.replace(url.href);
     }catch(e){
       if(serial!==travelSerial)return;
