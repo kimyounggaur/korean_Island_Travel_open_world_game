@@ -4,8 +4,9 @@ import { loadIslands, type IslandsFile } from '../data/islands';
 import { loadPortal } from '../data/island-portal';
 import { EMPTY_REGISTRY, type RegistryFile } from '../data/island-registry';
 import { aboutHtml, hasTourData } from './about';
-import { NO_INFO, cardHtml, cardTitle, CT, infoLines, type CardInfo } from './island-card';
+import { NO_INFO, cardHtml, cardTitle, CT, infoLines, soijakActivityHtml, type CardInfo } from './island-card';
 import { TEXTS } from './texts';
+import { soijakFeatures } from '../data/soijak-content';
 
 const empty = (): IslandsFile => loadIslands();
 /** 시험용으로 지어낸 자료(실제 관광공사 자료가 아님) */
@@ -41,6 +42,20 @@ describe('섬 카드 본문', () => {
   it('접근 등급: 세 섬은 ① 걷는 섬, 풀등과 목섬 바닷길은 ③ 물때에 걷는 곳', () => {
     for (const id of ['daeijak', 'soijak', 'seungbong'] as CardId[]) expect(cardHtml(id, empty())).toContain('① 걷는 섬');
     for (const id of ['pul-deung', 'mokseom-road'] as CardId[]) expect(cardHtml(id, empty())).toContain('③ 물때에 걷는 곳');
+  });
+
+  it('소이작도에만 창작 활동과 실제 저장 여부를 보여 주고 비활성 시 숨긴다', () => {
+    expect(cardHtml('soijak', empty(), NO_INFO, { soijakExhibited: () => true, openSoijakGuide: () => {} })).toContain('그림대 전시: 내 작품이 있어요.');
+    const h = cardHtml('soijak', empty(), NO_INFO, { soijakExhibited: () => false });
+    expect(h).toContain('섬에서 할 일');
+    expect(h).toContain('게임 속 창작 활동 · 실제 시설과 다릅니다.');
+    expect(h).toContain('그림대 전시: 아직 내 작품이 없어요.');
+    for (const id of CARD_IDS.filter(id => id !== 'soijak')) expect(cardHtml(id, empty())).not.toContain('섬에서 할 일');
+    expect(soijakActivityHtml(soijakFeatures({ VITE_SOIJAK_REMASTER: '0' }), true, true)).toBe('');
+    const partial = soijakActivityHtml(soijakFeatures({ VITE_SOIJAK_EDITOR: '0', VITE_SOIJAK_MAIL: '0', VITE_SOIJAK_PROMENADE: '0' }));
+    expect(partial).not.toContain('엽서를 만들 수');
+    expect(partial).not.toContain('우체통');
+    expect(partial).toContain('전망대 연결길은 현재 닫혀');
   });
 
   it('안전·보호 문구: 풀등은 보호·물때·해경 요령 전부, 대이작도는 보호 문구, 목섬 바닷길은 물때·해경 요령', () => {

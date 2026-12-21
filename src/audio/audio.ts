@@ -4,6 +4,7 @@
  * 아이폰은 무음 스위치가 켜져 있으면 들리지 않을 수 있다(설정 화면에 안내).
  */
 import { MASTER_GAIN, seaNoise, shutterNoise, toneNotes } from './synth';
+import { SOIJAK_PHRASE } from '../soijak/ambience';
 import { GREETING, greetingEvents, isNoteKey, type GreetingEvent, type GreetingTimbre } from '../ijak/greeting';
 
 /** 시험에서 바꿔 끼울 수 있게 Web Audio 중 쓰는 부분만 적은 모양 */
@@ -54,6 +55,7 @@ export interface CtxLike {
 
 export type CtxFactory = () => CtxLike | null;
 export type FormBeat = 'start' | 'rise' | 'return';
+export type SoijakEffect = 'pencil' | 'fold' | 'clip' | 'mailbox';
 
 interface GreetingVoice {
   osc: OscLike;
@@ -85,6 +87,8 @@ export class GameAudio {
   private speedTarget = 0;
   private speedTried = false;
   private greetingVoices = new Set<GreetingVoice>();
+  private soijakVoices = new Set<GreetingVoice>();
+  private pencilTimes: number[] = [];
   private beatOscs: { osc: OscLike; until: number }[] = [];
   private shutterBuf: BufLike | null = null;
   private masterTarget = 0;
@@ -194,6 +198,7 @@ export class GameAudio {
       this.silenceSpeedboat();
       this.stopFormBeats();
       this.cancelGreeting();
+      this.cancelSoijak();
     }
     if (this.master && this.ctx) {
       const now = this.ctx.currentTime;
@@ -327,6 +332,7 @@ export class GameAudio {
       previous = n.startMs;
     }
     try {
+      this.cancelSoijak();
       const base = c.currentTime + leadMs / 1000;
       for (const n of events) this.greetingVoice(n.freq, base + n.startMs / 1000, n.durationMs / 1000, timbre);
       return true;
@@ -343,6 +349,7 @@ export class GameAudio {
     const c = this.ctx;
     if (!isNoteKey(key) || !c || !this.master || !this.on || this.hidden || c.state !== 'running') return false;
     try {
+      this.cancelSoijak();
       for (const voice of this.greetingVoices) if (voice.until <= c.currentTime) this.releaseGreetingVoice(voice);
       // Bound the number of nodes if direct input comes from a rapid pointer sequence.
       while (this.greetingVoices.size >= 15) {
@@ -358,6 +365,100 @@ export class GameAudio {
       this.cancelGreeting();
       return false;
     }
+  }
+
+  private releaseSoijakVoice(voice: GreetingVoice): void {
+    this.soijakVoices.delete(voice);
+    try { voice.osc.onended = null; voice.osc.disconnect?.(); } catch { /* already disconnected */ }
+    try { voice.gain.disconnect?.(); } catch { /* already disconnected */ }
+  }
+
+  /** The island's independent channel includes all future phrase/effect nodes. */
+  cancelSoijak(): void {
+    const now = this.ctx?.currentTime ?? 0;
+    for (const voice of this.soijakVoices) {
+      try {
+        voice.gain.gain.cancelScheduledValues?.(now);
+        voice.gain.gain.setValueAtTime(0, now);
+        voice.osc.stop(now);
+      } catch { /* already ended */ }
+      this.releaseSoijakVoice(voice);
+    }
+  }
+
+  private soijakVoice(freq: number, start: number, duration: number, amplitude: number,
+      type: 'sine' | 'triangle', attack: number, sustained = false): void {
+    const c = this.ctx!, m = this.master!;
+    if (freq >= c.sampleRate / 2) return;
+    const osc = c.createOscillator(), gain = c.createGain();
+    const until = start + duration;
+    const voice = { osc, gain, until };
+    this.soijakVoices.add(voice);
+    osc.type = type;
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(amplitude, start + Math.min(attack, duration * .3));
+    if (sustained) gain.gain.linearRampToValueAtTime(amplitude * .82, start + duration * .76);
+    gain.gain.exponentialRampToValueAtTime(.0001, until);
+    osc.connect(gain);
+    gain.connect(m);
+    osc.onended = () => this.releaseSoijakVoice(voice);
+    osc.start(start);
+    osc.stop(until);
+  }
+
+  /** New phrase uses the same master, but never the Daeijak five-note scheduler. */
+  playSoijakPhrase(kind: 'reply' | 'background'): boolean {
+    this.cancelSoijak();
+    const c = this.ctx;
+    if (!this.on || this.hidden || !c || !this.master || c.state !== 'running') return false;
+    // A background attempt must not interrupt an existing Daeijak greeting.
+    for (const voice of this.greetingVoices) if (voice.until <= c.currentTime) this.releaseGreetingVoice(voice);
+    if (kind === 'background' && this.greetingVoices.size) return false;
+    this.cancelGreeting();
+    try {
+      const background = kind === 'background';
+      const scale = background ? .38 : 1;
+      const phrase = background ? SOIJAK_PHRASE.slice(0, 2) : SOIJAK_PHRASE;
+      for (const note of phrase) {
+        const st = c.currentTime + note.start;
+        if (note.timbre === 'piano') {
+          this.soijakVoice(note.freq, st, note.duration, .09 * scale, 'triangle', .007);
+          this.soijakVoice(note.freq * 2, st, note.duration * .65, .027 * scale, 'sine', .005);
+          this.soijakVoice(note.freq * 3.01, st, note.duration * .33, .012 * scale, 'sine', .003);
+        } else {
+          this.soijakVoice(note.freq, st, note.duration, .085 * scale, 'sine', .06, true);
+          this.soijakVoice(note.freq * 2, st, note.duration, .016 * scale, 'sine', .06, true);
+        }
+      }
+      return true;
+    } catch { this.cancelSoijak(); return false; }
+  }
+
+  /** Short local craft sounds; pointer-heavy pencil events are limited to four
+   * starts in any real second and all voices have an absolute node bound. */
+  playSoijakEffect(kind: SoijakEffect): boolean {
+    const c = this.ctx;
+    if (!this.on || this.hidden || !c || !this.master || c.state !== 'running') return false;
+    const now = c.currentTime;
+    for (const voice of this.soijakVoices) if (voice.until <= now) this.releaseSoijakVoice(voice);
+    if (this.soijakVoices.size >= 24) return false;
+    if (kind === 'pencil') {
+      this.pencilTimes = this.pencilTimes.filter(t => now - t < 1);
+      if (this.pencilTimes.length >= 4) return false;
+      this.pencilTimes.push(now);
+    }
+    try {
+      const sounds = {
+        pencil: [1900, .09, .014, 'triangle', .004],
+        fold: [240, .22, .042, 'triangle', .022],
+        clip: [1120, .08, .033, 'triangle', .004],
+        mailbox: [310, .2, .06, 'sine', .008],
+      } as const;
+      const [freq, duration, vol, type, attack] = sounds[kind];
+      this.soijakVoice(freq, now, duration, vol, type, attack);
+      return true;
+    } catch { this.cancelSoijak(); return false; }
   }
 
   /** 찰칵 */
@@ -459,6 +560,7 @@ export class GameAudio {
       this.silenceSpeedboat();
       this.stopFormBeats();
       this.cancelGreeting();
+      this.cancelSoijak();
       void c.suspend().catch(() => undefined);
     }
     else if (this.on) void c.resume().catch(() => undefined);

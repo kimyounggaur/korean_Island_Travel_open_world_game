@@ -1,4 +1,4 @@
-import { exhibitWillLosePhoto } from '../ijak/exhibit';
+import type { PhotoPlan } from '../journal/store';
 /**
  * 사진 흐름: 사진 단추를 누르면 관측 지점 14 m 안에서는 '관측 사진기'(자리와 방향이 늘 같다)가 열리고,
  * 그 밖에서는 지금 보이는 장면이 앨범에 들어간다. 썰물·밀물 사진 두 장이 모이면 '물때 짝 사진 완성' 도장과 물음 카드가 열린다.
@@ -12,6 +12,8 @@ import { fovForFrame, frameRect } from './frame';
 import { PHOTO, TEXT, ghostSlot, nearViewpoint, photoKind, thresholds, type PhotoKind } from './kind';
 import { obsPose, type MarkerType, type ObsPose, type ObsViewpoint } from './pose';
 import { PHOTO_T } from '../ui/texts';
+import { SOIJAK_PHOTO_T } from '../ui/texts';
+
 
 export interface ObsSpot extends ObsViewpoint {
   id: string;
@@ -31,6 +33,8 @@ export interface FlowDeps {
   crest: number;
   spots: () => ObsSpot[];
   heightAt: (x: number, z: number) => number;
+  /** Enabled only after the mapped, walkable new lookout and its ground-based pose are validated. */
+  soijakPoseVerified?: (sp: ObsSpot) => boolean;
   /** 지금 놀이하는 몸(배 또는 사람)의 자리 */
   who: () => { x: number; z: number };
   /** 지금 물 높이(m), 게임 시간(시), 게임 시각 'HH:MM' */
@@ -71,7 +75,7 @@ export class PhotoFlow {
   private kind: PhotoKind = 'mid';
   private ghostOn = true;
   private busy = false;
-  private pending: { inp: PhotoInput; msg: string; sp?: ObsSpot } | null = null;
+  private pending: { inp: PhotoInput; msg: string; sp?: ObsSpot; plan: PhotoPlan } | null = null;
   private journalTimer: ReturnType<typeof setTimeout> | null = null;
   private gen = 0;
   private readonly baseFov: number;
@@ -86,6 +90,7 @@ export class PhotoFlow {
     });
     this.el.fullYes.addEventListener('click', () => void this.resolveFull(true));
     this.el.fullNo.addEventListener('click', () => void this.resolveFull(false));
+    this.d.journal.onChange(()=>{ if(this.isOpen && !this.busy)this.refresh(true); });
     addEventListener('resize', () => {
       if (this.isOpen) this.layout();
     });
@@ -215,6 +220,7 @@ export class PhotoFlow {
     this.el.msg.textContent = this.kind === 'mid' ? TEXT.mid(th.low, th.high) : other ? TEXT.ghost : TEXT.freeFrame;
     const show = !!other && this.ghostOn;
     if (other) this.el.ghost.src = other.url;
+    else this.el.ghost.removeAttribute('src');
     this.el.ghost.classList.toggle('on', show);
     this.el.ghostT.style.display = other ? '' : 'none';
     this.el.ghostT.setAttribute('aria-pressed', String(this.ghostOn));
@@ -271,6 +277,15 @@ export class PhotoFlow {
     const slot = kind === 'mid' ? 'free' : kind;
     const msg = kind === 'mid' ? TEXT.albumMid : kind === 'low' ? TEXT.low : TEXT.high;
     const inp: PhotoInput = { vp: slot === 'free' ? '' : sp.id, slot, blob, clock: n.clock, level: n.lv, t: n.t };
+    // A post camera has a fixed ground-based pose while the water is below it. Compare every
+    // camera/target component against the version's dry reference rather than guessing from image data.
+    if (slot!=='free' && sp.id==='soijak-lookout' && sp.type==='post' && this.d.soijakPoseVerified?.(sp)) {
+      const ground=this.d.heightAt(sp.x,sp.z);
+      const actual=obsPose(sp,sp.type,n.lv,ground);
+      const reference=obsPose(sp,sp.type,0,ground);
+      if (Object.values(actual).every((v,i)=>Number.isFinite(v) && Math.abs(v-Object.values(reference)[i])<1e-9) &&
+        ground>=thresholds(sp,this.d.crest).high && PHOTO.fov===50 && PHOTO.width===960 && PHOTO.height===720) inp.poseVersion='soijak-v1';
+    }
     await this.store(inp, msg, sp);
   }
 
@@ -279,16 +294,31 @@ export class PhotoFlow {
     const myGen = this.gen;
     this.busy = true;
     try {
-      const r = await this.d.journal.addPhoto(inp);
-      if (myGen !== this.gen || r.status === 'cancelled') return false;
-      if (r.status === 'full') {
-        this.pending = { inp, msg, sp };
-        this.el.fullMsg.textContent = FULL_ASK + (exhibitWillLosePhoto(this.d.journal) ? PHOTO_T.fullExhibitNote : '');
+      const plan=this.d.journal.photoPlan(inp);
+      if (plan.mode==='blocked') {
+        this.d.toast(plan.blockedReason==='schema'?SOIJAK_PHOTO_T.store:PHOTO_T.noRoom);
+        return false;
+      }
+      if (plan.mode==='evict' || (plan.mode==='replace' && plan.dependencies.length>0)) {
+        this.pending = { inp, msg, sp, plan };
+        const affects:string[]=[];
+        if(plan.cards) affects.push(SOIJAK_PHOTO_T.store_2+plan.cards+SOIJAK_PHOTO_T.store_3);
+        if(plan.ijak) affects.push(SOIJAK_PHOTO_T.store_4);
+        if(plan.rack) affects.push(SOIJAK_PHOTO_T.store_5);
+        if(plan.cabin) affects.push(SOIJAK_PHOTO_T.store_6);
+        const info=affects.length ? ' '+affects.join(', ')+SOIJAK_PHOTO_T.store_info : '';
+        this.el.fullMsg.textContent = (plan.mode==='evict' ? FULL_ASK : SOIJAK_PHOTO_T.store_7)+info;
+        this.el.fullYes.textContent=plan.mode==='evict'?SOIJAK_PHOTO_T.store_8:SOIJAK_PHOTO_T.store_9;
+        this.el.fullNo.textContent=SOIJAK_PHOTO_T.store_10;
         this.el.full.classList.add('on');
         this.el.fullYes.focus({ preventScroll: true });
         this.d.onFull?.(true);
         return false;
       }
+      const r = await this.d.journal.addPhoto(inp,{plan});
+      if (myGen !== this.gen) return false;
+      if (r.status === 'cancelled') { if(this.isOpen)this.refresh(true); return false; }
+      if (r.status === 'full') { this.d.toast(PHOTO_T.noRoom); return false; }
       if (this.isOpen) this.close();
       this.after(r.pairCompleted, msg, inp, sp);
       return true;
@@ -330,8 +360,9 @@ export class PhotoFlow {
     const myGen = this.gen;
     this.busy = true;
     try {
-      const r = await this.d.journal.addPhoto(pending.inp, { dropOldest: true });
-      if (myGen !== this.gen || r.status === 'cancelled') return;
+      const r = await this.d.journal.addPhoto(pending.inp, { dropOldest: pending.plan.mode==='evict', plan:pending.plan });
+      if (myGen !== this.gen) return;
+      if (r.status === 'cancelled') { if(this.isOpen)this.refresh(true); return; }
       if (r.status === 'full') {
         this.d.toast(PHOTO_T.noRoom);
         return;

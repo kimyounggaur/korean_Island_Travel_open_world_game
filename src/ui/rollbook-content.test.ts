@@ -1,22 +1,32 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ROLLBOOK_SECTIONS } from '../data/rollbook-content';
+import { ROLLBOOK_SECTIONS, rollbookSections } from '../data/rollbook-content';
+import { soijakFeatures } from '../data/soijak-content';
+import { enableGimpoObservation } from '../data/neighbors';
+import { SOIJAK_FEATURES } from '../data/soijak-content';
 
 describe('그림 롤북의 교육 내용과 삽화', () => {
   const cards = ROLLBOOK_SECTIONS.flatMap((section) => section.cards);
   const imageDir = resolve('public/rollbook');
 
-  it('10개 장마다 설명 카드 3개씩, 총 30개이며 식별자와 파일명은 중복되지 않는다', () => {
-    expect(ROLLBOOK_SECTIONS).toHaveLength(10);
-    expect(cards).toHaveLength(30);
-    expect(new Set(ROLLBOOK_SECTIONS.map((section) => section.id)).size).toBe(10);
-    expect(new Set(cards.map((card) => card.id)).size).toBe(30);
-    expect(new Set(cards.map((card) => card.image)).size).toBe(30);
+  it('기능 스위치별 장 및 그림 수를 유지하며 식별자와 파일명은 중복되지 않는다', () => {
+    for (const [gimpo, soijak, chapters, images] of [[true, true, 11, 34], [true, false, 10, 30], [false, true, 10, 31], [false, false, 9, 27]] as const) {
+      const sections = rollbookSections(gimpo, soijakFeatures({ VITE_SOIJAK_REMASTER: soijak ? '1' : '0' }));
+      expect(sections).toHaveLength(chapters);
+      expect(sections.flatMap(s => s.cards)).toHaveLength(images);
+      expect(sections.some(s => s.id === 'soijak-remaster')).toBe(soijak);
+      expect(sections.some(s => s.id === 'gimpo-observation')).toBe(gimpo);
+    }
+    expect(ROLLBOOK_SECTIONS).toHaveLength(9 + Number(enableGimpoObservation) + Number(SOIJAK_FEATURES.remaster));
+    expect(cards).toHaveLength(27 + 3 * Number(enableGimpoObservation) + 4 * Number(SOIJAK_FEATURES.remaster));
+    expect(new Set(ROLLBOOK_SECTIONS.map((section) => section.id)).size).toBe(ROLLBOOK_SECTIONS.length);
+    expect(new Set(cards.map((card) => card.id)).size).toBe(cards.length);
+    expect(new Set(cards.map((card) => card.image)).size).toBe(cards.length);
     for (const section of ROLLBOOK_SECTIONS) {
       expect(section.title.trim()).not.toBe('');
       expect(section.summary.trim()).not.toBe('');
-      expect(section.cards).toHaveLength(3);
+      expect(section.cards).toHaveLength(section.id === 'soijak-remaster' ? 4 : 3);
       for (const card of section.cards) {
         expect(card.title.trim()).not.toBe('');
         expect(card.caption.trim()).not.toBe('');
@@ -30,8 +40,9 @@ describe('그림 롤북의 교육 내용과 삽화', () => {
   });
 
   it('김포 관찰 장과 기존 대이작도 장이 각각 세 카드와 고유 삽화를 유지한다', () => {
-    const gimpo = ROLLBOOK_SECTIONS.find((section) => section.id === 'gimpo-observation');
-    const ijak = ROLLBOOK_SECTIONS.find((section) => section.id === 'ijak-remaster');
+    const all = rollbookSections(true, soijakFeatures({}));
+    const gimpo = all.find((section) => section.id === 'gimpo-observation');
+    const ijak = all.find((section) => section.id === 'ijak-remaster');
     expect(gimpo?.cards.map((card) => card.id)).toEqual(['gimpo-find', 'gimpo-observe', 'gimpo-journal']);
     expect(gimpo?.cards.map((card) => card.image)).toEqual(['gimpo-find.webp', 'gimpo-observe.webp', 'gimpo-journal.webp']);
     expect(ijak?.cards.map((card) => card.id)).toEqual(['ijak-walk', 'ijak-music', 'ijak-exhibit']);
@@ -40,8 +51,23 @@ describe('그림 롤북의 교육 내용과 삽화', () => {
     expect(text).toContain('관찰');
   });
 
+  it('소이작도는 마지막 장에 네 카드로 존재하고 끈 기능의 새 조작을 약속하지 않는다', () => {
+    const all = rollbookSections(true, soijakFeatures({}));
+    const last = all.at(-1)!;
+    expect(last.id).toBe('soijak-remaster');
+    expect(last.cards.map(c => c.id)).toEqual(['soijak-yard', 'soijak-tides', 'soijak-views', 'soijak-mail']);
+    const copy = last.cards.map(c => c.body).join(' ');
+    for (const phrase of ['같은 사다리', '정상 출항', '서로 다른 지점', '민서의 연필선', '실제 물때표', '항해록 전체 삭제']) expect(copy).toContain(phrase);
+    const off = rollbookSections(true, soijakFeatures({ VITE_SOIJAK_EDITOR: '0', VITE_SOIJAK_MAIL: '0', VITE_SOIJAK_PROMENADE: '0', VITE_SOIJAK_MUSIC: '0' })).at(-1)!.cards.map(c => c.body).join(' ');
+    expect(off).toContain('연결길은 현재 열리지 않아');
+    expect(off).toContain('새 엽서 만들기는 현재 열려 있지');
+    expect(off).toContain('새 답례 편지를 받는 기능은 현재 열려 있지');
+    for (const action of ['책갈피를 고른 뒤 저장', '한 번 답례 편지가 옵니다', '음악은 소리 설정에 따라']) expect(off).not.toContain(action);
+  });
+
   it('모든 설명에 실제 WebP 삽화가 하나씩 있고 다른 그림 파일은 없다', () => {
-    const expected = cards.map((card) => card.image).sort();
+    // 비활성 빌드에서도 정적 배포 파일은 남을 수 있으므로, 켠 모든 장의 자산 목록을 검증한다.
+    const expected = rollbookSections(true, soijakFeatures({})).flatMap(section => section.cards).map((card) => card.image).sort();
     const actual = readdirSync(imageDir).filter((path) => path.endsWith('.webp')).sort();
     expect(actual).toEqual(expected);
     for (const name of expected) {

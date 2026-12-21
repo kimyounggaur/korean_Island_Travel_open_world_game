@@ -4,6 +4,8 @@
  */
 import type { Stamp } from './stamps';
 import { JOURNAL_T } from '../ui/texts';
+import { letterTemplate } from '../soijak/letters';
+import { emptySoijak, cloneSoijak, decodeSoijak, mergeSoijak, normalizeSoijakPhotos, sameSoijak, SOIJAK_MEMORY_KEY, type SoijakMemory } from '../soijak/memory';
 import { clearedIjak, cloneIjak, decodeIjak, IJAK_MEMORY_KEY, mergeIjak, type IjakChanges, type IjakMemory } from '../ijak/memory';
 
 export type PhotoSlot = 'low' | 'high' | 'free';
@@ -24,6 +26,8 @@ export interface PhotoRecord {
   blob: Blob;
   /** 전시의 고정 참조를 위한 사진 하나의 임의 표식. */
   displayTag?: string;
+  /** Newly verified fixed viewpoint only; old and roaming photos have no poseVersion. */
+  poseVersion?: 'soijak-v1';
 }
 
 export interface QuizAnswer {
@@ -36,6 +40,7 @@ export interface Saved {
   photos: PhotoRecord[];
   quiz: QuizAnswer | null;
   ijak?: unknown;
+  soijak?: unknown;
 }
 
 export interface JournalStore {
@@ -46,10 +51,39 @@ export interface JournalStore {
   deletePhoto(id: string, generation?: number): Promise<void>;
   setQuiz(q: QuizAnswer, generation?: number): Promise<void>;
   saveIjak(expected: IjakMemory, changes: IjakChanges, pins: readonly PinCheck[]): Promise<StoreIjakResult>;
+  saveSoijak(expected: SoijakMemory, desired: SoijakMemory, pins: readonly PinCheck[], repair?: boolean): Promise<StoreSoijakResult>;
+  writePhotoAtomic(input: PhotoWriteInput, plan: PhotoPlan, tag: string): Promise<StorePhotoResult>;
   clear(): Promise<IjakMemory>;
 }
 
 export interface PinCheck { expected: PhotoRecord; tag: string }
+export type PhotoWriteInput = Omit<PhotoRecord, 'id' | 'seq' | 'displayTag'>;
+export const MAX_PHOTOS = 60;
+export interface PhotoPlan {
+  generation: number;
+  mode: 'add' | 'replace' | 'evict' | 'blocked';
+  blockedReason?: 'capacity' | 'schema';
+  remove: string[];
+  /** Stable identities and dependency fingerprints: never approve a different photo or exhibition. */
+  identities: string[];
+  dependencies: string[];
+  cards: number;
+  rack: boolean;
+  cabin: boolean;
+  ijak: boolean;
+}
+export interface StorePhotoResult {
+  ok: boolean;
+  photos: PhotoRecord[];
+  ijak: IjakMemory;
+  soijak: SoijakMemory;
+  ijakWritable: boolean;
+  soijakWritable: boolean;
+  photo?: PhotoRecord;
+  replaced?: boolean;
+  pairCompleted?: boolean;
+}
+export interface StoreSoijakResult { ok: boolean; memory: SoijakMemory; writable: boolean }
 export interface StoreIjakResult { ok: boolean; memory: IjakMemory; writable: boolean }
 export class StaleJournalError extends Error {}
 function checkGeneration(raw: unknown, generation: number | undefined): void {
@@ -62,8 +96,124 @@ function matchingPin(actual: PhotoRecord | undefined, check: PinCheck): PhotoRec
   const old = check.expected;
   if (old.displayTag || actual.seq !== old.seq || actual.vp !== old.vp || actual.slot !== old.slot ||
       actual.clock !== old.clock || actual.t !== old.t || actual.level !== old.level ||
-      actual.blob.size !== old.blob.size || actual.blob.type !== old.blob.type) return null;
+      actual.poseVersion !== old.poseVersion || actual.blob.size !== old.blob.size || actual.blob.type !== old.blob.type) return null;
   return { ...actual, displayTag: check.tag };
+}
+
+
+/** Fixed reference losses are repaired together with the photo mutation, without incrementing card revisions. */
+function normalizeIjakPhotos(memory: IjakMemory, photos: readonly PhotoRecord[]): IjakMemory {
+  const next = cloneIjak(memory);
+  for (const k of ['left','right'] as const) {
+    const ref = next.display[k];
+    if (ref.kind === 'pinned' && !photos.some(p=>p.id===ref.id && p.displayTag===ref.tag))
+      next.display[k] = { kind:'sketch', tide:k==='left'?'high':'low' };
+  }
+  return sameSoijak(next,memory) ? memory : next;
+}
+function identity(p: PhotoRecord): string {
+  return JSON.stringify([p.id,p.displayTag,p.seq,p.vp,p.slot,p.clock,p.t,p.level,p.poseVersion,p.blob.size,p.blob.type]);
+}
+export function planPhotoWrite(input: PhotoWriteInput, photos: readonly PhotoRecord[], ijak: IjakMemory, soijak: SoijakMemory,
+  writable = true): PhotoPlan {
+  const sameSlot = input.slot === 'free' ? [] : photos.filter(p=>p.vp===input.vp && p.slot===input.slot);
+  const removal = [...sameSlot];
+  let mode: PhotoPlan['mode'] = removal.length ? 'replace':'add';
+  let blockedReason: PhotoPlan['blockedReason'];
+  if (!removal.length && photos.length >= MAX_PHOTOS) {
+    const free = photos.filter(p=>p.slot==='free').sort((a,b)=>a.seq-b.seq);
+    const count = photos.length - MAX_PHOTOS + 1;
+    if (free.length < count) { mode = 'blocked'; blockedReason='capacity'; }
+    else { mode = 'evict'; removal.push(...free.slice(0,count)); }
+  }
+  if (removal.length && !writable) { mode = 'blocked'; blockedReason='schema'; }
+  const matches = (ref: {kind:string;id?:string;tag?:string;vp?:string;slot?:string}): boolean =>
+    ref.kind==='pinned' ? removal.some(p=>p.id===ref.id && p.displayTag===ref.tag) :
+      ref.kind==='slot' ? removal.some(p=>p.vp===ref.vp && p.slot===ref.slot) : false;
+  const deps: string[] = [];
+  const affected = new Set<string>();
+  let ijakImpact = false, rack = false, cabin = false;
+  for (const k of ['left','right'] as const) {
+    if (matches(ijak.display[k])) { ijakImpact=true; deps.push(JSON.stringify(['ijak',k,ijak.display[k]])); }
+  }
+  for (const card of soijak.cards) for (const f of ['A','B'] as const) {
+    if (!matches(card[f].source)) continue;
+    affected.add(card.id);
+    deps.push(JSON.stringify([card.id,f,card[f].source]));
+    for (const k of ['rack','cabin'] as const) {
+      const display = soijak.placements[k];
+      if (display?.cardId===card.id && (display.face==='cover' ? card.cover : display.face)===f) {
+        if(k==='rack') rack=true; else cabin=true;
+        deps.push(JSON.stringify([k,card.id,f,display]));
+      }
+    }
+  }
+  return { generation: ijak.generation, mode, ...(blockedReason ? {blockedReason} : {}), remove:removal.map(p=>p.id).sort(),
+    identities:removal.map(identity).sort(), dependencies:deps.sort(), cards:affected.size, ijak:ijakImpact, rack,cabin };
+}
+function photoMutation(input: PhotoWriteInput, expected: PhotoPlan, photos: PhotoRecord[], rawIjak:unknown, rawSoijak:unknown, tag:string): StorePhotoResult {
+  const a = decodeIjak(rawIjak), b = decodeSoijak(rawSoijak,a.memory.generation);
+  const base = { photos, ijak:a.memory, soijak:b.memory, ijakWritable:a.writable, soijakWritable:b.writable };
+  const plan = planPhotoWrite(input,photos,a.memory,b.memory,a.writable&&b.writable);
+  if (!sameSoijak(plan,expected) || plan.mode==='blocked') return { ok:false,...base };
+  const seq = Math.max(0,...photos.map(p=>p.seq)) + 1;
+  if (!Number.isSafeInteger(seq)) return { ok:false,...base };
+  const photo: PhotoRecord = { ...input, id:'p'+seq, seq, displayTag:tag };
+  const newPhotos = photos.filter(p=>!plan.remove.includes(p.id));
+  newPhotos.push(photo);
+  if (newPhotos.length>MAX_PHOTOS) return { ok:false,...base };
+  const nextIjak = plan.remove.length ? normalizeIjakPhotos(a.memory,newPhotos) : a.memory;
+  const nextSoijak = plan.remove.length ? normalizeSoijakPhotos(b.memory,newPhotos) : b.memory;
+  if (a.writable && !sameSoijak(nextIjak,a.memory)) nextIjak.version++;
+  if (b.writable && !sameSoijak(nextSoijak,b.memory)) nextSoijak.version++;
+  const had = input.slot!=='free' && photos.some(p=>p.vp===input.vp && p.slot==='low') && photos.some(p=>p.vp===input.vp && p.slot==='high');
+  const has = input.slot!=='free' && newPhotos.some(p=>p.vp===input.vp && p.slot==='low') && newPhotos.some(p=>p.vp===input.vp && p.slot==='high');
+  return { ok:true, ...base, photos:newPhotos, ijak: a.writable?nextIjak:a.memory, soijak:b.writable?nextSoijak:b.memory, photo,
+    replaced:plan.mode==='replace', pairCompleted:!had&&has };
+}
+function prepareSoijak(raw:unknown, rawIjak:unknown, photos:PhotoRecord[], expected:SoijakMemory, desired:SoijakMemory, pins:readonly PinCheck[], repair:boolean) {
+  const { memory,writable } = decodeSoijak(raw,decodeIjak(rawIjak).memory.generation);
+  const reject = { ok:false, memory,writable, records:[] as PhotoRecord[] };
+  if (!writable || expected.generation!==memory.generation) return reject;
+  if (repair) {
+    const next = normalizeSoijakPhotos(memory,photos);
+    if (next!==memory) next.version++;
+    return { ok:true,memory:next,writable,records:[] as PhotoRecord[] };
+  }
+  const next = mergeSoijak(memory,expected,desired);
+  const records = pins.map(pin=>matchingPin(photos.find(p=>p.id===pin.expected.id),pin));
+  if (!next || records.some(p=>!p)) return reject;
+  const actualPhotos = photos.map(p=>records.find(x=>x?.id===p.id) ?? p);
+  for (const c of next.cards) for (const f of ['A','B'] as const) {
+    const ref = c[f].source;
+    if(ref.kind==='pinned' && !actualPhotos.some(p=>p.id===ref.id && p.displayTag===ref.tag)) return reject;
+  }
+  // Delivery must also agree with the photos at commit time; a slot recapture can
+  // alter the eligible template without changing the player's card revision.
+  const oldMail = [...memory.letters,...(memory.pendingLetter?[memory.pendingLetter]:[])];
+  const newMail = [...next.letters,...(next.pendingLetter?[next.pendingLetter]:[])];
+  for (const previous of oldMail) {
+    const updated = newMail.find(x=>x.id===previous.id);
+    if (!updated) {
+      if (!previous.read || memory.pendingLetter?.id===previous.id) return reject;
+    } else if (updated.cardId!==previous.cardId || updated.revision!==previous.revision || updated.template!==previous.template ||
+      updated.bookmark!==previous.bookmark || (previous.read&&!updated.read) || (previous.introSeen&&!updated.introSeen)) return reject;
+  }
+  for (const card of next.cards) {
+    const before=memory.cards.find(c=>c.id===card.id);
+    if (card.answeredRevision!==(before?.answeredRevision??null)) {
+      const letter=newMail.find(l=>l.cardId===card.id && l.revision===card.revision && !oldMail.some(x=>x.id===l.id));
+      if (!letter || card.answeredRevision!==card.revision) return reject;
+    }
+  }
+  for (const l of newMail) if (!oldMail.some(x=>x.id===l.id)) {
+    const c=next.cards.find(x=>x.id===l.cardId && x.revision===l.revision);
+    if (!c || c.answeredRevision!==c.revision || memory.reply?.phase!=='away' ||
+      memory.reply.cardId!==c.id || memory.reply.revision!==c.revision ||
+      next.reply?.phase!=='delivered' || next.reply.cardId!==c.id || next.reply.revision!==c.revision ||
+      l.bookmark!==c.bookmark || l.template!==letterTemplate(c,actualPhotos)) return reject;
+  }
+  return { ok:true,memory:next,writable,records:records.filter((x):x is PhotoRecord=>x!==null) };
 }
 
 /** 저장소가 메모리로만 돌 때 한 번 알리는 안내 */
@@ -75,9 +225,10 @@ export class MemoryStore implements JournalStore {
   private photos = new Map<string, PhotoRecord>();
   private quiz: QuizAnswer | null = null;
   private ijak: unknown;
+  private soijak: unknown;
 
   async load(): Promise<Saved> {
-    return { stamps: [...this.stamps.values()], photos: [...this.photos.values()], quiz: this.quiz, ijak: this.ijak ? structuredClone(this.ijak) : undefined };
+    return { stamps: [...this.stamps.values()], photos: [...this.photos.values()], quiz: this.quiz, ijak: this.ijak ? structuredClone(this.ijak) : undefined, soijak: this.soijak ? structuredClone(this.soijak) : undefined };
   }
   async putStamp(s: Stamp, generation?: number): Promise<void> {
     checkGeneration(this.ijak, generation);
@@ -105,12 +256,33 @@ export class MemoryStore implements JournalStore {
     this.ijak = cloneIjak(next);
     return { ok: true, memory: next, writable };
   }
+  async saveSoijak(expected: SoijakMemory, desired: SoijakMemory, pins: readonly PinCheck[], repair = false): Promise<StoreSoijakResult> {
+    const result = prepareSoijak(this.soijak,this.ijak,[...this.photos.values()],expected,desired,pins,repair);
+    if (result.ok) {
+      const photos = new Map(this.photos);
+      for (const p of result.records) photos.set(p.id,p);
+      this.photos = photos;
+      this.soijak = cloneSoijak(result.memory);
+    }
+    return result;
+  }
+  async writePhotoAtomic(input: PhotoWriteInput, plan: PhotoPlan, tag: string): Promise<StorePhotoResult> {
+    const result = photoMutation(input,plan,[...this.photos.values()],this.ijak,this.soijak,tag);
+    if (result.ok) {
+      const photos = new Map(result.photos.map(p=>[p.id,p]));
+      if (result.ijakWritable && !sameSoijak(decodeIjak(this.ijak).memory,result.ijak)) this.ijak = cloneIjak(result.ijak);
+      if (result.soijakWritable && !sameSoijak(decodeSoijak(this.soijak,result.ijak.generation).memory,result.soijak)) this.soijak = cloneSoijak(result.soijak);
+      this.photos = photos;
+    }
+    return result;
+  }
   async clear(): Promise<IjakMemory> {
     this.stamps.clear();
     this.photos.clear();
     this.quiz = null;
     const next = clearedIjak(decodeIjak(this.ijak).memory);
     this.ijak = cloneIjak(next);
+    this.soijak = emptySoijak(next.generation);
     return next;
   }
 }
@@ -196,13 +368,14 @@ class IdbStore implements JournalStore {
 
   async load(): Promise<Saved> {
     const tx = this.db.transaction([S_STAMPS, S_PHOTOS, S_META], 'readonly');
-    const [stamps, photos, quiz, ijak] = await Promise.all([
+    const [stamps, photos, quiz, ijak, soijak] = await Promise.all([
       asPromise(tx.objectStore(S_STAMPS).getAll() as IDBRequest<Stamp[]>),
       asPromise(tx.objectStore(S_PHOTOS).getAll() as IDBRequest<PhotoRecord[]>),
       asPromise(tx.objectStore(S_META).get('quiz') as IDBRequest<{ key: string; ok: boolean; pick: string } | undefined>),
       asPromise(tx.objectStore(S_META).get(IJAK_MEMORY_KEY)),
+      asPromise(tx.objectStore(S_META).get(SOIJAK_MEMORY_KEY)),
     ]);
-    return { stamps, photos, quiz: quiz ? { ok: quiz.ok, pick: quiz.pick } : null, ijak };
+    return { stamps, photos, quiz: quiz ? { ok: quiz.ok, pick: quiz.pick } : null, ijak, soijak };
   }
   putStamp(s: Stamp, generation?: number): Promise<void> {
     return this.write(S_STAMPS, (st) => void st.put(s), generation);
@@ -240,6 +413,46 @@ class IdbStore implements JournalStore {
     } catch (e) {
       try { tx.abort(); } catch { /* 이미 종료 */ }
       await done.catch(() => {});
+      throw e;
+    }
+  }
+  async saveSoijak(expected: SoijakMemory, desired: SoijakMemory, pins: readonly PinCheck[], repair = false): Promise<StoreSoijakResult> {
+    const tx = this.db.transaction([S_META,S_PHOTOS],'readwrite'), done = txDone(tx);
+    const meta = tx.objectStore(S_META), photos = tx.objectStore(S_PHOTOS);
+    try {
+      const [raw, rawIjak, all] = await Promise.all([asPromise(meta.get(SOIJAK_MEMORY_KEY)),asPromise(meta.get(IJAK_MEMORY_KEY)),
+        asPromise(photos.getAll() as IDBRequest<PhotoRecord[]>)]);
+      const result = prepareSoijak(raw,rawIjak,all,expected,desired,pins,repair);
+      if (result.ok) {
+        for (const p of result.records) photos.put(p);
+        if (!sameSoijak(decodeSoijak(raw,decodeIjak(rawIjak).memory.generation).memory,result.memory)) meta.put(result.memory);
+      }
+      await done;
+      return result;
+    } catch(e) {
+      try { tx.abort(); } catch { /* already inactive */ }
+      await done.catch(()=>{});
+      throw e;
+    }
+  }
+  async writePhotoAtomic(input: PhotoWriteInput, plan: PhotoPlan, tag: string): Promise<StorePhotoResult> {
+    const tx = this.db.transaction([S_META,S_PHOTOS],'readwrite'), done = txDone(tx);
+    const meta = tx.objectStore(S_META), photos = tx.objectStore(S_PHOTOS);
+    try {
+      const [rawIjak, rawSoijak, all] = await Promise.all([asPromise(meta.get(IJAK_MEMORY_KEY)),asPromise(meta.get(SOIJAK_MEMORY_KEY)),
+        asPromise(photos.getAll() as IDBRequest<PhotoRecord[]>)]);
+      const result = photoMutation(input,plan,all,rawIjak,rawSoijak,tag);
+      if (result.ok && result.photo) {
+        for (const id of plan.remove) photos.delete(id);
+        photos.put(result.photo);
+        if (result.ijakWritable && !sameSoijak(decodeIjak(rawIjak).memory,result.ijak)) meta.put({ key:IJAK_MEMORY_KEY,...result.ijak });
+        if (result.soijakWritable && !sameSoijak(decodeSoijak(rawSoijak,result.ijak.generation).memory,result.soijak)) meta.put(result.soijak);
+      }
+      await done;
+      return result;
+    } catch(e) {
+      try { tx.abort(); } catch { /* already inactive */ }
+      await done.catch(()=>{});
       throw e;
     }
   }

@@ -146,10 +146,12 @@ describe('항해록: 저장이 안 되는 환경', () => {
     expect(j.count()).toBe(2);
   });
 
-  it('쓰다가 저장이 실패해도 놀이는 계속되고 안내는 한 번', async () => {
+  it('저장 도중 실패하면 이전 사진을 보존하고 다시 시도할 수 있다', async () => {
     class Broken extends MemoryStore {
-      override async putPhoto(): Promise<void> {
-        throw new Error('quota');
+      broken = false;
+      override async writePhotoAtomic(...args: Parameters<MemoryStore['writePhotoAtomic']>): ReturnType<MemoryStore['writePhotoAtomic']> {
+        if (this.broken) throw new Error('quota');
+        return super.writePhotoAtomic(...args);
       }
     }
     const store = new Broken();
@@ -157,13 +159,17 @@ describe('항해록: 저장이 안 되는 환경', () => {
     const notes: string[] = [];
     const j = new Journal(Object.assign(store, { kind: 'idb' as never }), new StampBook(), (m) => notes.push(m));
     await j.init();
-    const a = await j.addPhoto(photo('free'));
-    const b = await j.addPhoto(photo('free'));
-    await new Promise((r) => setTimeout(r, 0));
-    expect(a.status).toBe('added');
-    expect(b.status).toBe('added');
-    expect(j.count()).toBe(2);
-    expect(notes).toEqual([MEMORY_NOTICE]);
+    await j.addPhoto(photo('low'));
+    const original = j.pair('buoy').low;
+    store.broken = true;
+    const a = await j.addPhoto(photo('low'));
+    expect(a.status).toBe('cancelled');
+    expect(j.pair('buoy').low).toBe(original);
+    expect(j.count()).toBe(1);
+    expect(notes.at(-1)).toContain('이전 사진은 그대로');
+    store.broken = false;
+    expect((await j.addPhoto(photo('low'))).status).toBe('added');
+    expect(j.pair('buoy').low).not.toBe(original);
   });
 
   it('IndexedDB 열기가 던져도 메모리 저장소를 돌려준다', async () => {
@@ -189,16 +195,16 @@ describe('data URL 바꾸기', () => {
 });
 
 describe('항해록: 비동기 쓰기 완료와 clearAll 직렬화', () => {
-  it('addPhoto는 저장소 쓰기(putPhoto)가 끝날 때까지 기다린다', async () => {
+  it('addPhoto는 원자적 저장소 쓰기가 끝날 때까지 기다린다', async () => {
     let finishWrite!: () => void;
     let written = false;
     class SlowStore extends MemoryStore {
-      override putPhoto(p: Parameters<MemoryStore['putPhoto']>[0]): Promise<void> {
-        return new Promise<void>((r) => {
+      override writePhotoAtomic(...args: Parameters<MemoryStore['writePhotoAtomic']>): ReturnType<MemoryStore['writePhotoAtomic']> {
+        return new Promise(r => {
           finishWrite = async () => {
-            await super.putPhoto(p);
+            const saved=await super.writePhotoAtomic(...args);
             written = true;
-            r();
+            r(saved);
           };
         });
       }
@@ -224,9 +230,9 @@ describe('항해록: 비동기 쓰기 완료와 clearAll 직렬화', () => {
         await new Promise((r) => setTimeout(r, 15));
         await super.putStamp(s);
       }
-      override async putPhoto(p: Parameters<MemoryStore['putPhoto']>[0]): Promise<void> {
+      override async writePhotoAtomic(...args: Parameters<MemoryStore['writePhotoAtomic']>): ReturnType<MemoryStore['writePhotoAtomic']> {
         await new Promise((r) => setTimeout(r, 15));
-        await super.putPhoto(p);
+        return super.writePhotoAtomic(...args);
       }
     }
     const store = new DelayedStore();

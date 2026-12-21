@@ -13,6 +13,7 @@ const UP = ['KeyW', 'ArrowUp'];
 const DOWN = ['KeyS', 'ArrowDown'];
 const RIGHT = ['KeyD', 'ArrowRight'];
 const LEFT = ['KeyA', 'ArrowLeft'];
+const DIRECTIONS = [...UP,...DOWN,...LEFT,...RIGHT];
 const RUN = ['ShiftLeft', 'ShiftRight'];
 
 const clamp1 = (v: number) => Math.max(-1, Math.min(1, v));
@@ -84,6 +85,8 @@ export interface LeverHooks {
 
 export class PlayInput {
   readonly keys = new Set<string>();
+  private heldDirections = new Set<string>();
+  private quarantined = new Set<string>();
   private stick: Axes = { x: 0, y: 0 };
   /** 화면 끌기로 돌린 둘러보기 각도(라디안)와 위아래 각도 */
   camYaw = 0;
@@ -198,6 +201,12 @@ export class PlayInput {
     }
   }
 
+  /** Island modal input must await a fresh press, not keyboard auto-repeat. */
+  quarantineMovement():void {
+    for(const key of this.heldDirections)this.quarantined.add(key);
+    this.releaseAll();
+  }
+
   /** 눌려 있던 키, 조이스틱, 끌기를 모두 놓는다. 켜 둔 달리기는 그대로 기억한다. */
   releaseAll(): void {
     this.releaseRunPointer();
@@ -225,10 +234,17 @@ export class PlayInput {
 
   private wireKeys(): void {
     const signal = this.ac.signal;
+    // Capture physical presses even when a dialog consumes the subsequent bubbling event.
+    addEventListener('keydown',e=>{
+      if(!DIRECTIONS.includes(e.code))return;
+      if(!e.repeat)this.quarantined.delete(e.code);
+      this.heldDirections.add(e.code);
+    },{capture:true,signal});
     addEventListener(
       'keydown',
       (e) => {
-        if (e.isComposing || (e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))) return;
+        if(DIRECTIONS.includes(e.code)&&this.quarantined.has(e.code))return;
+        if (e.defaultPrevented || e.isComposing || (e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])'))) return;
         if (e.code === 'Escape') {
           this.handlers.escape?.();
           return;
@@ -283,7 +299,7 @@ export class PlayInput {
       },
       { signal },
     );
-    addEventListener('keyup', (e) => this.keys.delete(e.code), { signal });
+    addEventListener('keyup', (e) => {this.keys.delete(e.code);this.heldDirections.delete(e.code);this.quarantined.delete(e.code);}, { capture:true,signal });
     addEventListener('blur', () => this.releaseAll(), { signal });
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {

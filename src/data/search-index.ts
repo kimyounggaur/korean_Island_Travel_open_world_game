@@ -9,6 +9,7 @@ import type { ObsSpot } from '../photo/flow';
 import type { PortalFile } from './island-portal';
 import type { MapPier } from '../ui/sea-map';
 import { NEIGHBOR_TOPICS, type NeighborItem } from './neighbors';
+import { SOIJAK_FEATURES, soijakCardAliases, soijakSpotAliases } from './soijak-content';
 
 export type SearchKind = 'rollbook' | 'island' | 'neighbor' | 'card' | 'journal' | 'observation' | 'pier';
 export interface SearchEntry {
@@ -72,8 +73,10 @@ export function buildSearchIndex(
   for (const id of CARD_IDS) {
     const f = FACTS[id], d = islands.islands[id], g = GRADE[f.grade];
     const notes = f.notes.flatMap(n => n === 'protect' ? [NOTES.protect] : n === 'tide' ? [tideNote(id)] : [...NOTES.coast,NOTES.coastFast]);
-    const description = `섬 카드 · ${g.name}`;
-    out.push({kind:'card',id,title:f.name,description,text:[f.name,description,g.text,...f.keywords,...notes,...(d?.intro ?? []), ...(d?.sights.map(x => x.name) ?? [])].join(' ')});
+    const newActivity = id === 'soijak' && SOIJAK_FEATURES.remaster;
+    const description = newActivity ? `섬 카드 · ${g.name} · 섬에서 할 일` : `섬 카드 · ${g.name}`;
+    const title = newActivity ? `${f.name} · 민서의 화실` : f.name;
+    out.push({kind:'card',id,title,description,text:[title,description,g.text,...f.keywords,...(id === 'soijak' ? soijakCardAliases(SOIJAK_FEATURES) : []),...notes,...(d?.intro ?? []), ...(d?.sights.map(x => x.name) ?? [])].join(' ')});
   }
   const knownPiers = new Set<string>();
   for (const p of piers) {
@@ -83,7 +86,12 @@ export function buildSearchIndex(
     const text = [p.name, aliases[p.id], '선착장 부두 잔교 접안 계류 승하선 사다리 물때 해도'].filter(Boolean).join(' ');
     out.push({kind:'pier',id:p.id,title:p.name,description:'선착장 · 현재 바다의 해도',text,hasPoint:true});
   }
-  for (const s of spots) out.push({kind:'observation',id:s.id,title:s.name,description:'관측 사진 지점 · 현재 바다',text:[s.name,'관측 사진 물때 사진기'].join(' ')});
+  for (const s of spots) {
+    // 두 장소의 공개 학습 명칭만 검색 제목에 보완한다. 일반 제목 순위 규칙은 바꾸지 않는다.
+    const hint = SOIJAK_FEATURES.remaster ? s.id === 'soijak-lookout' ? '두 물때' : s.id === 'buoy-keunpulan' ? '두 시선' : '' : '';
+    const title = hint ? `${s.name} · ${hint}` : s.name;
+    out.push({kind:'observation',id:s.id,title,description:'관측 사진 지점 · 현재 바다',text:[title,'관측 사진 물때 사진기',...soijakSpotAliases(s.id, SOIJAK_FEATURES)].join(' ')});
+  }
   if (journal) {
     for (const stamp of journal.stamps.all()) out.push(stampEntry(stamp));
     for (const vp of journal.pairedIds) {

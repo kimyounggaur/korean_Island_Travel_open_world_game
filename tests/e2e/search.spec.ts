@@ -103,3 +103,36 @@ test('기기에 저장한 도장과 사진은 다시 열어도 검색되고 항�
   await result.click();
   await expect(page.locator('#journal')).toHaveClass(/open/);
 });
+
+test('소이작 창작 안내의 검색 결과를 골라 기존 섬 카드와 관측점, 롤북으로 이동한다', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', '실제 결과 연결은 같은 공개 자료이므로 한 환경에서 실행');
+  await page.goto('/');
+  await openSearch(page, '#stSearch');
+  await input(page).fill('우체통');
+  await page.locator('#searchResults button[data-kind="rollbook"][data-id="soijak-mail"]').click();
+  const last = page.locator('#rbContent article').filter({ has: page.locator('img[data-filename="soijak-mail.webp"]') });
+  await expect(last).toBeFocused();
+  await expect(last).toBeInViewport({ ratio: .01 });
+  await page.locator('#rbClose').click();
+  await page.waitForFunction(() => (window.__iiv as Probe | undefined)?.ready === true);
+  await page.locator('#go').click();
+  for (const query of ['민서', '화실']) {
+    await openSearch(page, '#bSearch');
+    await input(page).fill(query);
+    await page.locator('#searchResults button[data-kind="card"][data-id="soijak"]').click();
+    await expect(page.locator('#islandCard')).toHaveClass(/open/);
+    await expect(page.locator('#cardBody')).toContainText('섬에서 할 일');
+    await expect(page.locator('#cardBody')).toContainText('게임 속 창작 활동');
+    await expect(page.locator('#cardBody')).toContainText('그림대 전시');
+    await page.locator('#islandCard [data-close]').click();
+  }
+  for (const [query, id, title] of [['두 물때', 'soijak-lookout', '풀등전망대'], ['두 시선', 'buoy-keunpulan', '큰풀안']]) {
+    await openSearch(page, '#bSearch');
+    await input(page).fill(query);
+    await page.locator(`#searchResults button[data-kind="observation"][data-id="${id}"]`).click();
+    await expect(page.locator('#seaMap')).toHaveClass(/open/);
+    await expect(page.locator('#mapTabSea')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#mapInfo h3')).toContainText(title);
+    await page.locator('#seaMap [data-close]').click();
+  }
+});

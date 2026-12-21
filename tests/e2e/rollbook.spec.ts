@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-// 그림 롤북: 출항 전/후, 10개 목차·30장 그림, 찾기, 키보드·터치 화면, 읽는 동안 놀이 잠금.
+// 그림 롤북: 출항 전/후, 11개 목차·34장 그림, 찾기, 키보드·터치 화면, 읽는 동안 놀이 잠금.
 type RollbookProbe = {
   ready: boolean;
   clock: { t: number };
@@ -44,7 +44,7 @@ test('출항 전에도 롤북을 열어 읽고, 목차·이전/다음·검색을
   await page.goto('/');
   await expect(page.locator('#start')).toBeVisible();
   await openBook(page, '#stRollbook');
-  await expect(chapters(page)).toHaveCount(10);
+  await expect(chapters(page)).toHaveCount(11);
   await expect(chapters(page).nth(0)).toHaveAttribute('aria-current', 'true');
   await expect(illustrations(page)).toHaveCount(3);
   await expect(page.locator('#rbPrev')).toBeDisabled();
@@ -68,6 +68,10 @@ test('출항 전에도 롤북을 열어 읽고, 목차·이전/다음·검색을
   await expect(chapters(page).nth(0)).toHaveAttribute('aria-current', 'true');
   await chapters(page).nth(9).click();
   await expect(chapters(page).nth(9)).toHaveAttribute('aria-current', 'true');
+  await expect(page.locator('#rbNext')).toBeEnabled();
+  await page.locator('#rbNext').click();
+  await expect(chapters(page).nth(10)).toHaveAttribute('aria-current', 'true');
+  await expect(illustrations(page)).toHaveCount(4);
   await expect(page.locator('#rbNext')).toBeDisabled();
 
   const search = page.locator('#rbSearch');
@@ -77,6 +81,10 @@ test('출항 전에도 롤북을 열어 읽고, 목차·이전/다음·검색을
     ['저어새', 'gimpo-observe.webp'],
     ['백마도', 'gimpo-observe.webp'],
     ['형제섬', 'gimpo-journal.webp'],
+    ['흰 종이', 'soijak-yard.webp'],
+    ['같은 자리의 두 물때', 'soijak-tides.webp'],
+    ['두 시선', 'soijak-views.webp'],
+    ['우체통', 'soijak-mail.webp'],
   ]) {
     await search.fill(query);
     await expect(page.locator(`#rbContent img[data-filename="${filename}"]`)).toBeVisible();
@@ -89,7 +97,9 @@ test('출항 전에도 롤북을 열어 읽고, 목차·이전/다음·검색을
   await expect(page.locator('#rbContent')).toContainText('검색 결과가 없습니다.');
   await expect(illustrations(page)).toHaveCount(0);
   await search.fill('');
-  await expect(illustrations(page)).toHaveCount(3);
+  await expect(illustrations(page)).toHaveCount(4);
+  await page.locator('#rbContent img[data-filename="soijak-mail.webp"]').scrollIntoViewIfNeeded();
+  await expect(page.locator('#rbContent img[data-filename="soijak-mail.webp"]')).toBeInViewport({ ratio: 0.05 });
 
   await expectInViewport(dialog(page), page);
   await expectInViewport(page.locator('#rbClose'), page);
@@ -177,16 +187,16 @@ test('출항 전후 통합 검색에서 김포 롤북의 해당 카드로 이동
   await expect.poll(time).toBeGreaterThan(before);
 });
 
-test('10개 장의 설명 그림 30개가 서로 다르고 대체 설명과 실제 화소를 가진다', async ({ page }, info) => {
+test('11개 장의 설명 그림 34개가 서로 다르고 대체 설명과 실제 화소를 가진다', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', '같은 이미지 묶음은 한 번만 전수 검사');
   test.setTimeout(120_000);
   await page.goto('/');
   await openBook(page, '#stRollbook');
   const images = new Set<string>();
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 11; i++) {
     await chapters(page).nth(i).click();
     await expect(chapters(page).nth(i)).toHaveAttribute('aria-current', 'true');
-    await expect(illustrations(page)).toHaveCount(3);
+    await expect(illustrations(page)).toHaveCount(i === 10 ? 4 : 3);
     for (const image of await illustrations(page).all()) {
       await image.scrollIntoViewIfNeeded();
       await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0 && img.naturalHeight > 0)).toBe(true);
@@ -206,7 +216,7 @@ test('10개 장의 설명 그림 30개가 서로 다르고 대체 설명과 실�
       images.add(details.filename);
     }
   }
-  expect(images.size).toBe(30);
+  expect(images.size).toBe(34);
 });
 
 test('WebGL을 사용할 수 없어도 출항 전 그림 롤북은 열린다', async ({ page }, info) => {
