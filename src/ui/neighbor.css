@@ -125,3 +125,11 @@ html[data-big="1"] #journal .neighbor-card .neighbor-question { font-size:calc(1
 html[data-big="1"] #journal .neighbor-card .neighbor-copy p { font-size:calc(16px * var(--rt,1)) }
 html[data-big="1"] #journal .neighbor-card .neighbor-sources li,
 html[data-big="1"] #journal .neighbor-card .neighbor-notice { font-size:calc(13px * var(--rt,1)) }
+
+/* Separate virtual practice entry; no claim about geographical access. */
+.neighbor-card .neighbor-training {
+  display:block;width:100%;min-height:48px;margin-top:10px;
+  border:1px solid #475268;border-radius:7px;padding:9px 12px;
+  background:#405c75;color:#fff9ef;font-size:calc(15px * var(--rt,1));font-weight:650;
+}
+.neighbor-card .neighbor-training:disabled { opacity:.65; }

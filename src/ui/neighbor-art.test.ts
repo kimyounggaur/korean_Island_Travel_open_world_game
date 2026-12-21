@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { neighbors } from '../data/neighbors';
 import { neighborArt, neighborArtLabels } from './neighbor-art';
 import { neighborCardMarkup } from './neighbor-card';
+import { canEnterGimpoTraining, enableGimpoTraining } from '../gimpo/entry';
 import { NEIGHBOR_CARD_T as T } from './texts';
 
 const css = readFileSync('src/ui/neighbor.css', 'utf8');
@@ -86,6 +87,20 @@ describe('김포 관찰 카드 원고', () => {
       expect(markup).toContain('role="status"');
       expect(markup).not.toMatch(/<a\s|data-visit|data-travel|[\d]{4}-\d{1,2}-\d{1,2}/);
     }
+  });
+
+  it('G-4 후보 두 섬의 별도 가상 연습만 노출하고 실제 입도나 지도 데이터를 약속하지 않는다', () => {
+    for (const item of neighbors) {
+      const allowed = item.id === 'gp-buraedo' || item.id === 'gp-baengmado';
+      const markup = neighborCardMarkup(item);
+      expect(canEnterGimpoTraining(item.id, true)).toBe(allowed);
+      expect(canEnterGimpoTraining(item.id, false)).toBe(false);
+      expect(markup.includes('neighbor-training')).toBe(allowed && enableGimpoTraining);
+      expect(markup).toContain(allowed && enableGimpoTraining ? T.trainingNotice : T.observeOnly);
+      expect(item.at).toBeNull();
+      expect(item.action).toBe('observe');
+    }
+    expect(canEnterGimpoTraining('not-an-island', true)).toBe(false);
   });
 
   it('해도 카드에서는 기존 닫기와 정보 더 보기 단추를 사용한다', () => {

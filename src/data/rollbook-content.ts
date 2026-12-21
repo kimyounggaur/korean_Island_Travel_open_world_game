@@ -5,6 +5,7 @@
  * 실측 지도·관광지 실제 사진·현실의 조위 예측으로 쓰지 않는다.
  */
 import { enableGimpoObservation } from './neighbors';
+import { enableGimpoTraining } from '../gimpo/entry';
 import { SOIJAK_FEATURES, type SoijakFeatures } from './soijak-content';
 
 export interface RollbookCard {
@@ -413,7 +414,7 @@ export function rollbookSections(gimpo: boolean, features: SoijakFeatures, deokj
         id: 'gimpo-observe',
         title: '기록을 겹쳐 발견하기',
         caption: '다리 아래 물길, 저어새, 두 이름, 상상한 쉼터',
-        body: '부래도의 다리 계획 아래 물길, 유도의 과거 조사 기록에 나온 저어새, 형제섬으로도 불리는 김포 독도의 이름, 백마도의 상상한 쉼터를 살펴보세요. [기록 겹쳐 보기]로 단서와 답을 보고 [처음 그림 보기]로 돌아갈 수 있습니다. [자료 보기]에서는 자료의 범위와 시점을 확인합니다. 관찰하는 동안 게임 시간은 멈추고, 빠져나오면 이어집니다.',
+        body: '부래도의 다리 계획 아래 물길, 유도의 과거 조사 기록에 나온 저어새, 형제섬으로도 불리는 김포 독도의 이름, 백마도의 상상한 쉼터를 살펴보세요. [기록 겹쳐 보기]로 단서와 답을 보고 [처음 그림 보기]로 돌아갈 수 있습니다. [자료 보기]에서는 자료의 범위와 시점을 확인합니다. 관찰하는 동안 게임 시간은 멈추고, 빠져나오면 이어집니다.' + (enableGimpoTraining ? ' 부래도·백마도 카드의 [가상 3D 항해 연습]에서는 게임용 모형 권역의 배를 조종하고 정박·하선·산책·재승선을 연습할 수 있어요. 실제 지형이나 항로가 아니며, 유도·김포 독도는 관찰 전용입니다.' : ''),
         image: 'gimpo-observe.webp',
         alt: '부래도 다리 계획, 유도 저어새, 백마도 상상 쉼터를 나란히 보여 주는 그림',
       },
