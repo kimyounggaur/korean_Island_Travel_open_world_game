@@ -117,3 +117,7 @@ node --import tsx scripts/ijak-models.ts ijak_bicycle
 ```
 
 생성 결과 SHA-256은 `916f140b2283592a3451e0d63e5ec762b16a5b2384cb2d41907bc00526b1350a`다. 게임에서는 로드된 모델의 거리 단계 하나만 표시한다. 이 모델은 대이작도 전용 별도 로더를 쓰므로 공통 항구 모델 매니페스트에 넣지 않는다. 고정밀 직립·주차 모델, Blender 원본, 투명 PNG와 설계서는 [A008 제작 키트](https://chatgpt.com/library?file_id=libfile_fde3_f-c58ba6d9095481919cc60ee20f466212_92460b995f488191a76771d45bb40546&account_id=personal)에 보관한다.
+
+## A009 대이작도 마당 목재 벤치
+
+`public/models/village_bench.glb`를 `node scripts/village-bench.mjs`로 재생성한다. 세 LOD를 정점색과 단일 재질로 묶는다. 배치 원점은 바닥 중앙이고 벤치 앞쪽은 +Z다. 마당에서만 지면을 읽고 아래쪽 다리를 변형한다. 좌판과 등판은 수평을 유지한다. 파일 수신에 실패하면 접지를 보정한 기존 마당 벤치를 표시한다.

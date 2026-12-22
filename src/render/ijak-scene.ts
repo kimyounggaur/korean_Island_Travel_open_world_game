@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { fitBench } from './ijak-bench';
 import { makeGameBicycle } from './ijak-bicycle.mjs';
 import type { IjakLayout, IjakPoint, IjakZone } from '../ijak/layout';
 import type { ShelterSpec } from '../world/harbor-plan';
@@ -182,7 +183,20 @@ export function buildIjakAccent(id:IjakAccentId,detail:number,mat:THREE.Material
   }
   const mesh=s.finish(mat);mesh.name='LOD'+detail;return mesh;
 }
-interface AccentInstance {id:IjakAccentId;root:THREE.Group;fallback:THREE.Object3D;loaded?:THREE.Object3D;detail:number; }
+type VillageAccentId = IjakAccentId | 'village_bench';
+interface AccentInstance {
+  id: VillageAccentId;
+  root: THREE.Group;
+  fallback: THREE.Object3D;
+  loaded?: THREE.Object3D;
+  detail: number;
+  fit?: (geometry: THREE.BufferGeometry) => void;
+}
+
+function accentLevel(id: VillageAccentId, distance: number): number {
+  const [near, middle] = id === 'village_bench' ? [22, 65] : [35, 100];
+  return distance < near ? 0 : distance < middle ? 1 : 2;
+}
 
 function rocks(s:Sculpt, ground:Ground, group:THREE.Group, seed:number):void {
   const rnd=seeded(seed);
@@ -333,7 +347,7 @@ export class IjakScene {
   private readonly bicycleMaterial = new THREE.MeshStandardMaterial({name:'A008_VertexColor_Matte',vertexColors:true,roughness:.78,metalness:0,side:THREE.DoubleSide});
   private readonly chunks:Chunk[]=[];
   private readonly accents:AccentInstance[]=[];
-  private readonly requests=new Map<IjakAccentId,Promise<THREE.Object3D|null>>();
+  private readonly requests=new Map<VillageAccentId,Promise<THREE.Object3D|null>>();
   private readonly accentCamera = new THREE.Vector3();
   private readonly abort=new AbortController();
   private readonly exhibit:ExhibitSlot[]=[];
@@ -429,7 +443,30 @@ export class IjakScene {
     const fallback=buildIjakAccent(id,0,id==='ijak_bicycle'?this.bicycleMaterial:this.base);root.add(fallback);
     this.accents.push({id,root,fallback,detail:-1});
   }
-  private requestAccent(id:IjakAccentId):Promise<THREE.Object3D|null> {
+  private addPlazaBench(group: THREE.Group, x: number, y: number, z: number): void {
+    const root = new THREE.Group();
+    root.name = 'accent-village_bench';
+    root.position.set(x, y, z);
+    group.add(root);
+    root.updateWorldMatrix(true, false);
+    const sample = vec(0, 0, 0);
+    const groundY = root.getWorldPosition(vec(0, 0, 0)).y;
+    const height = (dx: number, dz: number) => {
+      sample.set(dx, 0, dz).applyMatrix4(root.matrixWorld);
+      const offset = this.ground(sample.x, sample.z) - groundY;
+      return Number.isFinite(offset) ? THREE.MathUtils.clamp(offset, -.13, .13) : 0;
+    };
+    const fit = (geometry: THREE.BufferGeometry) => fitBench(geometry, height);
+    const sculpt = new Sculpt();
+    bench(sculpt, 0, -.005, 0);
+    const fallback = sculpt.finish(this.base);
+    fallback.name = 'village-bench-fallback';
+    fit(fallback.geometry);
+    root.add(fallback);
+    this.accents.push({id: 'village_bench', root, fallback, detail: -1, fit});
+  }
+
+  private requestAccent(id:VillageAccentId):Promise<THREE.Object3D|null> {
     const previous=this.requests.get(id);if(previous)return previous;
     const load=async()=>{
       try {
@@ -439,7 +476,10 @@ export class IjakScene {
         const levels=[0,1,2].map(i=>model.getObjectByName('LOD'+i));
         const resources=new Set<{dispose():void}>();
         model.traverse(o=>{if(o instanceof THREE.Mesh){resources.add(o.geometry);for(const m of Array.isArray(o.material)?o.material:[o.material])resources.add(m);o.castShadow=false;o.receiveShadow=true;}});
-        if(this.dead||levels.some(l=>!l)){for(const r of resources)r.dispose();return null;}
+        const invalidBench = id === 'village_bench' && levels.some(level =>
+          !(level instanceof THREE.Mesh) || !level.geometry.hasAttribute('position') ||
+          !level.geometry.hasAttribute('normal') || !level.geometry.hasAttribute('color'));
+        if(this.dead||levels.some(l=>!l)||invalidBench){for(const r of resources)r.dispose();return null;}
         for(const r of resources)this.disposables.add(r);
         return model;
       }catch{return null;}
@@ -452,19 +492,32 @@ export class IjakScene {
     this.accentCamera.copy(camera);
     for(const accent of this.accents){
       const distance=accent.root.getWorldPosition(vec(0,0,0)).distanceTo(camera);
+      if (accent.id === 'village_bench') {
+        accent.root.visible = distance < 140;
+        if (!accent.root.visible) continue;
+      }
       if(!accent.loaded&&distance<100&&!this.requests.has(accent.id)){
         void this.requestAccent(accent.id).then(model=>{
           if(!model||this.dead)return;
           for(const a of this.accents)if(a.id===accent.id){
-            a.loaded=model.clone(true);a.root.add(a.loaded);a.fallback.visible=false;
+            const loaded = model.clone(true);
+            const fit = a.fit;
+            if (fit) loaded.traverse(node => {
+              if (!(node instanceof THREE.Mesh)) return;
+              node.geometry = node.geometry.clone();
+              fit(node.geometry);
+            });
+            a.loaded = loaded;
+            a.root.add(loaded);
+            a.fallback.visible = false;
             const d=a.root.getWorldPosition(vec(0,0,0)).distanceTo(this.accentCamera);
-            a.detail=d<35?0:d<100?1:2;
+            a.detail=accentLevel(a.id,d);
             for(let i=0;i<3;i++){const node=a.loaded.getObjectByName('LOD'+i);if(node)node.visible=i===a.detail;}
           }
         });
       }
       if(accent.loaded){
-        const desired=distance<35?0:distance<100?1:2;
+        const desired=accentLevel(accent.id,distance);
         if(desired!==accent.detail){
           accent.detail=desired;for(let i=0;i<3;i++){const node=accent.loaded.getObjectByName('LOD'+i);if(node)node.visible=i===desired;}
         }
@@ -543,7 +596,6 @@ export class IjakScene {
           const x=fx[i],y=height(x,frameZ);
           if(this.features.exhibit!==false)this.makeFrame(group,s,x,y,frameZ,i);
         }
-        bench(s,side,height(side,-.3),-.3);
         if(this.features.villageAsks && this.features.exhibit!==false){
           const vase=new Sculpt(),z=frameZ+.18,x=-1.25,y=height(x,z);
           vase.put(new THREE.CylinderGeometry(.12,.18,.29,8),0xd8ddd5,x,y+.155,z);
@@ -575,6 +627,7 @@ export class IjakScene {
         s.box(.36,.07,.36,lampX,lampY+2.14,lampZ,COLOR.navy,.018);
         pot(s,-side,height(-side,-.7),-.7,52);
         this.addAccent(group,'ijak_bicycle',-side,height(-side,1.65),1.65);
+        this.addPlazaBench(group,side,height(side,-.3),-.3);
         const signY=height(0,frameZ);
         // A modest fabric canopy over the exhibition, open on all sides.
         for(const x of [-1.56,1.56]){
