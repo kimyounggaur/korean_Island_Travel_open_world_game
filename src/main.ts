@@ -2462,6 +2462,18 @@ async function init(): Promise<void> {
         return site.berths.filter(b=>b.enabled).map(({boat,side})=>({
           x:boat.x+side*site.right.x*offset,z:boat.z+side*site.right.z*offset,h:boat.h,
         }));
+      },
+      // These islands intentionally forbid beach landings. The approved
+      // pier's ladder and actual boarding alignment are the only candidates.
+      id => {
+        if (!trainingLand && !mapLand) return undefined;
+        const site = pierSites.find(p => p.id === id);
+        if (!site?.ramp) return [];
+        const offset = Math.max(0, PORT.clear + .1 - PIER.BERTH_OFFSET);
+        if (offset > PIER.ACROSS_TOL) return [];
+        return site.berths.filter(b => b.enabled).map(({boat,side}) => ({
+          x:boat.x+side*site.right.x*offset,z:boat.z+side*site.right.z*offset,h:boat.h,
+        }));
       });
     portTravel = travel;
     mapSheet.portPlan = (id) => {

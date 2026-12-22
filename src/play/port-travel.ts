@@ -80,7 +80,7 @@ export type PathBlocked = (x0: number, z0: number, x1: number, z1: number, lv: n
 /** 기존 선체 충돌과 하선 판정을 현재/미래 수위와 바다 시각으로 재사용한다. */
 export type BerthAllowed = (x: number, z: number, h: number, lv: number, lvLater: number, t?: number) => boolean;
 
-export type PortWhy = 'missed' | 'walking' | 'pushing' | 'grounded' | 'skipping' | 'here' | 'pool' | 'cut';
+export type PortWhy = 'missed' | 'walking' | 'pushing' | 'grounded' | 'skipping' | 'here' | 'pool' | 'cut' | 'berth';
 
 export type PortPlan =
   | {
@@ -555,6 +555,9 @@ export class PortTravel {
     private readonly arrivalAllowed?: BerthAllowed,
     /** A return visit can require a real deck transfer. A beach landing never counts. */
     private readonly returnPoses?: (id:string)=>readonly {x:number;z:number;h:number}[]|undefined,
+    /** Ports that permit landing only through a verified ladder. Undefined means
+     * the ordinary beach-capable search; an empty list means no approved berth. */
+    private readonly ladderPoses?: (id:string)=>readonly {x:number;z:number;h:number}[]|undefined,
   ) {
     this.grid = new SeaGrid(heightAt, limit);
   }
@@ -572,6 +575,36 @@ export class PortTravel {
       (!this.arrivalAllowed || this.arrivalAllowed(b.x, b.z, b.h, lv, lvLater, t));
   }
 
+  /** Ladder-only islands have a narrow, aligned transfer pose. Searching every
+   * 4 m cell with its heading towards the root cannot reliably find it and a
+   * 25-hour retry of that search blocks the UI. Test only approved poses,
+   * then check that the boat and each destination share navigable water. */
+  private ladderPlan(port: PortSpec, s: TripState, poses: readonly {x:number;z:number;h:number}[], fresh: boolean): PortPlan {
+    const lv = s.levelAt(s.t), lvLater = s.levelAt(s.t + PORT.laterH);
+    const dist = Math.hypot(port.end[0] - s.boat.x, port.end[1] - s.boat.z);
+    const candidates = poses.flatMap(({x,z,h}) => {
+      if (!this.arrivalAllowed || ![x,z,h].every(Number.isFinite) || !this.grid.contains(x,z) ||
+          Math.hypot(x-port.root[0],z-port.root[1]) > PORT.radius) return [];
+      const [px,pz] = closest(x,z,...port.root,...port.end);
+      const fromPier = Math.hypot(x-px,z-pz);
+      if (fromPier <= PORT.clear || fromPier > PORT.beside || this.pathBlocked?.(x,z,px,pz,lv) ||
+          !this.arrivalAllowed(x,z,h,lv,lvLater,s.t)) return [];
+      return [{x,z,h,fromPier,dist:Math.hypot(x-s.boat.x,z-s.boat.z)}];
+    });
+    // No speculative minute-by-minute full-region search. A tide refusal is
+    // truthful without an unverified future arrival time; retry at a new tide.
+    if (!candidates.length) return {ok:false,why:'berth',dist};
+    const water = this.grid.reach(lv,s.boat.x,s.boat.z,this.pathBlocked,fresh);
+    if (!water) return {ok:false,why:'pool',dist};
+    for (const pose of candidates.sort((a,b)=>a.dist-b.dist)) {
+      const cell = this.grid.startCell(lv,pose.x,pose.z,this.pathBlocked);
+      if (cell < 0 || !water.mark[cell]) continue;
+      if (pose.dist < PORT.here) return {ok:false,why:'here',dist:pose.dist};
+      return {ok:true,kind:'beside',...pose};
+    }
+    return {ok:false,why:water.count < water.okTotal * PORT.poolFrac ? 'pool' : 'cut',dist};
+  }
+
   /** fresh면 앞서 셈한 것을 쓰지 않는다([이 항구로 가기]를 누른 순간).
    *  같은 물때 모델에는 같은 levelAt 함수 참조를 넘겨 미리보기 셈을 재사용한다.
    */
@@ -586,6 +619,8 @@ export class PortTravel {
     this.observedT.set(id, s.t);
     const why = stateRefusal(s);
     if (why) return { ok: false, why, dist: Math.hypot(port.end[0] - s.boat.x, port.end[1] - s.boat.z) };
+    const ladder = this.ladderPoses?.(id);
+    if (ladder !== undefined) return this.ladderPlan(port,s,ladder,fresh);
     const lv = s.levelAt(s.t);
     const lvLater = s.levelAt(s.t + PORT.laterH);
     const start = this.grid.startCell(lv, s.boat.x, s.boat.z, this.pathBlocked);

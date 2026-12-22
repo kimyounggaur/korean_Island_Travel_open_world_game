@@ -469,3 +469,43 @@ describe('validated deck return poses',()=>{
     expect(travel.plan(A.id,disconnected)).toMatchObject({ok:true,kind:'outside'});
   });
 });
+
+describe('사다리 전용 항구의 바로가기', () => {
+  const Z: PortSpec = {id:'ladder',name:'Ladder',root:[0,0],end:[0,70]};
+  const pose = {x:3.6,z:67,h:0};
+  const boat = {x:100,z:100};
+  it('일반 격자 방향 대신 검증된 접안 방향을 쓰고 확정 시 다시 검사한다', () => {
+    const seen: number[] = [];
+    let allowed = true;
+    const travel = new PortTravel([Z],()=>-10,150,undefined,
+      (x,z,h)=>{seen.push(h);return allowed && x===pose.x && z===pose.z && h===pose.h;},
+      undefined,()=>[pose]);
+    const s=state({boat});
+    expect(travel.plan(Z.id,s)).toMatchObject({ok:true,kind:'beside',...pose,fromPier:3.6});
+    expect(seen).toEqual([0]);
+    allowed=false;
+    expect(travel.plan(Z.id,s,true)).toMatchObject({ok:false,why:'berth'});
+    expect(seen).toEqual([0,0]);
+  });
+  it('하선 불가 시 후보당 한 번만 검사하고 미래의 전역 탐색을 하지 않는다', () => {
+    let calls=0, levels=0, heights=0;
+    const travel=new PortTravel([Z],()=>{heights++;return -10;},150,undefined,()=>{calls++;return false;},undefined,()=>[pose]);
+    const s=state({boat,levelAt:()=>{levels++;return 0;}});
+    expect(travel.plan(Z.id,s)).toMatchObject({ok:false,why:'berth'});
+    expect(calls).toBe(1);
+    expect(levels).toBeLessThan(10);
+    expect(heights).toBe(0);
+    expect(travel.plan(Z.id,{...s,mode:'walk'})).toMatchObject({ok:false,why:'walking'});
+    expect(calls).toBe(1);
+  });
+  it('검증된 접안 자세라도 막힌 물길은 건너지 않는다', () => {
+    const travel=new PortTravel([Z],(x)=>x>=40&&x<=60?5:-10,150,undefined,()=>true,undefined,()=>[pose]);
+    expect(travel.plan(Z.id,state({boat}))).toMatchObject({ok:false,why:'pool'});
+  });
+  it('비어 있거나 선착장과 겹치는 후보는 허용하지 않는다', () => {
+    for (const poses of [[],[{...pose,x:0}]]) {
+      const travel=new PortTravel([Z],()=>-10,150,undefined,()=>true,undefined,()=>poses);
+      expect(travel.plan(Z.id,state({boat}))).toMatchObject({ok:false,why:'berth'});
+    }
+  });
+});
