@@ -16,7 +16,7 @@ async function chooseFromList(page:Page,id:string){
 }
 for (const [mode,ids] of [
   ['', ['deokjeok-pier','soya-test-pier','mungap-test-pier']],
-  ['&land=map',['dj-map-dowu','dj-map-mungap']],
+  ['&land=map',['dj-map-dowu','dj-map-soya','dj-map-mungap']],
 ] as const){
   test(`덕적군도 항구 카드·이동·하선 가능 판정 ${mode||'training'}`,async({page},info)=>{
     test.skip(process.env.VITE_DJ_ARCHIPELAGO!=='1'||process.env.VITE_DJ_LAND==='0','통합 육상 모드');
@@ -30,7 +30,7 @@ for (const [mode,ids] of [
     for (const [i,id] of ids.entries()){
       const before=await state(page);
       await openMap(page);
-      if(i===0&&info.project.name==='desktop'){
+      if((i===0||id==='dj-map-soya')&&info.project.name==='desktop'){
         // The same selection handler is exercised by the anchor and the list.
         const mark=await page.evaluate(id=>(window.__iiv as unknown as Probe).mapSheet.ui.portMarks.find(m=>m.id===id),id);
         expect(mark).toBeDefined();
@@ -53,7 +53,7 @@ for (const [mode,ids] of [
     }
     // At a low tide the card responds but refuses an unsafe ladder transfer.
     await page.evaluate(()=>{const q=window.__iiv as unknown as Probe;for(let t=0;t<24;t+=1/60)if(q.level(t)<1){q.setT(t);q.sync();break;}});
-    await openMap(page);await chooseFromList(page,ids[0]);
+    await openMap(page);await chooseFromList(page,mode==='&land=map'?'dj-map-soya':ids[0]);
     await expect(page.locator('#mapPortGo')).toBeDisabled({timeout:12_000});
     await expect(page.locator('#mapPortNote')).not.toBeEmpty();
     await page.locator('#mapSelectionClose').click();

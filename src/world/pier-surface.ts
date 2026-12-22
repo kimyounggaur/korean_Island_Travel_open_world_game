@@ -1,6 +1,6 @@
 /** Pier walking surfaces are separate from the underwater heightfield. */
 import { PIER, pierLocal, rampY, type HeightAt, type PierSite, type XZ } from './pier-plan';
-import { promenadeStep, type PromenadePlan } from './promenade';
+import { promenadeStep, promenadeSurface, type PromenadePlan } from './promenade';
 import type { BridgeSafety } from './deokjeok-bridge';
 
 export type Support =
@@ -72,6 +72,42 @@ function singleStep(sites: readonly PierSite[], terrain: HeightAt, previous: Sup
   return { kind: 'ground', y: h };
 }
 
+/** Elevated access is a distinct support, entered only at its two ends.
+ * At the inboard end the connector's surveyed-in-game seam is on a pier
+ * deck, not on the submerged terrain under the pier. */
+function accessStep(sites: readonly PierSite[], terrain: HeightAt, previous: Support, from: XZ, to: XZ): Support | null | undefined {
+  for (const site of sites) {
+    const access = site.access;
+    if (!access?.walkOpen || !site.berths.some(b=>b.enabled)) continue;
+    const plan = access.deck;
+    const deckAt = (x:number,z:number) => {
+      const {s,t}=pierLocal(site,x,z);
+      return s>=-EPS && s<=site.len+EPS && Math.abs(t)<=PIER.DECK_HALF+EPS;
+    };
+    const seamGround = (x:number,z:number)=>deckAt(x,z)?PIER.DECK_Y:terrain(x,z);
+    if (previous.kind==='promenade' && previous.pathId===plan.id) {
+      const next=promenadeStep(plan,seamGround,previous,from,to);
+      if(next?.kind==='ground' && deckAt(to.x,to.z)){
+        const {s,t}=pierLocal(site,to.x,to.z);
+        if(s<0 || s>site.len-PIER.PERSON_R || Math.abs(t)>PIER.DECK_HALF-PIER.PERSON_R+EPS)return null;
+        return {kind:'deck',pierId:site.id,y:PIER.DECK_Y};
+      }
+      return next ?? null;
+    }
+    if (previous.kind==='deck' && previous.pierId===site.id) {
+      // Approaching the designated opening from inside the deck. Ordinary
+      // deck walking still works where it overlaps the first few planks.
+      if(promenadeSurface(plan,to.x,to.z)===null)continue;
+      const next=promenadeStep(plan,seamGround,{kind:'ground',y:previous.y},from,to);
+      if(next?.kind==='promenade')return next;
+      continue;
+    }
+    if(previous.kind==='ground' && promenadeSurface(plan,to.x,to.z)!==null)
+      return promenadeStep(plan,terrain,previous,from,to);
+  }
+  return undefined;
+}
+
 /** Check small pieces of the movement so a large frame cannot skip an edge. */
 export function walkSupport(
   sites: readonly PierSite[], terrain: HeightAt, previous: Support, from: XZ, to: XZ,
@@ -82,7 +118,8 @@ export function walkSupport(
   let a = from;
   for (let i = 1; i <= n; i++) {
     const p = { x: from.x + (to.x - from.x) * i / n, z: from.z + (to.z - from.z) * i / n };
-    const bridgeStep = bridge?.walkStep(terrain, prior, a, p);
+    const connector = accessStep(sites,terrain,prior,a,p);
+    const bridgeStep = connector === undefined ? bridge?.walkStep(terrain, prior, a, p) : connector;
     const elevated = bridgeStep !== undefined ? bridgeStep : promenade ? promenadeStep(promenade, terrain, prior, a, p) : undefined;
     const next = elevated === undefined ? singleStep(sites, terrain, prior, a, p) : elevated;
     if (!next) return null;

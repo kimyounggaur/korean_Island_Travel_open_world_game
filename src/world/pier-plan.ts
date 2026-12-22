@@ -3,6 +3,7 @@
  * game metres; the caller has already applied Places.scale.
  */
 import { bearingDir, headingFromBearing, type Pier } from './places';
+import type { BridgeSafety } from './deokjeok-bridge';
 
 export type XZ = { x: number; z: number };
 export type Pose = XZ & { h: number };
@@ -41,6 +42,9 @@ export interface PierSite {
   right: XZ;
   cardId: string | null;
   ramp: PierRamp | null;
+  /** A game-only elevated connection from an interior deck seam to dry ground.
+   * Separate from the measured/derived pier line and from the seabed. */
+  access?: BridgeSafety;
   berths: Berth[];
   tidePost?: { s: number; t: number };
 }
@@ -237,12 +241,15 @@ function localBoxContains(b: Footprint, s: number, t: number, margin = 0): boole
 export function pierContains(sites: readonly PierSite[], x: number, z: number, margin = 0): boolean {
   return sites.some(site => {
     const { s, t } = pierLocal(site, x, z);
-    return footprints(site).some(b => localBoxContains(b, s, t, margin));
+    return footprints(site).some(b => localBoxContains(b, s, t, margin)) ||
+      !!site.access && site.access.check({x,z,h:0},0,{halfLength:.01,halfWidth:.01,top:1,motion:0},margin)!=='clear';
   });
 }
 /** For beach landing candidate paths: no water-depth check and no teleport across a pier. */
 export function segmentPierBlocked(sites: readonly PierSite[], from: XZ, to: XZ, margin = 0): boolean {
   for (const site of sites) {
+    const h = Math.atan2(to.x-from.x,to.z-from.z);
+    if (site.access && site.access.sweep({...from,h},{...to,h},0,{halfLength:.01+margin,halfWidth:.01+margin,top:1,motion:0}) !== 'clear') return true;
     const a = pierLocal(site, from.x, from.z), r = pierLocal(site, to.x, to.z);
     for (const b of footprints(site)) {
       let low = 0, high = 1;
@@ -289,6 +296,9 @@ export function maxBoatBottom(pose: Pose, height: HeightAt, limit = Infinity, de
 export function pierBoatCollision(sites: readonly PierSite[], pose: Pose, extraMargin = 0): boolean {
   const [b, q] = boatAxes(pose.h);
   for (const site of sites) {
+    // No boats under the game-only connection. Include the enlarged form
+    // envelope and swept-pad, independent of the underlying terrain.
+    if (site.access && site.access.check(pose,0,{halfLength:4.15,halfWidth:2.05,top:3.8,motion:1},extraMargin)!=='clear') return true;
     const local = pierLocal(site, pose.x, pose.z);
     if (local.s < -(site.ramp?.length ?? 0) - 5 - extraMargin || local.s > site.len + 5 + extraMargin || Math.abs(local.t) > 7 + extraMargin) continue;
     for (const box of footprints(site)) {

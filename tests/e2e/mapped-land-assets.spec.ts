@@ -30,7 +30,8 @@ test('지도 기반 모델 12종 로딩, 교량 근원경 전환과 보행면 �
    art.update(q.sea.camera.position.clone().set(mid.x+2000,mid.y,mid.z+2000));
    const far=art.group.children.filter(o=>o.name==='dj-asset-bridge-detail'&&o.visible).length;
    return {loaded:art.loaded,missing:art.missing,decor:Object.keys(art.decor),names,types,near,far,
-     walkOpen:bridge.walkOpen,boatClosed:bridge.plan.closedToBoats,piers:q.archipelago.land.realWalks.map(w=>w.site.id)};
+     walkOpen:bridge.walkOpen,boatClosed:bridge.plan.closedToBoats,piers:q.archipelago.land.realWalks.map(w=>w.site.id),
+     soyaAccessVisible:q.sea.scene.getObjectByName('dj-map-soya-game-access')?.visible};
  });
  expect(result).not.toBeNull();
  expect(result!.loaded).toHaveLength(12);
@@ -41,7 +42,8 @@ test('지도 기반 모델 12종 로딩, 교량 근원경 전환과 보행면 �
  expect(result!.far).toBe(0);
  expect(result!.walkOpen).toBe(true);
  expect(result!.boatClosed).toBe(true);
- expect(result!.piers).toEqual(['dj-map-dowu','dj-map-mungap']);
+ expect(result!.piers).toEqual(['dj-map-dowu','dj-map-soya','dj-map-mungap']);
+ expect(result!.soyaAccessVisible).toBe(true);
  expect(errors).toEqual([]);
 });
 test('모델 수신 실패 시 기존 교량과 선착장이 유지된다',async({page},info)=>{
@@ -53,7 +55,8 @@ test('모델 수신 실패 시 기존 교량과 선착장이 유지된다',async
  const state=await page.evaluate(async()=>{
   const q=window.__iiv as unknown as Probe,art=await q.mappedArtReady;
   const bridge=q.sea.scene.getObjectByName('dj-public-map-bridge');
-  return {missing:art?.missing.length,bridge:bridge?.visible,walk:q.archipelago.land.mapLink.bridge.walkOpen};
+  const soyaAccess=q.sea.scene.getObjectByName('dj-map-soya-game-access');
+  return {missing:art?.missing.length,bridge:bridge?.visible,walk:q.archipelago.land.mapLink.bridge.walkOpen,access:soyaAccess?.visible,piers:q.archipelago.land.realWalks.map(w=>w.site.id)};
  });
- expect(state).toEqual({missing:12,bridge:true,walk:true});
+ expect(state).toEqual({missing:12,bridge:true,walk:true,access:true,piers:['dj-map-dowu','dj-map-soya','dj-map-mungap']});
 });

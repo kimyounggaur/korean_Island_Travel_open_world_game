@@ -494,6 +494,7 @@ export interface ArchipelagoRollbookOptions {
   readonly bridgeWalk?: boolean;
   readonly tidalWalk?: boolean;
   readonly mappedDowu?: boolean;
+  readonly mappedSoya?: boolean;
   readonly mappedMungap?: boolean;
   readonly mappedBridge?: boolean;
 }
@@ -524,7 +525,8 @@ export function archipelagoRollbookSections(flags: ArchipelagoRollbookOptions): 
         body: (flags.shore
           ? '해도에서 소야도 선상 물결 지점을 확인하고 일반 탐사선을 안전한 수심에서 중립에 놓아 멈춰요. [물결선 뜨기]가 열리면 고정 시점으로 물결 도감을 살펴보고 [이 선 남기기]로 저장하세요. [이전 그림과 비교]에서 같은 구도와 판본의 두 물때를 겹쳐 봐요. 비교할 내 기록이 없다면 이 장의 예시 그림을 보세요. 예시는 내 기록이나 소재가 되지 않습니다. '
           : '소야도의 선상 물결 관측 기능은 현재 열려 있지 않습니다. 그림 속 비교 예시의 원리만 살펴보세요. ')
-          + (flags.mappedBridge ? '공개지도 기반 모형에서는 진리도우선착장에서 교량을 건너 소야로 일부까지 걸을 수 있어요. 소야도 직접 접안은 아직 닫혀 있습니다. ' : '')
+          + (flags.mappedBridge ? '공개지도 기반 모형에서는 진리도우선착장에서 교량을 건너 소야로 일부까지 걸을 수 있어요. ' : '')
+          + (flags.mappedSoya ? '소야 나룻개 방면의 지도 기반 모형 잔교에도 게임 물때에 맞춰 직접 접안하고 사다리로 내려 게임용 고가 연결보도와 짧은 산책로를 왕복할 수 있어요. 연결보도는 실제 시설 측량이 아니며 여객선 운항·현실 접안 허가를 뜻하지 않습니다. ' : flags.mappedBridge ? '소야도 직접 접안은 아직 닫혀 있습니다. ' : '')
           + (flags.landSoya ? '소야도의 창작 체험 잔교에서 배를 묶고 사다리로 올라가면 검증된 게임 동선을 따라 그림도감·캠핑·별빛 관측 장소를 이용할 수 있어요. 같은 잔교로 돌아와 배에 올라타세요. ' : '')
           + '서쪽 선상 물결은 소야도 동쪽 바닷길의 통행 가능 여부를 알려 주지 않습니다. 게임 속 조위는 실제 물때표가 아닙니다.',
         image: 'soijak-tides.webp',

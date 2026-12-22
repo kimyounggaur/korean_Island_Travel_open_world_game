@@ -34,13 +34,14 @@ function distanceToPath(p:XZ,path:readonly XZ[]):number{
 export function planMappedLandDecor(walks:readonly MappedWalk[], link:MappedBridge|null, ctx:GroundCheck):LandDecor{
  const roads=walks.map(w=>w.road).filter(r=>r.length>1);
  if(link)roads.push(link.west,link.east,link.path);
+ const excluded=[...roads,...walks.flatMap(w=>w.accessPath?[w.accessPath]:[])];
  const candidates:{p:XZ;y:number;yaw:number}[]=[];
  for(const road of roads)for(let i=1;i<road.length;i++){
   const a=road[i-1],b=road[i],dx=b.x-a.x,dz=b.z-a.z,L=Math.hypot(dx,dz);
   if(L<1.5)continue;
   for(let t=.2;t<.9;t+=.25)for(const off of [2.5,-2.5,4,-4,6,-6]){
    const p={x:mix(a.x,b.x,t)-dz/L*off,z:mix(a.z,b.z,t)+dx/L*off};
-   if(roads.some(r=>distanceToPath(p,r)<1.6))continue;
+   if(excluded.some(r=>distanceToPath(p,r)<1.6))continue;
    if(walks.some(w=>dist(p,w.site.root)<8||dist(p,pierPoint(w.site,w.site.len,0))<8))continue;
    const points=[[0,0],[.3,0],[-.3,0],[0,.3],[0,-.3]].map(([x,z])=>({x:p.x+x,z:p.z+z}));
    const h=points.map(q=>ctx.ground(q.x,q.z));
@@ -240,14 +241,20 @@ export async function createMappedLandArt(opts:{
   }catch(e){console.warn('[IIV] Bridge artwork fallback:',e);for(const c of chunks){c.fallback.removeFromParent();c.detail.removeFromParent();}chunks.length=0;}
  }
  if(sites.length&&models.pier){
-  const matrices=pierDeckMatrices(sites);
-  if(matrices.length){group.add(instances(models.pier,matrices,'pier'));commit.push(()=>{hide(opts.fallback,['pier-decks']);opts.coast?.disable('pier_deck');});}
+  // An InstancedMesh has a single bounding volume. Group by port rather
+  // than across the entire archipelago so distant off-screen piers can be
+  // culled instead of drawing all their high-detail modules each frame.
+  for(const site of sites){
+   const matrices=pierDeckMatrices([site]);
+   if(matrices.length)group.add(instances(models.pier,matrices,'pier'));
+  }
+  commit.push(()=>{hide(opts.fallback,['pier-decks']);opts.coast?.disable('pier_deck');});
  }
  if(sites.some(s=>s.ramp)&&models.ramp){
   group.add(rampGroup(models.ramp,sites));
   commit.push(()=>{hide(opts.fallback,['pier_ramp','pier-ramp-fixed']);opts.coast?.disable('pier_ramp');});
  }
- if(sites.length&&models.fender){const matrices=fenderMatrices(sites);if(matrices.length)group.add(instances(models.fender,matrices,'fender'));}
+ if(sites.length&&models.fender)for(const site of sites){const matrices=fenderMatrices([site]);if(matrices.length)group.add(instances(models.fender,matrices,'fender'));}
  for(const id of ['rail','bench','sign','rock','grass','pine'] as const){
   const items=opts.decor[id]??[],model=models[id];
   if(model&&items.length)group.add(instances(model,items.map(v=>positionMatrix(v.p.x,v.y,v.p.z,v.yaw,v.scale,v.scale,v.scale)),id));

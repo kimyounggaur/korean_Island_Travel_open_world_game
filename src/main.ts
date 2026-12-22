@@ -29,7 +29,7 @@ import { TideCard, compText } from './ui/tide-card';
 import type { TideFile } from './tide/tide-file';
 import { layoutMsgs, watchMsgsLayout } from './ui/layout';
 import { IslandLabels, shelterLabelSpecs, type LabelSpec } from './ui/labels';
-import { headingFromBearing, isNoLanding, loadPlaces, nearestCard, toGamePlaces, type CardZone, type Places } from './world/places';
+import { headingFromBearing, isNoLanding, distToSegment, loadPlaces, nearestCard, toGamePlaces, type CardZone, type Places } from './world/places';
 import { planPier, planTrees } from './world/props-plan';
 import { Actors, type BoatVisualState, type MarkerSpec } from './render/actors';
 import { loadModels, type ModelId } from './render/model-library';
@@ -312,7 +312,7 @@ if(DJ_BUILD&&!MUNGAP_ONLY&&!SOYA_TRIAL){
   }
   if(!travelState)$('stMungap').before(links);
 }
-const archipelagoGuidance={enabled:DJ_INTEGRATED,meok:DJ_MEOK,shore:DJ_SHORE,pottery:DJ_POT,cabin:DJ_INTEGRATED,music:DJ_MUSIC,landDeokjeok:false,landSoya:false,landMungap:false,bridgeNavigation:false,bridgeWalk:false,tidalWalk:false,mappedDowu:false,mappedMungap:false,mappedBridge:false};
+const archipelagoGuidance={enabled:DJ_INTEGRATED,meok:DJ_MEOK,shore:DJ_SHORE,pottery:DJ_POT,cabin:DJ_INTEGRATED,music:DJ_MUSIC,landDeokjeok:false,landSoya:false,landMungap:false,bridgeNavigation:false,bridgeWalk:false,tidalWalk:false,mappedDowu:false,mappedSoya:false,mappedMungap:false,mappedBridge:false};
 const rollbook = new Rollbook({mungap:MUNGAP_ENABLED,sailing,archipelago:archipelagoGuidance},loop);
 const search = new UnifiedSearch();
 search.getMungapContext=()=>({enabled:MUNGAP_ENABLED,archipelago:archipelagoGuidance});
@@ -1994,7 +1994,7 @@ async function init(): Promise<void> {
   shelterNearFn = harbor.shelterNear;
   surfaceAt = (x, z) => Math.max(terrainSurface(x, z), harbor.raisedAt(x, z));
   const inMungapVillage = (x:number,z:number) => MUNGAP_ENABLED && x>=-526&&x<=-472&&z>=1189&&z<=1252;
-  const trees = planTrees(hAt, { size: hf.size, scale: hf.meta.scale }).filter(p=>!inMungapVillage(p.x,p.z));
+  let trees = planTrees(hAt, { size: hf.size, scale: hf.meta.scale }).filter(p=>!inMungapVillage(p.x,p.z));
   let piers = (gp?.piers ?? []).map((p) => planPier(p, hAt));
   const harborPlan = planHarbor(harborPlaces, hAt);
   pierSites = buildPierSites(gp?.piers ?? [], surfaceAt, playH, {
@@ -2099,18 +2099,27 @@ async function init(): Promise<void> {
     pierSites=pierSites.filter(p=>ids.has(p.id));gp={...gp,piers:gp.piers.filter(p=>ids.has(p.id))};
     harborPlaces=gp;piers=gp.piers.map(p=>planPier(p,hAt));djEntry.activePierIds=pierSites.map(s=>s.id);
     const intro=$('start').querySelector('p');
-    if(intro)intro.textContent=mapLink?DJ_MAP_T.intro:DJ_MAP_T.partial;
+    if(intro)intro.textContent=mapLink?(realWalks.some(w=>w.site.id==='dj-map-soya')?DJ_MAP_T.introSoya:DJ_MAP_T.intro):DJ_MAP_T.partial;
   }
   const bridge=mapLand?mapLink?.bridge??null:trainingLand&&soyaLayout?buildArchipelagoTrainingBridge({terrainRev,ground:surfaceAt,waterGround:playH,
     lowWater:tideEnvelope(model)[0],highWater:tideEnvelope(model)[1],limit:worldLimit,blockedGround:groundExcluded}):null;
   const bridgeVisual=createDeokjeokBridgeVisual(bridge,-40);
 
   if(bridgeVisual)sea.scene.add(bridgeVisual.group);
-  if(mapLand){const road=createMappedRoad([...realWalks.map(w=>w.road),...(mapLink?[mapLink.west,mapLink.east]:[])],surfaceAt);if(road)sea.scene.add(road);}
+  if(mapLand){
+    const road=createMappedRoad([...realWalks.map(w=>w.road),...(mapLink?[mapLink.west,mapLink.east]:[])],surfaceAt);if(road)sea.scene.add(road);
+    // The separate game-only pier connection uses the exact verified support
+    // geometry. Its visual remains present even if optional GLB art fails.
+    for(const walk of realWalks)if(walk.site.access?.walkOpen){
+      const visual=createDeokjeokBridgeVisual(walk.site.access,-40);
+      if(visual)sea.scene.add(visual.group);
+    }
+  }
   archipelagoGuidance.bridgeNavigation=trainingLand&&!!bridge&&!!bridgeVisual;
   archipelagoGuidance.bridgeWalk=trainingLand&&!!bridge?.walkOpen&&!!bridgeVisual;
   archipelagoGuidance.tidalWalk=trainingLand&&!!soyaLayout?.tidalSpur;
   archipelagoGuidance.mappedDowu=realWalks.some(w=>w.site.id==='dj-map-dowu');
+  archipelagoGuidance.mappedSoya=realWalks.some(w=>w.site.id==='dj-map-soya');
   archipelagoGuidance.mappedMungap=realWalks.some(w=>w.site.id==='dj-map-mungap');
   archipelagoGuidance.mappedBridge=!!mapLink&&!!bridgeVisual;
   rollbook.updateArchipelago(archipelagoGuidance);
@@ -2131,13 +2140,16 @@ async function init(): Promise<void> {
       }
     }catch(e){soijakScene?.dispose();soijakScene?.group.removeFromParent();soijakScene=null;soijakLayout=null;soijakSurface=()=>null;console.warn(SOIJAK_MAIN_T.init,e);}
   }
+  const accessPaths=realWalks.filter(w=>w.accessPath).flatMap(w=>[w.accessPath!,w.road]);
+  const clearSoyaAccess=(x:number,z:number)=>!accessPaths.some(path=>path.slice(1).some((b,i)=>distToSegment(x,z,path[i].x,path[i].z,b.x,b.z)<3.5));
+  if(mapLand)trees=trees.filter(p=>clearSoyaAccess(p.x,p.z));
   const scenery = coastalPlan(trees, piers, gp, terrainSurface, harborPlan, pierSites,
     (x, z) => groundExcluded(x,z) || harbor.keepOut(x, z));
   const mappedDecor=mapLand?planMappedLandDecor(realWalks,mapLink,mappedCtx):{};
   if(mapLand){
     const chosen=Object.values(mappedDecor).flat();
     for(const key of ['pine_round','pine_windswept','shore_rock','pebble_patch'] as const)
-      scenery[key]=scenery[key].filter(p=>chosen.every(v=>Math.hypot(p.x-v.p.x,p.z-v.p.z)>4));
+      scenery[key]=scenery[key].filter(p=>clearSoyaAccess(p.x,p.z)&&chosen.every(v=>Math.hypot(p.x-v.p.x,p.z-v.p.z)>4));
   }
   // Keep existing harbor fixtures, but remove decorative vegetation in validated walk corridors.
   for(const layout of [ijakLayout,soijakLayout]) if(layout) {
@@ -2223,7 +2235,7 @@ async function init(): Promise<void> {
   barCrest = bar?.crest ?? null;
   mapSheet = new MapSheet(
     { canvas: $<HTMLCanvasElement>('mapCv'), now: $('mapNow'), legend: $('mapLegend'), spots: $('mapSpots'), note: $('mapNote') },
-    buildMapSpec(verifiedLookout&&harborPlaces?{...harborPlaces,viewpoints:harborPlaces.viewpoints?.map(sp=>sp.id==='soijak-lookout'?{...sp,x:verifiedLookout.x,z:verifiedLookout.z}:sp)}:harborPlaces, hf.meta.sandbars ?? [], hf.size, pierSites,DJ_INTEGRATED?[...archipelagoGuideSpots(DJ_MEOK,DJ_SHORE), ...(bridgeVisual?(mapLink?[{id:MAP_BRIDGE_ID,name:DJ_MAP_T.bridgeName,x:485,z:20,guide:DJ_MAP_T.bridgeGuide}]:[{id:'dj-training-bridge',name:TRAINING_BRIDGE_LABEL,x:TRAINING_BRIDGE_PASS.x,z:TRAINING_BRIDGE_PASS.z,guide:DJ_LAND_T.bridgeGuide}]):[])]:[]),
+    buildMapSpec(verifiedLookout&&harborPlaces?{...harborPlaces,viewpoints:harborPlaces.viewpoints?.map(sp=>sp.id==='soijak-lookout'?{...sp,x:verifiedLookout.x,z:verifiedLookout.z}:sp)}:harborPlaces, hf.meta.sandbars ?? [], hf.size, pierSites,DJ_INTEGRATED?[...archipelagoGuideSpots(DJ_MEOK,DJ_SHORE), ...(bridgeVisual?(mapLink?[{id:MAP_BRIDGE_ID,name:DJ_MAP_T.bridgeName,x:485,z:20,guide:DJ_MAP_T.bridgeGuide}]:[{id:'dj-training-bridge',name:TRAINING_BRIDGE_LABEL,x:TRAINING_BRIDGE_PASS.x,z:TRAINING_BRIDGE_PASS.z,guide:DJ_LAND_T.bridgeGuide}]):[]), ...realWalks.filter(w=>w.site.id==='dj-map-soya'&&w.site.access?.walkOpen).map(w=>({id:'dj-map-soya-game-access',name:DJ_MAP_T.soyaAccess,x:w.road[0].x,z:w.road[0].z,guide:DJ_MAP_T.soyaAccessGuide}))]:[]),
     hAt,
   );
   mapSheet.setPinRegion(terrainName);
@@ -2468,7 +2480,7 @@ async function init(): Promise<void> {
       id => {
         if (!trainingLand && !mapLand) return undefined;
         const site = pierSites.find(p => p.id === id);
-        if (!site?.ramp) return [];
+        if (!site || (!site.ramp && !site.access?.walkOpen)) return [];
         const offset = Math.max(0, PORT.clear + .1 - PIER.BERTH_OFFSET);
         if (offset > PIER.ACROSS_TOL) return [];
         return site.berths.filter(b => b.enabled).map(({boat,side}) => ({

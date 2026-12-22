@@ -16,3 +16,13 @@ export const MAP_PIER_LINES = [
   {id:'dj-map-soya', a:[556.99,52.01],b:[579.58,15.37],source:'way/1192981657'},
   {id:'dj-map-mungap', a:[-504.14,1542.19],b:[-487.26,1527.88],source:'way/916491753'},
 ] as const;
+
+/** OSM way 1192981657 v1 is a service road, not a surveyed pier outline.
+ * Its interior point and connecting public road ways were rechecked.
+ * These authored points remain map data in game metres; the game access
+ * design in archipelago-mapped.ts is NOT part of the public map database. */
+export const soyaHarborService:readonly XY[]=[[556.97,51.99],[558.30,48.36],[579.58,15.37]];
+/** Residential approach from the interior node to Soya-ro, way 1192981656 v2. */
+export const soyaHarborNorthRoad:readonly XY[]=[[556.97,51.99],[555.59,55.76],[555.61,58.22],[555.69,60.59],[557.31,62.91],[567.06,70.29],[572.63,74.94],[578.27,83.84],[581.61,85.51],[584.22,85.10],[585.62,83.47]];
+/** Soya-ro 7beon-gil, OSM way 511786024 v4. */
+export const soyaHarborSouthRoad:readonly XY[]=[[556.97,51.99],[559.14,53.15],[573.36,61.43],[588.91,65.69],[624.10,70.08],[632.48,78.33],[634.44,80.94],[635.72,82.10],[636.13,84.50],[636.49,85.81]];
