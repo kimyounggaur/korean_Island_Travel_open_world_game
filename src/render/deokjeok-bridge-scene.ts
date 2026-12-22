@@ -29,7 +29,7 @@ const Y=new Vector3(0,1,0);
 /** Exact game elevation and plan dimensions, with no additional scaling.
  * Railings and piers use material batches: a long bridge adds at most five
  * calls, not one call per post on a low-power mobile device. */
-export function createDeokjeokBridgeVisual(bridge:BridgeSafety|null|undefined,columnBottom:number):BridgeVisual|null{
+export function createDeokjeokBridgeVisual(bridge:Pick<BridgeSafety,'plan'|'deck'>|null|undefined,columnBottom:number):BridgeVisual|null{
  if(!bridge||!Number.isFinite(columnBottom))return null;
  const sections=bridge.plan.sections;
  if(bridge.plan.obstacles.some(()=>columnBottom>=Math.min(...sections.map(r=>r.underside))))return null;

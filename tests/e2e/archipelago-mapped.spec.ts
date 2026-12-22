@@ -10,6 +10,8 @@ test('공개지도 기반 덕적소야교 왕복 및 문갑 선착장 육상 탐
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error'&&/shader|WebGLProgram/i.test(m.text()))errors.push(m.text())});
  await page.route(/fonts\.(googleapis|gstatic)\.com/,r=>r.abort());
  await page.goto('/?terrain=deokjeok&deokjeok=0&land=map');await page.waitForFunction(()=>window.__iiv?.ready===true);
+ // Verify traversal after the mapped artwork has replaced its fallback visuals.
+ await page.evaluate(async()=>{await (window.__iiv as unknown as {mappedArtReady:Promise<unknown>}).mappedArtReady;});
  await expect(page.getByText(/진리도우선착장에서 내려 덕적소야교를 걸어 보세요/)).toBeVisible();
  await page.locator('#go').click();await page.evaluate(()=>{const q=window.__iiv as unknown as Probe;q.pause();q.clock.comp=0;q.settings.set({sound:false,calm:true,camFollow:false,mooringEnabled:false});});
  expect(await page.evaluate(()=>{const q=window.__iiv as unknown as Probe;return {mapped:q.archipelago.land.mapped,training:q.archipelago.land.training,ids:q.pierSites.map(p=>p.id),open:q.archipelago.land.mapLink?.bridge.walkOpen};})).toEqual({mapped:true,training:false,ids:['dj-map-dowu','dj-map-mungap'],open:true});

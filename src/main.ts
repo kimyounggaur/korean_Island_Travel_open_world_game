@@ -1,4 +1,5 @@
 import { createMappedRoad } from './render/archipelago-mapped-road';
+import { createMappedLandArt, planMappedLandDecor, type MappedLandArt } from './render/mapped-land-assets';
 import { DJ_MAP_T } from './ui/texts';
 import { MAP_PIERS, mappedBridge, mappedWalks, mappedGate, MAP_BRIDGE_ID, type MappedBridge, type MappedWalk } from './world/archipelago-mapped';
 import { DJ_LAND_T } from './ui/texts';
@@ -333,6 +334,7 @@ const trails = new Trails(sea.U.uLight);
 const track = new Track();
 const loadedModels: ModelId[] = [];
 let coast: CoastalBatches | undefined;
+let mappedLandArt: MappedLandArt | undefined;
 /** 등대 불빛(항구 설계서 6-5). 불빛이 있는 항구가 없으면 만들어지지 않는다 */
 let lamp: HarborLamp | undefined;
 let pierVisual: PierMooringVisual | undefined;
@@ -1850,6 +1852,7 @@ function frame(dt: number,rawDt=dt): void {
   }
   actors.animate(sea.camera.position, dt, simT, play?.mode === 'walk' ? play.walkDepthAt(play.pl.x, play.pl.z) : 0);
   coast?.update(sea.camera.position);
+  mappedLandArt?.update(sea.camera.position);
   ijak?.render(sea.camera, dt, clock.hourOfDay(), actors.calm, sea.U.uLight.value);
   deokjeok?.render(dt);
   if (boatDecoration && journal && play) { const memory = journal.deokjeokMemory; boatDecoration.update(memory.appearance,activeFlag(memory),play.form.p,actors.calm,simT,cabin?.boatFlagPattern); }
@@ -2130,6 +2133,12 @@ async function init(): Promise<void> {
   }
   const scenery = coastalPlan(trees, piers, gp, terrainSurface, harborPlan, pierSites,
     (x, z) => groundExcluded(x,z) || harbor.keepOut(x, z));
+  const mappedDecor=mapLand?planMappedLandDecor(realWalks,mapLink,mappedCtx):{};
+  if(mapLand){
+    const chosen=Object.values(mappedDecor).flat();
+    for(const key of ['pine_round','pine_windswept','shore_rock','pebble_patch'] as const)
+      scenery[key]=scenery[key].filter(p=>chosen.every(v=>Math.hypot(p.x-v.p.x,p.z-v.p.z)>4));
+  }
   // Keep existing harbor fixtures, but remove decorative vegetation in validated walk corridors.
   for(const layout of [ijakLayout,soijakLayout]) if(layout) {
     const clearWalk = (x:number,z:number) => Object.values(layout.zones).some(zone=>zone && Math.hypot(x-zone.x,z-zone.z)<zone.radius+1) ||
@@ -2190,6 +2199,16 @@ async function init(): Promise<void> {
     sea.scene.add(coast.group);
     return loadedModels;
   });
+  // The mapped art is visual-only and loads after the existing fallback.
+  // The bridge and ramp physics remain driven by their original checked plans.
+  const mappedArtReady=mapLand?assetsReady.then(async()=>{
+    try{
+      const art=await createMappedLandArt({walks:realWalks,link:mapLink,ground:surfaceAt,decor:mappedDecor,
+        bridgeFallback:bridgeVisual?.group,fallback:fallback.group,coast});
+      sea.scene.add(art.group);mappedLandArt=art;art.update(sea.camera.position);
+      return art;
+    }catch(e){console.warn('[IIV] Mapped artwork unavailable; original scenery kept',e);return undefined;}
+  }):Promise.resolve(undefined);
   cardZones = (gp?.cards ?? []).filter((c) => isCardId(c.id));
   cardUi = new IslandCardUi(islands, $('cardT'), $('cardBody'), { registry, portal }, {
     village:()=>village?.context, openHint:id=>village?.openHint(id),
@@ -2947,6 +2966,7 @@ async function init(): Promise<void> {
         deokjeok?.render(0);
         soijak?.render(sea.camera,0,clock.hourOfDay(),actors.calm,sea.U.uLight.value);
         coast?.update(sea.camera.position,true);
+        mappedLandArt?.update(sea.camera.position);
         sea.render(0,true);
       },
       ijak: ijak ? { layout: ijak.layout, spots, state: ()=>ijak?.state() } : null,
@@ -2957,7 +2977,7 @@ async function init(): Promise<void> {
       archipelago:DJ_INTEGRATED?{entry:djEntry,land:{mungap:mungapLand,training:trainingLand,mapped:mapLand,mapLink,realWalks,bridge:bridgeVisual?bridge:null,bike},read:()=>jr.loadArchipelago(),state:()=>({meok:!!meokPanel,shore:!!boatShore,cabin:!!cabin,open:archOpen()})}:null,
       soijak:soijak?{layout:soijak.layout,state:()=>soijak?.state()}:null,
       soya: soya ? {controller:soya,layout:soyaLayout,ecology:soyaEcology,scene:soyaScene} : null,
-      assetsReady, actors, trails, sea, rig, scenery,
+      assetsReady, mappedArtReady, mappedLandArt:()=>mappedLandArt, actors, trails, sea, rig, scenery,
       model,
       clock,
       level: (tt: number) => level(model, tt),

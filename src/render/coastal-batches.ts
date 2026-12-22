@@ -93,6 +93,7 @@ export class CoastalBatches {
   readonly group=new THREE.Group();
   private readonly batches:Batch[]=[];
   private readonly last=new THREE.Vector3(Infinity,Infinity,Infinity);
+  private readonly disabled=new Set<PropId>();
 
   constructor(plan:Scenery, models:ModelSet, fallback:THREE.Group) {
     const replace=(name:string)=>{
@@ -120,6 +121,14 @@ export class CoastalBatches {
     if(!force && this.last.distanceToSquared(cam)<1) return;
     this.last.copy(cam);
     this.batches.forEach(b=>b.update(cam));
+    this.group.children.forEach(o=>{
+      if([...this.disabled].some(id=>o.name.startsWith(id+'-')))o.visible=false;
+    });
+  }
+  /** Art replacements must stay hidden even when the camera refreshes LODs. */
+  disable(id:PropId){
+    this.disabled.add(id);
+    this.group.children.forEach(o=>{if(o.name.startsWith(id+'-'))o.visible=false;});
   }
   dispose(){
     this.batches.forEach(b=>b.dispose());
