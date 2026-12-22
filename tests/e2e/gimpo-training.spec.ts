@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { LABEL_IDS } from './gimpo-published';
 
 type Probe = { ready:boolean; clock:{t:number}; play:{boat:{x:number;z:number};mode:string}; journal:{count():number}; stamps:{all():unknown[]}; incheon:{neighborActive:boolean} };
 const snapshot = (page:Page) => page.evaluate(() => {
@@ -32,7 +33,8 @@ test('Gimpo game-only training: entry guards, 3D boat/dock/walk/return and origi
   page.on('pageerror', e=>errors.push(e.message));
   await selectGimpo(page);
   await expect(page.locator('#incListT')).toHaveText('섬 목록 197곳');
-  await expect(page.locator('#neighborLabels button')).toHaveCount(0);
+  // 해도의 김포 이름표는 승인 장부에서 위치를 승인한 섬 것뿐이다(가상 연습은 해도에 점을 더하지 않는다).
+  await expect(page.locator('#neighborLabels button')).toHaveCount(LABEL_IDS.length);
   for(const id of ['gp-yudo','gp-dokdo']) {
     await choose(page,id);
     await expect(page.locator('#incInfo .neighbor-training')).toHaveCount(0);

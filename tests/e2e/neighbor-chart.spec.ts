@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import fixture from '../fixtures/gimpo/chart.json' with { type: 'json' };
+import { APPROVED, LABEL_IDS, PUBLISHED } from './gimpo-published';
 
 type View = { k: number; ox: number; oz: number };
 type Probe = {
@@ -56,15 +57,20 @@ test('김포 4곳의 목록과 관찰 카드를 모두 읽고 인천 197곳, 원
   await start(page);
   await openAll(page);
 
-  // 현재 공개 좌표가 없다. 위치 승인 전제 없는 시험용 점을 지도에 섞으면 실패해야 한다.
+  // 해도의 김포 점은 승인 장부에서 위치까지 승인한 섬과 같다(승인 0곳이면 하나도 없다).
+  // 승인하지 않은 섬(확인 중·보류)이나 시험용 점을 지도에 섞으면 실패해야 한다.
+  // 점이 있으면 범례에 마름모 한 줄, 이름표 단추(점마다 하나, 2곳 이상이면 묶음 하나 더)가 생긴다.
+  expect([...PUBLISHED.keys()].sort(), '공개 파일의 점 = 승인 장부의 승인 섬').toEqual(APPROVED);
   await expect(page.locator('#incListT')).toHaveText('섬 목록 197곳');
   await expect(page.locator('#incList li')).toHaveCount(197);
-  await expect(page.locator('#incLegend li')).toHaveCount(10);
-  await expect(page.locator('#neighborLabels button')).toHaveCount(0);
+  await expect(page.locator('#incLegend li')).toHaveCount(10 + (PUBLISHED.size ? 1 : 0));
+  await expect(page.locator('#neighborLabels button')).toHaveCount(LABEL_IDS.length);
+  expect((await page.locator('#neighborLabels button').evaluateAll(bs => bs.map(b => (b as HTMLElement).dataset.neighbor ?? ''))).sort())
+    .toEqual(LABEL_IDS);
   expect(await page.evaluate((ids) => {
     const chart = (window.__iiv as unknown as Probe).incheon;
     return ids.map(id => chart.at(id));
-  }, STORIES.map(s => s.id))).toEqual([null, null, null, null]);
+  }, STORIES.map(s => s.id))).toEqual(STORIES.map(s => PUBLISHED.get(s.id) ?? null));
 
   // 일반 해도는 원래 물때 흐름을 유지한다. 시야를 변경한 뒤 김포에 들어간다.
   const ordinary = await snapshot(page);

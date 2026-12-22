@@ -750,10 +750,10 @@ test.describe("해도 '인천 전체' 보강(M-3)", () => {
     });
     expect(overflow).toBeLessThanOrEqual(1);
 
-    // 범례 아래 글에 내 표시 안내가 있다. 범례의 줄 수는 그대로 열 줄이다
+    // 범례 아래 글에 내 표시 안내가 있다. 인천 범례의 줄 수는 그대로 열 줄이다(김포 마름모 줄은 따로)
     await page.locator('#incLegendPanel summary').click();
     await expect(page.locator('#incNote')).toContainText('주황 고리를 두른 그림');
-    await expect(page.locator('#incLegend li')).toHaveCount(10);
+    await expect(page.locator('#incLegend li').filter({ hasNot: page.locator('.neighbor-key') })).toHaveCount(10);
     expect(errors).toEqual([]);
   });
 });

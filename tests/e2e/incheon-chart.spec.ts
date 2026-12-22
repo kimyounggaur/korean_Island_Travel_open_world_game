@@ -140,7 +140,8 @@ test('해도에 두 탭이 있고, 인천 전체를 누르면 지도와 목록�
 
   // 글: 요약, 범례(등급 6 + 확인 전 + 지금 바다 + 큰 점 + 제안 자리의 점선 고리), 안내
   await expect(page.locator('#incSummary')).toContainText('섬 197곳 중 4곳은 등급을 정했고');
-  await expect(page.locator('#incLegend li')).toHaveCount(10);
+  // 김포 점을 승인하면 생기는 마름모 한 줄(.neighbor-key)은 인천 범례 열 줄과 따로 센다.
+  await expect(page.locator('#incLegend li').filter({ hasNot: page.locator('.neighbor-key') })).toHaveCount(10);
   await expect(page.locator('#incLegend')).toContainText('확인 전인 섬');
   await expect(page.locator('#incLegend')).toContainText('지금 바다');
   await expect(page.locator('#incLegend')).toContainText('점선 고리');
