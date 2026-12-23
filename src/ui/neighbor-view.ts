@@ -92,6 +92,9 @@ export function revealNeighbor(at: readonly [number, number], frame: NeighborFra
 
 export interface NeighborLabel extends LabelBox { id: string }
 
+/** 모임 이름표만 여덟 자리가 모두 막히면 이 거리(픽셀)의 열두 방향을 더 찾는다. 짧은 선으로 점과 이어진다. */
+const GROUP_FAR_STEPS = [72, 90, 108];
+
 /** 실제 단추 크기를 기준으로 우·좌·상·하·대각선 순으로 배치한다. 놓을 수 없는 이름은 목록에 남는다. */
 export function placeNeighborLabels(reqs: NeighborLabel[], w: number, h: number, reserved: LabelBox[]): NeighborLabel[] {
   const boxes: NeighborLabel[] = [];
@@ -100,7 +103,16 @@ export function placeNeighborLabels(reqs: NeighborLabel[], w: number, h: number,
     const { x, y } = req;
     const px = x - req.w / 2, py = y - req.h / 2;
     const l = x - req.w - 26, r = x + 26, t = y - req.h - 26, b = y + 26;
-    for (const [left, top] of [[r, py], [l, py], [px, t], [px, b], [r, t], [l, t], [r, b], [l, b]]) {
+    const spots: [number, number][] = [[r, py], [l, py], [px, t], [px, b], [r, t], [l, t], [r, b], [l, b]];
+    if (req.id === NEIGHBOR_GROUP) {
+      for (const d of GROUP_FAR_STEPS) {
+        for (let deg = 0; deg < 360; deg += 30) {
+          const a = (deg * Math.PI) / 180;
+          spots.push([x + Math.cos(a) * d - req.w / 2, y + Math.sin(a) * d - req.h / 2]);
+        }
+      }
+    }
+    for (const [left, top] of spots) {
       const box = { ...req, x: left, y: top };
       if (left < 4 || top < 4 || left + box.w > w - 4 || top + box.h > h - 4) continue;
       if (occupied.some((other) => overlaps(other, box, 4))) continue;

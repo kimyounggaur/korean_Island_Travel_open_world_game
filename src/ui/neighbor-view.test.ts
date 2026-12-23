@@ -6,7 +6,7 @@ import { loadChart } from '../data/incheon-chart';
 import { buildItems, chartBounds } from './incheon-view';
 import { fitView, limitsOf, mapBounds, toPx, type XZ } from './chart-view';
 import {
-  combinedHits, fitNeighborGroup, neighborCenter, neighborPoints, placeNeighborLabels,
+  combinedHits, fitNeighborGroup, neighborCenter, neighborPoints, NEIGHBOR_GROUP, placeNeighborLabels,
   revealNeighbor, shouldSpread, type NeighborFrame, type NeighborPoint,
 } from './neighbor-view';
 
@@ -96,5 +96,20 @@ describe('김포 해도 위치와 묶음', () => {
     const left = placeNeighborLabels([label], 360, 240, [right])[0];
     expect(left.x + left.w).toBe(134);
     expect(placeNeighborLabels([label], 360, 240, [{ x: 0, y: 0, w: 360, h: 240 }])).toEqual([]);
+  });
+
+  it('김포 모임 이름표는 여덟 자리가 막히면 조금 떨어진 자리에 두고, 다른 이름표는 숨긴다', () => {
+    const blocker = { x: 240, y: 150, w: 100, h: 110 };
+    const point = { x: 355, y: 227 };
+    const group = placeNeighborLabels([{ id: NEIGHBOR_GROUP, ...point, w: 73, h: 44 }], 394, 596, [blocker]);
+    expect(group).toHaveLength(1);
+    const g = group[0];
+    const overlaps = (a: { x: number; y: number; w: number; h: number }, b: { x: number; y: number; w: number; h: number }) =>
+      a.x < b.x + b.w + 4 && b.x < a.x + a.w + 4 && a.y < b.y + b.h + 4 && b.y < a.y + a.h + 4;
+    expect(overlaps(g, blocker)).toBe(false);
+    expect(overlaps(g, { x: point.x - 22, y: point.y - 22, w: 44, h: 44 })).toBe(false);
+    expect(g.x).toBeGreaterThanOrEqual(4);
+    expect(g.x + g.w).toBeLessThanOrEqual(394 - 4);
+    expect(placeNeighborLabels([{ id: 'gp-yudo', ...point, w: 73, h: 44 }], 394, 596, [blocker])).toEqual([]);
   });
 });
