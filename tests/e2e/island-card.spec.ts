@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { PUBLISHED } from './gimpo-published';
 
 // 9단계: 섬 가까이 가면 '섬 카드' 단추가 생기고, 카드에 등급·소개·안전 문구가 보이며, 정보 화면에 자료 출처가 있다.
 // 관광공사 자료는 아직 받지 않았으므로(키가 있어야 받는다) 소개 자리는 '비어 있음' 안내다.
@@ -158,7 +159,9 @@ test('정보 화면: 비영리 고지, 실제와 다름, 자료 출처, 글꼴 �
   await expect(t).toContainText('개인이 만든 비영리 게임입니다. 등장하는 기관의 공식 콘텐츠가 아닙니다.');
   await expect(t).toContainText('게임의 섬, 물때, 거리는 실제와 다릅니다. 실제 방문은 물때표와 현장 안내를 따르세요.');
   await expect(t).toContainText('결제, 광고, 로그인이 없고 개인정보를 모으지 않습니다');
-  await expect(t.locator('.src li')).toHaveCount(9); // 코페르니쿠스 지형 출처·면책 두 줄이 더해졌다(A-2)
+  // 코페르니쿠스 지형 출처·면책 두 줄이 더해졌다(A-2). 해도에 김포 점이 있으면 그 자리의 출처 한 줄이 더 있다
+  await expect(t.locator('.src li')).toHaveCount(9 + (PUBLISHED.size ? 1 : 0));
+  if (PUBLISHED.size) await expect(t).toContainText('국토지리정보원 「국가관심지점정보(POI)」(공공누리 제1유형)');
   await expect(t).toContainText('인천 섬포털 섬정보(인천관광공사, 공공누리 제1유형)');
   await expect(t).toContainText('인천 섬포털 「인천 섬 목록」(공공누리 제1유형)'); // 명부를 만든 뒤라 출처 줄이 하나 늘었다
   await expect(t).toContainText('한국학중앙연구원 한국민족문화대백과');

@@ -2227,7 +2227,7 @@ async function init(): Promise<void> {
     soijakExhibited:()=>journal?.soijakExhibited,
     openSoijakGuide:()=>rollbook.openChapter($('bRollbook'),'soijak-remaster','soijak-yard'),
   });
-  $('aboutBody').innerHTML = aboutHtml({ tideReal: !!tideFile, tour: islands, portal: !!portal, registry: registry.islands.length > 0 });
+  $('aboutBody').innerHTML = aboutHtml({ tideReal: !!tideFile, tour: islands, portal: !!portal, registry: registry.islands.length > 0, neighborPoints: neighbors.some((n) => !!n.at) });
 
   // 물때 카드의 점선은 권역 설명이 '큰 모래톱'으로 정한 모래톱의 꼭대기를 쓴다(설명이 없는 지형은 첫 모래톱).
   const { bar, road } = pickTidePlaces(hf.meta.sandbars, region);

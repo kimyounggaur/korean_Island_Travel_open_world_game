@@ -15,6 +15,8 @@ export interface AboutInfo {
   portal?: boolean;
   /** 섬 명부(src/data/island-registry.json)를 만들었는가 */
   registry?: boolean;
+  /** 해도에 이웃 김포 섬의 점이 있는가(src/data/neighbor-chart.json) */
+  neighborPoints?: boolean;
 }
 
 export const hasTourData = (f: IslandsFile): boolean => Object.values(f.islands).some((d) => d.intro.length > 0 || d.sights.length > 0 || d.photo !== null);
@@ -29,6 +31,7 @@ export function aboutHtml(a: AboutInfo): string {
     TEXTS.demNotice,
     ...(a.registry ? [TEXTS.registry] : []),
     ...(a.portal ? [TEXTS.portal] : []),
+    ...(a.neighborPoints ? [TEXTS.gimpoPoint] : []),
     TEXTS.coast,
     TEXTS.fonts,
   ];

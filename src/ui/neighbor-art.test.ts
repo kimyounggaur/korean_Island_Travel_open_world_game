@@ -7,6 +7,9 @@ import { canEnterGimpoTraining, enableGimpoTraining } from '../gimpo/entry';
 import { NEIGHBOR_CARD_T as T } from './texts';
 
 const css = readFileSync('src/ui/neighbor.css', 'utf8');
+// 해도의 점은 승인 장부에서 위치까지 승인한 섬에만 있다
+const placed = (JSON.parse(readFileSync('data/geo/gimpo-review.json', 'utf8')) as { id: string; story: string; point: string }[])
+  .filter((r) => r.story === 'approved' && r.point === 'approved').map((r) => r.id);
 
 describe('공용 김포 관찰 삽화', () => {
   it('네 장은 같은 논리 좌표와 고정 원그림, 기록 층 하나를 갖는다', () => {
@@ -97,7 +100,7 @@ describe('김포 관찰 카드 원고', () => {
       expect(canEnterGimpoTraining(item.id, false)).toBe(false);
       expect(markup.includes('neighbor-training')).toBe(allowed && enableGimpoTraining);
       expect(markup).toContain(allowed && enableGimpoTraining ? T.trainingNotice : T.observeOnly);
-      expect(item.at).toBeNull();
+      expect(item.at !== null).toBe(placed.includes(item.id));
       expect(item.action).toBe('observe');
     }
     expect(canEnterGimpoTraining('not-an-island', true)).toBe(false);

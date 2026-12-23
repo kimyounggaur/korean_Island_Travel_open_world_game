@@ -2,5 +2,21 @@
   "format": "iiv-neighbor-chart",
   "version": 1,
   "unit": "game-m",
-  "islands": []
+  "islands": [
+    {
+      "id": "gp-buraedo",
+      "x": 5974,
+      "z": -13721
+    },
+    {
+      "id": "gp-dokdo",
+      "x": 9978,
+      "z": -13416
+    },
+    {
+      "id": "gp-yudo",
+      "x": 5855,
+      "z": -16955
+    }
+  ]
 }

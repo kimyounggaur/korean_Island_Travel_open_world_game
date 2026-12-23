@@ -203,5 +203,8 @@ describe('섬 카드의 섬 정보 칸', () => {
     expect(h).toContain(TEXTS.portal);
     expect(h).not.toContain(TEXTS.registry);
     expect(aboutHtml({ tideReal: false, tour: empty(), portal: true, registry: true })).toContain(TEXTS.registry);
+    // 김포 섬의 자리 출처는 해도에 점이 있을 때만 적는다
+    expect(h).not.toContain(TEXTS.gimpoPoint);
+    expect(aboutHtml({ tideReal: false, tour: empty(), neighborPoints: true })).toContain(TEXTS.gimpoPoint);
   });
 });
