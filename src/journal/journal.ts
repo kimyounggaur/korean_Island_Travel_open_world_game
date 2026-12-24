@@ -3,6 +3,7 @@
  * 저장이 안 되는 환경에서도 이번 접속 동안은 그대로 쓰이며, 한 번만 안내한다.
  */
 import type { StampBook } from './stamps';
+import { validUnderseaMeta, sameUnderseaMeta, samePairPose, type UnderseaPhotoMeta } from './undersea-record';
 import {
   BASE_SEAMANSHIP, decodeSeamanship, emptySeamanship, mergeSeamanship, seamanshipEvidence, unchangedSeamanship,
   type SeamanshipDelta, type SeamanshipMemory, type SeamanshipOptions, type SeamanshipResult, type StoredSeamanship,
@@ -38,9 +39,10 @@ export interface PhotoInput {
   level: number;
   t: number;
   poseVersion?: 'soijak-v1';
+  undersea?: UnderseaPhotoMeta;
 }
 
-export type AddResult = { status: 'added'; replaced: boolean; pairCompleted: boolean; photo: PhotoView } | { status: 'full' } | { status: 'cancelled' };
+export type AddResult = { status: 'added'; replaced: boolean; pairCompleted: boolean; underseaPairCompleted?: boolean; photo: PhotoView } | { status: 'full' } | { status: 'cancelled' };
 
 export interface Pair {
   low: PhotoView | null;
@@ -53,6 +55,17 @@ export class Journal {
   private photoRecords: PhotoRecord[] = [];
   /** 앨범 사진: 가장 최근 것이 앞 */
   album: PhotoView[] = [];
+  underseaPhotos: PhotoView[] = [];
+  underseaPairsEnabled = false;
+  get underseaPairs(): {id:string;submerged:PhotoView|null;exposed:PhotoView|null}[] {
+    const pairs=new Map<string,{id:string;submerged:PhotoView|null;exposed:PhotoView|null}>();
+    for(const p of this.underseaPhotos.slice().sort((a,b)=>a.seq-b.seq)){
+      if(!validUnderseaMeta(p.undersea))continue;
+      const id=p.undersea.mark.id, entry=pairs.get(id)??{id,submerged:null,exposed:null};
+      entry[p.undersea.phase]=p;pairs.set(id,entry);
+    }
+    return [...pairs.values()].map(p=>p.submerged&&p.exposed&&!samePairPose(p.submerged.undersea!.mark,p.exposed.undersea!.mark)?{...p,exposed:null}:p);
+  }
   quiz: QuizAnswer | null = null;
   /** 항해록을 열어 보지 않은 새 기록 수(배지) */
   unseen = 0;
@@ -371,7 +384,7 @@ export class Journal {
   get soijakWritable(): boolean { return this.soijakEnabled && this.soijakCanWrite; }
   get soijakReadonly(): boolean { return !this.soijakWritable; }
   get soijakPersistent(): boolean { return !this.temporary && this.store.kind === 'idb'; }
-  get photos(): PhotoView[] { return availablePhotos(this); }
+  get photos(): PhotoView[] { return availablePhotos(this,this.underseaPairsEnabled); }
   get ijakWritable(): boolean { return this.ijakEnabled && this.memoryWritable; }
   get ijakPersistent(): boolean { return !this.temporary && this.store.kind === 'idb'; }
   /** 다른 탭의 저장/삭제를 확인해 오래된 답례를 재생하지 않는다. */
@@ -419,24 +432,28 @@ export class Journal {
   }
   private reconcilePhotos(records: readonly PhotoRecord[]): void {
     this.photoRecords=records.map(p=>({...p}));
-    const old = new Map(availablePhotos(this).map(p => [p.id, p]));
+    const old = new Map(availablePhotos(this,true).map(p => [p.id, p]));
     const kept: PhotoRecord[] = [];
     const slots = new Map<string, PhotoRecord>();
+    const waterSlots = new Map<string, PhotoRecord>();
     for (const p of [...records].sort((a, b) => a.seq - b.seq)) {
-      if (p.slot === 'free') kept.push(p);
+      if(p.undersea){if(validUnderseaMeta(p.undersea))waterSlots.set(p.undersea.mark.id+':'+p.undersea.phase,p);}
+      else if (p.slot === 'free') kept.push(p);
       else slots.set(p.vp + ':' + p.slot, p);
     }
-    kept.push(...slots.values());
+    kept.push(...slots.values(),...waterSlots.values());
     this.album = [];
+    this.underseaPhotos=[];
     this.pairMap.clear();
     for (const p of kept.sort((a, b) => a.seq - b.seq)) {
       const prior = old.get(p.id);
       const same = prior && (prior.displayTag === p.displayTag || (!prior.displayTag && !!p.displayTag && proposedTagMatches(prior,p.displayTag))) &&
         prior.seq === p.seq && prior.vp === p.vp && prior.slot === p.slot && prior.t === p.t &&
-        prior.clock === p.clock && prior.level === p.level && prior.poseVersion === p.poseVersion && prior.blob.size === p.blob.size && prior.blob.type === p.blob.type;
+        prior.clock === p.clock && prior.level === p.level && prior.poseVersion === p.poseVersion && sameUnderseaMeta(prior.undersea,p.undersea) && prior.blob.size === p.blob.size && prior.blob.type === p.blob.type;
       const v = same ? prior : { ...p, url: URL.createObjectURL(p.blob) };
       if (same) { v.displayTag = p.displayTag; old.delete(p.id); }
-      if (p.slot === 'free') this.album.unshift(v);
+      if (p.undersea) this.underseaPhotos.unshift(v);
+      else if (p.slot === 'free') this.album.unshift(v);
       else this.pair(p.vp)[p.slot] = v;
     }
     for (const p of old.values()) URL.revokeObjectURL(p.url);
@@ -467,7 +484,7 @@ export class Journal {
       const pins: PinCheck[] = [];
       if (patch.display) for (const ref of Object.values(patch.display)) {
         if (ref.kind !== 'pinned') continue;
-        const view = availablePhotos(this).find(p => p.id === ref.id && proposedTagMatches(p, ref.tag));
+        const view = availablePhotos(this,true).find(p => p.id === ref.id && proposedTagMatches(p, ref.tag));
         if (!view) return rejected();
         if (!pins.some(p => p.expected.id === view.id)) {
           const { url: _url, ...record } = view;
@@ -500,7 +517,7 @@ export class Journal {
       }
       if (life !== this.life || this.clearing) return rejected();
       for (const pin of pins) {
-        const view = availablePhotos(this).find(p => p.id === pin.expected.id && proposedTagMatches(p, pin.tag));
+        const view = availablePhotos(this,true).find(p => p.id === pin.expected.id && proposedTagMatches(p, pin.tag));
         if (view) {
           view.displayTag = pin.tag;
           const raw=this.photoRecords.find(p=>p.id===view.id); if(raw) raw.displayTag=pin.tag;
@@ -533,7 +550,7 @@ export class Journal {
         if (ref.kind!=='pinned') continue;
         const prior = baseline.cards.find(c=>c.id===card.id)?.[f].source;
         if (sameSoijak(prior,ref)) continue;
-        const view = availablePhotos(this).find(p=>p.id===ref.id && proposedTagMatches(p,ref.tag));
+        const view = availablePhotos(this,true).find(p=>p.id===ref.id && proposedTagMatches(p,ref.tag));
         if (!view) return false;
         if (!pins.some(p=>p.expected.id===view.id)) {
           const { url:_url,...record } = view;
@@ -555,7 +572,7 @@ export class Journal {
           return false;
         }
         for(const p of pins) {
-          const view=availablePhotos(this).find(x=>x.id===p.expected.id && proposedTagMatches(x,p.tag));
+          const view=availablePhotos(this,true).find(x=>x.id===p.expected.id && proposedTagMatches(x,p.tag));
           if(view) {
             view.displayTag=p.tag;
             const raw=this.photoRecords.find(record=>record.id===view.id);if(raw)raw.displayTag=p.tag;
@@ -703,7 +720,7 @@ export class Journal {
 
   /** 저장된 사진 수(짝 칸 + 앨범) */
   count(): number {
-    let n = this.album.length;
+    let n = this.album.length+this.underseaPhotos.length;
     for (const p of this.pairMap.values()) n += (p.low ? 1 : 0) + (p.high ? 1 : 0);
     return n;
   }
@@ -712,11 +729,11 @@ export class Journal {
   photoPlan(inp: PhotoInput): PhotoPlan {
     return planPhotoWrite(inp, this.photoRecords, this.memory,this.soijak,this.memoryWritable&&this.soijakCanWrite);
   }
-  async addPhoto(inp: PhotoInput, opts: { dropOldest?: boolean; plan?: PhotoPlan } = {}): Promise<AddResult> {
+  async addPhoto(inp: PhotoInput, opts: { dropOldest?: boolean; plan?: PhotoPlan; replacePair?: string } = {}): Promise<AddResult> {
     if (this.clearing) return {status:'cancelled'};
     const input={...inp};
     const plan=structuredClone(opts.plan ?? this.photoPlan(input));
-    if(plan.mode==='blocked' || (plan.mode==='evict' && !opts.dropOldest)) return {status:'full'};
+    if(plan.mode==='blocked' || (plan.mode==='evict' && !opts.dropOldest) || (plan.pairReplace && plan.pairReplace!==opts.replacePair)) return {status:'full'};
     const life=this.life;
     this.mutation++;
     const task=this.writeChain.then(async ():Promise<AddResult>=>{
@@ -735,12 +752,13 @@ export class Journal {
           this.notice(SOIJAK_JOURNAL_T.addPhoto_task);
           return {status:'cancelled'};
         }
-        const view=availablePhotos(this).find(p=>p.id===saved.photo!.id && p.displayTag===saved.photo!.displayTag);
+        const view=availablePhotos(this,true).find(p=>p.id===saved.photo!.id && p.displayTag===saved.photo!.displayTag);
         if(!view) return {status:'cancelled'};
         this.unseen++;
         this.unseenPhotos=true;
+        for(const stamp of saved.stamps??[])if(this.stamps.applyStored(stamp)){this.unseen++;this.unseenFound=true;}
         this.emit(); this.announce();
-        return {status:'added',replaced:!!saved.replaced,pairCompleted:!!saved.pairCompleted,photo:view};
+        return {status:'added',replaced:!!saved.replaced,pairCompleted:!!saved.pairCompleted, ...(input.undersea?{underseaPairCompleted:!!saved.underseaPairCompleted}:{}),photo:view};
       } catch {
         if(life===this.life && !this.clearing) {
           this.notice(SOIJAK_JOURNAL_T.addPhoto_task_2);
@@ -774,9 +792,10 @@ export class Journal {
       if (p.low) URL.revokeObjectURL(p.low.url);
       if (p.high) URL.revokeObjectURL(p.high.url);
     }
-    for (const a of this.album) URL.revokeObjectURL(a.url);
+    for (const a of [...this.album,...this.underseaPhotos]) URL.revokeObjectURL(a.url);
     this.pairMap.clear();
     this.album = [];
+    this.underseaPhotos=[];
     this.photoRecords=[];
     this.quiz = null;
     this.resetUnseen();

@@ -8,6 +8,7 @@ import { enableGimpoObservation } from './neighbors';
 import { enableGimpoTraining } from '../gimpo/entry';
 import { SOIJAK_FEATURES, type SoijakFeatures } from './soijak-content';
 import type { SailingFeatures } from '../play/sailing-features';
+import type { UnderseaFeatures } from '../play/undersea';
 
 export interface RollbookCard {
   readonly id: string;
@@ -623,6 +624,7 @@ export function archipelagoRollbookSections(flags: ArchipelagoRollbookOptions): 
 export interface MungapRollbookOptions {
   readonly mungap?: boolean;
   readonly sailing?: SailingFeatures;
+  readonly undersea?: UnderseaFeatures;
   readonly archipelago?: ArchipelagoRollbookOptions;
   /** 실제 육상 경로 검수 완료 후에만 true로 제공한다. */
   readonly land?: boolean;
@@ -690,6 +692,17 @@ export function getRollbookSections(options: MungapRollbookOptions = {}): readon
     ...card,
     body: card.body.replace('시작 화면에서 [문갑도 선상 체험]을 누른 뒤 [출항하기]를 선택하세요.', '덕적군도 해도에서 문갑도 선상 작업대를 확인하고 배로 직접 항해하세요.'),
   } : card) : selectedCards;
-  return [...sailingGuidance(base, options.sailing), { ...MUNGAP_ROLLBOOK_SECTION, cards },
+  const guidance=sailingGuidance(base,options.sailing).map(section=>({
+    ...section,cards:section.cards.map(card=>{
+      if(card.id!=='local-map'||!options.undersea||(!options.undersea.depth&&!options.undersea.look))return card;
+      const f=options.undersea;
+      return {...card,body:card.body+'\n\n'+
+        (f.depth?'[물 밑]에서 배를 멈추고 깊이를 재세요. 해도에 적어 둔 깊이는 물때에 따라 바뀌어요. ':'')+
+        (f.look?'낮에 탐사선을 천천히 몰거나 멈추고 [물 밑 보기]를 열면 둥근 창으로 얕은 바닥을 볼 수 있어요. ':'')+
+        (f.pair?'풀등에서 물 밑 그림을 남긴 뒤 물이 빠지면 같은 자리에 걸어가 두 모습을 짝지을 수 있어요. ':'')+
+        '게임 속 바다 모형의 깊이예요. 실제 항해에는 쓸 수 없어요.'};
+    })
+  }));
+  return [...guidance, { ...MUNGAP_ROLLBOOK_SECTION, cards },
     ...(options.archipelago ? archipelagoRollbookSections(options.archipelago) : [])];
 }

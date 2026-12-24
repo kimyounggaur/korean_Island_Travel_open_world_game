@@ -3,6 +3,8 @@
  * IndexedDB를 작은 감싸개로 쓰고, 쓸 수 없는 환경(사생활 보호 모드 등)에서는 메모리로만 돈다.
  */
 import type { Stamp } from './stamps';
+import { UNDERSEA_PAIR_T as UT } from '../ui/texts';
+import { validUnderseaMeta, sameUnderseaMeta, samePairPose, validPairLevel, UNDERSEA_PAIR_LIMIT, UNDERSEA_FIRST_STAMP, UNDERSEA_PAIR_STAMP, type UnderseaPhotoMeta } from './undersea-record';
 import {
   SEAMANSHIP_MEMORY_KEY, decodeSeamanship, emptySeamanship, mergeSeamanship, seamanshipEvidence, unchangedSeamanship,
   type SeamanshipDelta, type SeamanshipOptions, type StoredSeamanship, type SeamanshipEvidence,
@@ -44,6 +46,8 @@ export interface PhotoRecord {
   displayTag?: string;
   /** Newly verified fixed viewpoint only; old and roaming photos have no poseVersion. */
   poseVersion?: 'soijak-v1';
+  /** Dedicated pair metadata; not an ordinary viewpoint or album photo. */
+  undersea?: UnderseaPhotoMeta;
 }
 
 export interface QuizAnswer {
@@ -92,7 +96,8 @@ export const MAX_PHOTOS = 60;
 export interface PhotoPlan {
   generation: number;
   mode: 'add' | 'replace' | 'evict' | 'blocked';
-  blockedReason?: 'capacity' | 'schema';
+  blockedReason?: 'capacity' | 'schema' | 'pair';
+  pairReplace?: string;
   remove: string[];
   /** Stable identities and dependency fingerprints: never approve a different photo or exhibition. */
   identities: string[];
@@ -112,6 +117,8 @@ export interface StorePhotoResult {
   photo?: PhotoRecord;
   replaced?: boolean;
   pairCompleted?: boolean;
+  underseaPairCompleted?: boolean;
+  stamps?: Stamp[];
 }
 export interface StoreSoijakResult { ok: boolean; memory: SoijakMemory; writable: boolean }
 export interface StoreSoyaResult extends SoyaChangeResult { writable: boolean }
@@ -144,7 +151,7 @@ function matchingPin(actual: PhotoRecord | undefined, check: PinCheck): PhotoRec
   const old = check.expected;
   if (old.displayTag || actual.seq !== old.seq || actual.vp !== old.vp || actual.slot !== old.slot ||
       actual.clock !== old.clock || actual.t !== old.t || actual.level !== old.level ||
-      actual.poseVersion !== old.poseVersion || actual.blob.size !== old.blob.size || actual.blob.type !== old.blob.type) return null;
+      actual.poseVersion !== old.poseVersion || !sameUnderseaMeta(actual.undersea,old.undersea) || actual.blob.size !== old.blob.size || actual.blob.type !== old.blob.type) return null;
   return { ...actual, displayTag: check.tag };
 }
 
@@ -160,17 +167,32 @@ function normalizeIjakPhotos(memory: IjakMemory, photos: readonly PhotoRecord[])
   return sameSoijak(next,memory) ? memory : next;
 }
 function identity(p: PhotoRecord): string {
-  return JSON.stringify([p.id,p.displayTag,p.seq,p.vp,p.slot,p.clock,p.t,p.level,p.poseVersion,p.blob.size,p.blob.type]);
+  return JSON.stringify([p.id,p.displayTag,p.seq,p.vp,p.slot,p.clock,p.t,p.level,p.poseVersion,p.undersea,p.blob.size,p.blob.type]);
 }
 export function planPhotoWrite(input: PhotoWriteInput, photos: readonly PhotoRecord[], ijak: IjakMemory, soijak: SoijakMemory,
   writable = true): PhotoPlan {
-  const sameSlot = input.slot === 'free' ? [] : photos.filter(p=>p.vp===input.vp && p.slot===input.slot);
-  const removal = [...sameSlot];
+  const mark = input.undersea;
+  const valid = !mark || (input.slot==='free' && input.vp==='' && validUnderseaMeta(mark) && validPairLevel(mark,input.level));
+  const pairPhotos = photos.filter(p=>validUnderseaMeta(p.undersea));
+  const samePair = mark && valid ? pairPhotos.filter(p=>p.undersea!.mark.id===mark.mark.id) : [];
+  const first = samePair.find(p=>p.undersea!.phase==='submerged');
+  const pairInvalid = !valid || !!mark && ((first && !samePairPose(first.undersea!.mark,mark.mark)) ||
+    (mark.phase==='exposed' && !first));
+  const removal = mark ? samePair.filter(p=>p.undersea!.phase===mark.phase) : input.slot==='free' ? [] :
+    photos.filter(p=>!p.undersea&&p.vp===input.vp&&p.slot===input.slot);
+  let pairReplace: string|undefined;
   let mode: PhotoPlan['mode'] = removal.length ? 'replace':'add';
   let blockedReason: PhotoPlan['blockedReason'];
-  if (!removal.length && photos.length >= MAX_PHOTOS) {
-    const free = photos.filter(p=>p.slot==='free').sort((a,b)=>a.seq-b.seq);
-    const count = photos.length - MAX_PHOTOS + 1;
+  if (pairInvalid) {mode='blocked';blockedReason='pair';}
+  else if(mark && !samePair.length) {
+    const oldest=pairPhotos.slice().sort((a,b)=>a.seq-b.seq).map(p=>p.undersea!.mark.id);
+    if(new Set(oldest).size>=UNDERSEA_PAIR_LIMIT){
+      pairReplace=oldest[0];removal.push(...pairPhotos.filter(p=>p.undersea!.mark.id===pairReplace));mode='replace';
+    }
+  }
+  if (mode!=='blocked' && photos.length-removal.length >= MAX_PHOTOS) {
+    const free = photos.filter(p=>p.slot==='free'&&!p.undersea&&!removal.some(r=>r.id===p.id)).sort((a,b)=>a.seq-b.seq);
+    const count = photos.length-removal.length-MAX_PHOTOS+1;
     if (free.length < count) { mode = 'blocked'; blockedReason='capacity'; }
     else { mode = 'evict'; removal.push(...free.slice(0,count)); }
   }
@@ -196,7 +218,7 @@ export function planPhotoWrite(input: PhotoWriteInput, photos: readonly PhotoRec
       }
     }
   }
-  return { generation: ijak.generation, mode, ...(blockedReason ? {blockedReason} : {}), remove:removal.map(p=>p.id).sort(),
+  return { generation: ijak.generation, mode, ...(blockedReason ? {blockedReason} : {}), ...(pairReplace ? {pairReplace} : {}), remove:removal.map(p=>p.id).sort(),
     identities:removal.map(identity).sort(), dependencies:deps.sort(), cards:affected.size, ijak:ijakImpact, rack,cabin };
 }
 function photoMutation(input: PhotoWriteInput, expected: PhotoPlan, photos: PhotoRecord[], rawIjak:unknown, rawSoijak:unknown, tag:string): StorePhotoResult {
@@ -216,8 +238,12 @@ function photoMutation(input: PhotoWriteInput, expected: PhotoPlan, photos: Phot
   if (b.writable && !sameSoijak(nextSoijak,b.memory)) nextSoijak.version++;
   const had = input.slot!=='free' && photos.some(p=>p.vp===input.vp && p.slot==='low') && photos.some(p=>p.vp===input.vp && p.slot==='high');
   const has = input.slot!=='free' && newPhotos.some(p=>p.vp===input.vp && p.slot==='low') && newPhotos.some(p=>p.vp===input.vp && p.slot==='high');
+  const meta=input.undersea;
+  const complete=!!meta && meta.phase==='exposed' && !photos.some(p=>p.undersea?.mark.id===meta.mark.id && p.undersea.phase==='exposed');
+  const candidateStamps:Stamp[]=meta?[{id:UNDERSEA_FIRST_STAMP,title:UT.stampFirst,clock:input.clock,level:input.level},
+    ...(complete?[{id:UNDERSEA_PAIR_STAMP,title:UT.stampPair,clock:input.clock,level:input.level}]:[])]:[];
   return { ok:true, ...base, photos:newPhotos, ijak: a.writable?nextIjak:a.memory, soijak:b.writable?nextSoijak:b.memory, photo,
-    replaced:plan.mode==='replace', pairCompleted:!had&&has };
+    replaced:plan.mode==='replace', pairCompleted:!had&&has, ...(meta?{underseaPairCompleted:complete,stamps:candidateStamps}: {}) };
 }
 function prepareSoijak(raw:unknown, rawIjak:unknown, photos:PhotoRecord[], expected:SoijakMemory, desired:SoijakMemory, pins:readonly PinCheck[], repair:boolean) {
   const { memory,writable } = decodeSoijak(raw,decodeIjak(rawIjak).memory.generation);
@@ -484,6 +510,7 @@ export class MemoryStore implements JournalStore {
       if (result.ijakWritable && !sameSoijak(decodeIjak(this.ijak).memory,result.ijak)) this.ijak = cloneIjak(result.ijak);
       if (result.soijakWritable && !sameSoijak(decodeSoijak(this.soijak,result.ijak.generation).memory,result.soijak)) this.soijak = cloneSoijak(result.soijak);
       this.photos = photos;
+      if(result.stamps){result.stamps=result.stamps.filter(s=>!this.stamps.has(s.id));for(const s of result.stamps)this.stamps.set(s.id,{...s});}
     }
     return result;
   }
@@ -849,8 +876,8 @@ class IdbStore implements JournalStore {
     }
   }
   async writePhotoAtomic(input: PhotoWriteInput, plan: PhotoPlan, tag: string): Promise<StorePhotoResult> {
-    const tx = this.db.transaction([S_META,S_PHOTOS],'readwrite'), done = txDone(tx);
-    const meta = tx.objectStore(S_META), photos = tx.objectStore(S_PHOTOS);
+    const tx = this.db.transaction([S_META,S_PHOTOS,S_STAMPS],'readwrite'), done = txDone(tx);
+    const meta = tx.objectStore(S_META), photos = tx.objectStore(S_PHOTOS), stamps=tx.objectStore(S_STAMPS);
     try {
       const [rawIjak, rawSoijak, all] = await Promise.all([asPromise(meta.get(IJAK_MEMORY_KEY)),asPromise(meta.get(SOIJAK_MEMORY_KEY)),
         asPromise(photos.getAll() as IDBRequest<PhotoRecord[]>)]);
@@ -858,6 +885,9 @@ class IdbStore implements JournalStore {
       if (result.ok && result.photo) {
         for (const id of plan.remove) photos.delete(id);
         photos.put(result.photo);
+        const fresh:Stamp[]=[];
+        for(const stamp of result.stamps??[]){if(!await asPromise(stamps.get(stamp.id))){stamps.put(stamp);fresh.push(stamp);}}
+        if(result.stamps)result.stamps=fresh;
         if (result.ijakWritable && !sameSoijak(decodeIjak(rawIjak).memory,result.ijak)) meta.put({ key:IJAK_MEMORY_KEY,...result.ijak });
         if (result.soijakWritable && !sameSoijak(decodeSoijak(rawSoijak,result.ijak.generation).memory,result.soijak)) meta.put(result.soijak);
       }

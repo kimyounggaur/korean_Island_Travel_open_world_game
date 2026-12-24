@@ -1,12 +1,14 @@
 import { getRollbookSections, type ArchipelagoRollbookOptions } from './rollbook-content';
 import type { SailingFeatures } from '../play/sailing-features';
+import type { UnderseaFeatures } from '../play/undersea';
+import type { DepthMark } from '../ui/chart-depths';
 import { CARD_IDS, FACTS, GRADE, NOTES, tideNote } from './island-facts';
 import { isUnnamed, type RegistryFile } from './island-registry';
 import type { IslandsFile } from './islands';
 import type { ChartFile } from './incheon-chart';
 import { noteAuthor, noteText, revealed, visitedHints, type VillageContext } from '../village/notes';
 import { villageStampId, type HintId } from '../journal/record-box';
-import { VILLAGE_T } from '../ui/texts';
+import { VILLAGE_T, UNDERSEA_T } from '../ui/texts';
 import type { Stamp } from '../journal/stamps';
 import type { SourceRef } from '../archipelago/memory';
 import type { Journal } from '../journal/journal';
@@ -31,6 +33,7 @@ export interface SearchEntry {
   mungapReply?: true;
   archipelagoRef?: SourceRef;
   villageHint?: HintId;
+  depthMark?: true;
 }
 export const normalizeSearch = (s: string): string => s.normalize('NFKC').toLocaleLowerCase('ko').replace(/\s+/g, ' ').trim();
 const compact = (s: string) => normalizeSearch(s).replace(/\s/g, '');
@@ -63,9 +66,11 @@ export function buildSearchIndex(
   books:readonly BookSearchEntry[] = [],
   tasks:readonly TaskSearchEntry[] = [],
   sailing?:SailingFeatures,
+  depths:readonly DepthMark[] = [],
+  undersea?:UnderseaFeatures,
 ): SearchEntry[] {
   const out: SearchEntry[] = [];
-  for (const s of getRollbookSections({ mungap: mungap?.enabled, land: mungap?.land, sailing, archipelago: mungap?.archipelago })) for (const c of s.cards) {
+  for (const s of getRollbookSections({ mungap: mungap?.enabled, land: mungap?.land, sailing, archipelago: mungap?.archipelago, undersea })) for (const c of s.cards) {
     out.push({kind:'rollbook',id:c.id,section:s.id,title:c.title,description:s.title,text:[s.title,s.summary,c.title,c.caption,c.body,c.alt].join(' ')});
   }
   const chartIds = new Set(chart.islands.map(x => x.id));
@@ -119,6 +124,10 @@ export function buildSearchIndex(
     const title = hint ? `${s.name} · ${hint}` : s.name;
     out.push({kind:'observation',id:s.id,title,description:'관측 사진 지점 · 현재 바다',text:[title,'관측 사진 물때 사진기',...soijakSpotAliases(s.id, SOIJAK_FEATURES)].join(' ')});
   }
+  if(undersea?.depth)depths.forEach((p,i)=>{
+    const title=UNDERSEA_T.markName(i);
+    out.push({kind:'observation',id:p.id,title,description:`내가 잰 곳 · 게임 시각 ${p.clock}`,text:`${title} 수심 물 밑 해도`,hasPoint:true,depthMark:true});
+  });
   if (village) {
     for (const [hint, notes] of revealed(village)) {
       for (const n of notes) {

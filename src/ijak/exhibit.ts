@@ -21,8 +21,8 @@ export function proposedTagMatches(photo: PhotoView, tag: string): boolean {
   return photo.displayTag ? photo.displayTag === tag : draftTags.get(photo) === tag;
 }
 
-export function availablePhotos(journal: Journal): PhotoView[] {
-  const all = [...journal.album];
+export function availablePhotos(journal: Journal, includeUndersea = false): PhotoView[] {
+  const all = [...journal.album,...(includeUndersea?(journal.underseaPhotos??[]):[])];
   for (const id of journal.pairedIds) {
     const p = journal.pair(id);
     if (p.low) all.push(p.low);
@@ -58,7 +58,7 @@ function resolveFrame(journal: Journal, ref: FrameRef, fallback: TideSlot): Reso
     const photo = journal.pair(ref.vp)[ref.slot];
     return photo ? { kind: 'photo', photo } : { kind: 'sketch', tide: ref.slot };
   }
-  const photo = availablePhotos(journal).find(p => p.id === ref.id && proposedTagMatches(p, ref.tag));
+  const photo = availablePhotos(journal,true).find(p => p.id === ref.id && proposedTagMatches(p, ref.tag));
   return photo ? { kind: 'photo', photo } : { kind: 'sketch', tide: fallback };
 }
 export function resolveDisplay(journal: Journal, display = journal.ijakMemory.display): ResolvedDisplay {

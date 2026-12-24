@@ -3,7 +3,7 @@
 import { SEAMANSHIP_TEXT as T } from '../ui/texts';
 
 export const SEAMANSHIP_MEMORY_KEY = 'seamanship:memory:v1';
-export const SKILLS = ['dock', 'tide', 'nav', 'rope'] as const;
+export const SKILLS = ['dock', 'tide', 'nav', 'rope', 'depth'] as const;
 export type Skill = typeof SKILLS[number];
 const LEVELS = ['learning', 'familiar', 'fluent'] as const;
 export type SkillLevel = typeof LEVELS[number];
@@ -47,6 +47,9 @@ export interface SeamanshipOptions {
   lesson: boolean;
   nav: boolean;
   rope: boolean;
+  depth?: boolean;
+  underseaLook?: boolean;
+  underseaPair?: boolean;
 }
 export const BASE_SEAMANSHIP: SeamanshipOptions = { rest:false, lesson:false, nav:false, rope:false };
 export interface SeamanshipChange {
@@ -71,7 +74,8 @@ export function emptySeamanship(generation=0, reconciled=false): SeamanshipMemor
 export const availableDeeds = (skill: Skill, options: SeamanshipOptions): DeedId[] =>
   DEEDS.filter(id => id.startsWith(skill + '.') && (skill !== 'nav' || options.nav) &&
     (skill !== 'rope' || options.rope) && (id !== 'rope.lesson' || options.lesson) &&
-    (id !== 'tide.rest' || options.rest));
+    (id !== 'tide.rest' || options.rest) &&
+    (skill !== 'depth' || (id==='depth.look' ? options.underseaLook : id==='depth.pair' ? options.underseaPair : options.depth)));
 
 /** Changes in availability alone never change a stored rank. */
 export function skillLevel(count: number, available: number): SkillLevel | undefined {

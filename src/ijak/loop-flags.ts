@@ -11,7 +11,13 @@ const combinations:Record<string,readonly string[]> = {
 export function loopFlags(env:Record<string,unknown>, search:string, regionEnabled:boolean, walks:boolean, residents:boolean, music=true):LoopFlags {
   const previews = new URLSearchParams(search).getAll('preview');
   const preview = previews.length === 1 ? previews[0] : '';
-  const requested = Object.hasOwn(combinations,preview) ? combinations[preview] : [preview];
+  // M4's preview needs the existing notebook, its tabs, and Haneul's tide
+  // remark as evidence. Do not force any of the other village previews on.
+  const underseaBook=regionEnabled&&(preview==='undersea-all'||(
+    env.VITE_UNDERSEA_DEPTH==='1'&&env.VITE_UNDERSEA_LOOK==='1'&&
+    (env.VITE_UNDERSEA_PAIR==='1'||preview==='twotides')));
+  const requested = [...(Object.hasOwn(combinations,preview) ? combinations[preview] : [preview]),
+    ...(underseaBook?['book','tabs','tides']:[])];
   const on = (key:keyof LoopFlags, variable:string) => env[variable] === '1' || requested.includes(key);
   const local = regionEnabled && walks;
   const board = local && on('board','VITE_LOOP1_BOARD');

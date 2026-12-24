@@ -1,5 +1,6 @@
 import { chartChoices, drawChartAnnotations, type ChartHit as HitRegion } from './chart-annotations';
 import type { MapPin } from './chart-pins';
+import type { DepthMark } from './chart-depths';
 import type { PortSpec } from '../play/port-travel';
 import { layoutLocalPortMarks, drawPortGroup, portBox, PORT_PX, type PortMark } from './port-marks';
 /**
@@ -81,6 +82,7 @@ export interface MapSpec {
   /** 읽은 쪽지와 필터를 통과한 핀. 큰 해도에서만 그린다. */
   hints?: readonly MapHint[];
   pins?: readonly MapPin[];
+  depths?: readonly DepthMark[];
   bounds: Bounds;
   /** 높이 자료가 유효한 범위. 밖은 깊은 물로 가정하지 않는다. */
   terrainBounds?: Bounds;
@@ -255,7 +257,7 @@ export function mapCanvasSize(avail: number, viewportHeight: number, tabsBottom:
   return { w, h };
 }
 
-export type SeaSelection = { kind: 'spot' | 'label' | 'bar' | 'pier' | 'port' | 'hint' | 'pin'; id: string };
+export type SeaSelection = { kind: 'spot' | 'label' | 'bar' | 'pier' | 'port' | 'hint' | 'pin' | 'depth'; id: string };
 export interface SeaRecordState {
   spots?: ReadonlyMap<string, 'low' | 'high' | 'both'>;
   visited?: ReadonlySet<string>;
@@ -431,6 +433,15 @@ export class SeaMapUi {
     this.schedule();
   }
 
+  setDepths(depths: readonly DepthMark[]): void {
+    this.spec.depths = depths;
+    this.hits = this.hits.filter(h => h.kind !== 'depth');
+    if(this.selection?.kind === 'depth' && !this.find('depth',this.selection.id)) {
+      this.focusPending=null;this.clearSelection();
+    }
+    this.schedule();
+  }
+
   setRecordState(state: SeaRecordState = {}): void {
     const a = this.records;
     // MapSheet의 물때 갱신마다 새 Map/Set을 넘겨도 바탕을 불필요하게 다시 만들지 않는다.
@@ -459,6 +470,7 @@ export class SeaMapUi {
 
   private find(kind: SeaSelection['kind'], id: string): { x: number; z: number } | undefined {
     if (kind === 'pin') return this.spec.pins?.find(p => p.id === id);
+    if (kind === 'depth') return this.spec.depths?.find(p => p.id === id);
     if (kind === 'hint') return this.spec.hints?.find(p => p.id === id);
     if (kind === 'port') {
       const p = this.spec.ports?.find(p => p.id === id);
@@ -1025,9 +1037,9 @@ export class SeaMapUi {
       const hit = this.hits.find((h) => h.kind === 'label' && h.id === req.id);
       if (hit) { hit.x = x; hit.y = y; hit.box = { x: pos.x, y: pos.y, w: req.w, h: req.h }; }
     }
-    if (this.spec.hints?.length || this.spec.pins?.length) {
+    if (this.spec.hints?.length || this.spec.pins?.length || this.spec.depths?.length) {
       for (const hit of this.hits) if (hit.kind === 'label' && hit.box) reserves.push(hit.box);
-      drawChartAnnotations(ctx, w, h, P, this.spec.hints ?? [], this.spec.pins ?? [], this.hits, reserves, selected);
+      drawChartAnnotations(ctx, w, h, P, this.spec.hints ?? [], this.spec.pins ?? [], this.hits, reserves, selected, this.spec.depths, this.level);
     }
     // 세워 둔 배: 내 모양보다 조금 작게, 내 모양 아래에
     if (anchoredBoat && now?.boat) {

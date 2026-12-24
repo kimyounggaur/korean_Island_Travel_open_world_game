@@ -1,4 +1,4 @@
-import { VILLAGE_COPY } from "../ui/texts";
+import { VILLAGE_COPY, UNDERSEA_PAIR_T as UT } from "../ui/texts";
 import type { IjakLayout } from '../ijak/layout';
 import type { Placements } from '../ijak/residents';
 import type { Journal, Pair } from '../journal/journal';
@@ -12,7 +12,7 @@ const kinds=['heard','seen','sure'] as const;
 type Kind=typeof kinds[number];
 export type BookFlags={
   board?:boolean;tides?:boolean;asks?:boolean;look?:boolean;tunes?:boolean;book?:boolean;
-  residentComparison?:boolean;musicAvailable?:boolean;doyun?:boolean;haneul?:boolean;
+  residentComparison?:boolean;musicAvailable?:boolean;doyun?:boolean;haneul?:boolean;undersea?:boolean;
 };
 export const BOOK_ITEMS:Record<BookId,{title:string;finish:string}>={
   b01:{title:'풀등',finish:VILLAGE_COPY.book.text01},
@@ -23,6 +23,7 @@ export const BOOK_ITEMS:Record<BookId,{title:string;finish:string}>={
   b06:{title:VILLAGE_COPY.book.text10,finish:VILLAGE_COPY.book.text11},
   b07:{title:VILLAGE_COPY.book.text12,finish:VILLAGE_COPY.book.text13},
   b08:{title:VILLAGE_COPY.book.text14,finish:VILLAGE_COPY.book.text15},
+  b09:{title:UT.bookTitle,finish:UT.bookFinish},
 };
 const labels={heard:VILLAGE_COPY.book.text16,seen:VILLAGE_COPY.book.text17,sure:VILLAGE_COPY.book.text18};
 const short={heard:VILLAGE_COPY.book.text19,seen:VILLAGE_COPY.book.text20,sure:VILLAGE_COPY.book.text21};
@@ -49,6 +50,7 @@ export function bookSlots(id:BookId,f:BookFlags,targets?:readonly LookTarget[]):
     b06:[board,true,true],
     b07:[board&&tides,tides,tides&&f.residentComparison!==false],
     b08:[tunes,tunes,tunes],
+    b09:[!!f.undersea&&tides,!!f.undersea,!!f.undersea],
   };
   return kinds.filter((_,i)=>choices[id][i]);
 }
@@ -104,11 +106,14 @@ export function deriveBookEvidence(d:EvidenceInput,flags:BookFlags,targets?:read
   add('b08','heard',m.tunes.heard[0]&&'tune:'+m.tunes.heard[0]);
   add('b08','seen',m.tunes.learned[0]&&'learn:'+m.tunes.learned[0]);
   add('b08','sure',m.tunes.carried[0]&&'carry:'+m.tunes.carried[0]);
+  add('b09','heard',heard('haneul-high'));
+  add('b09','sure',d.stamp('undersea-pair')&&'undersea:pair');
   return results;
 }
 function evidenceText(source:string){
   const [head,...tail]=source.split(':'),id=tail.join(':');
   switch(head){
+    case 'undersea':return id==='look'?UT.bookLook:UT.bookPair;
     case 'note':return VILLAGE_COPY.book.text48+id+VILLAGE_COPY.book.text49;
     case 'line':return (residentLabel[id.split('-')[0]]??VILLAGE_COPY.book.text50)+VILLAGE_COPY.book.text51;
     case 'ask':return (residentLabel[id]??VILLAGE_COPY.book.text50)+VILLAGE_COPY.book.text52;

@@ -1,12 +1,14 @@
 import { CHART_FONT } from './chart-art';
 import { PIN_STYLE, type MapPin } from './chart-pins';
+import type { DepthMark } from './chart-depths';
+import { markDepthText } from '../play/undersea';
 import { placeLabels, type LabelBox, type XZ } from './chart-view';
 import type { MapHint, SeaSelection } from './sea-map';
 
 export interface ChartHit extends SeaSelection {
   x: number; y: number; ax: number; ay: number; r: number; box?: LabelBox;
 }
-const priority = (s: SeaSelection): number => s.kind === 'pin' ? 2 : s.kind === 'hint' ? 1 : 0;
+const priority = (s: SeaSelection): number => s.kind === 'pin' || s.kind === 'depth' ? 2 : s.kind === 'hint' ? 1 : 0;
 
 /** 인출선의 시작과 끝, 귀띔 글을 같은 표식으로 취급한다. 겹친 무리는 바깥쪽부터 모두 고를 수 있다. */
 export function chartChoices(hits: readonly ChartHit[], x: number, y: number): SeaSelection[] {
@@ -47,13 +49,14 @@ export function drawChartAnnotations(
   ctx: CanvasRenderingContext2D, w: number, h: number, project: (x:number, z:number) => XZ,
   hints: readonly MapHint[], pins: readonly MapPin[], hits: ChartHit[], reserved: LabelBox[],
   selected: (kind: SeaSelection['kind'], id:string) => boolean,
+  depths: readonly DepthMark[] = [], water = 0,
 ): void {
-  if (!hints.length && !pins.length) return;
+  if (!hints.length && !pins.length && !depths.length) return;
   ctx.save();
   ctx.lineJoin = 'round';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const marker = (kind: 'hint' | 'pin', data: MapPin | MapHint, besideSpot = false): ChartHit | null => {
+  const marker = (kind: 'hint' | 'pin' | 'depth', data: MapPin | MapHint | DepthMark, besideSpot = false): ChartHit | null => {
     const [ax, ay] = project(data.x, data.z);
     if (!(ax >= 0 && ay >= 0 && ax < w && ay < h)) return null;
     const spot = besideSpot && hits.find(t => t.kind === 'spot' && t.ax === ax && t.ay === ay);
@@ -124,6 +127,22 @@ export function drawChartAnnotations(
     ctx.beginPath(); ctx.arc(x, y, 10.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     ctx.font = 'bold 12px sans-serif'; ctx.fillStyle = paper;
     ctx.fillText(shape, x, y + .5);
+  }
+  for (const mark of depths) {
+    const hit=marker('depth',mark);
+    if(!hit)continue;
+    const {x,y}=hit, ink='#226d71', text=markDepthText(mark.bottom,water);
+    ctx.fillStyle=ink;ctx.strokeStyle=paper;ctx.lineWidth=2;
+    ctx.beginPath();ctx.arc(x,y,5.5,0,2*Math.PI);ctx.fill();ctx.stroke();
+    ctx.font=`600 13px ${CHART_FONT}`;
+    const width=Math.ceil(ctx.measureText(text).width)+8;
+    const pos=placeLabels([{id:mark.id,x,y,w:width,h:18,r:10,centered:false,wide:true,prio:0}],w,h,3,reserved)[0];
+    if(pos){
+      const tx=pos.x+width/2,ty=pos.y+9;
+      ctx.strokeStyle=paper;ctx.lineWidth=4;ctx.strokeText(text,tx,ty);
+      ctx.fillStyle=ink;ctx.fillText(text,tx,ty);
+      hit.box={x:pos.x,y:pos.y,w:width,h:18};reserved.push(hit.box);
+    }
   }
   ctx.restore();
 }

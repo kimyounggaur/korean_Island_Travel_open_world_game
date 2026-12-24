@@ -15,6 +15,12 @@ it('no phantom locations, strict flags and no implicit dependencies',()=>{
 });
 
 it('recognizes new independent flags and explicit combinations only',()=>{
+  expect(loopFlags({},'?preview=undersea-all',true,true,true)).toEqual({...inactive,book:true,tabs:true,tides:true,board:false,rest:false});
+  expect(loopFlags({},'?preview=undersea-all',false,true,true)).toEqual(loopFlags({},'',false,true,true));
+  const undersea={VITE_UNDERSEA_DEPTH:'1',VITE_UNDERSEA_LOOK:'1',VITE_UNDERSEA_PAIR:'1'};
+  expect(loopFlags(undersea,'',true,true,true)).toEqual(loopFlags({},'?preview=undersea-all',true,true,true));
+  expect(loopFlags(undersea,'',false,true,true)).toEqual(loopFlags({},'',false,true,true));
+  expect(loopFlags({...undersea,VITE_UNDERSEA_PAIR:'0'},'?preview=twotides',true,true,true)).toEqual(loopFlags({},'?preview=undersea-all',true,true,true));
   expect(loopFlags({},'?preview=rest-rewind',true,true,true)).toMatchObject({rest:true,rewind:true,asks:false,board:false});
   expect(loopFlags({},'?preview=tide-story',true,true,true)).toMatchObject({board:true,asks:true,rewind:true,look:false,chain:false});
   expect(Object.values(loopFlags({},'?preview=village-all',true,true,true)).every(Boolean)).toBe(true);

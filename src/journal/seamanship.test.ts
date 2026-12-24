@@ -48,10 +48,10 @@ describe('seamanship • experience and guidance', () => {
     const facts = { tied:[seungbong],linked:[seungbong,ijak],cycles:['neap' as const] };
     const last = merge(next.memory,{facts});
     expect(last.added).toEqual(['nav.link','rope.all','tide.cycle']);
-    expect(last.memory.deeds).toEqual([...DEEDS].sort());
+    expect(last.memory.deeds).toEqual(DEEDS.filter(id=>!id.startsWith('depth.')).sort());
     expect(last.memory.deeds).toHaveLength(22);
     expect(last.memory.version).toBe(3);
-    expect(SKILLS.map(skill => last.memory.best[skill])).toEqual(Array(4).fill('fluent'));
+    expect(SKILLS.map(skill => last.memory.best[skill])).toEqual(['fluent','fluent','fluent','fluent',undefined]);
     expect(merge(last.memory,{facts,deeds:DEEDS})).toMatchObject({
       ok:true, changed:false, memory:last.memory, added:[], promoted:[],
     });
@@ -60,7 +60,7 @@ describe('seamanship • experience and guidance', () => {
   });
 
   it('enforces offered capabilities, never promotes on a toggle or demotes after an update', () => {
-    expect(SKILLS.map(s => availableDeeds(s,BASE_SEAMANSHIP).length)).toEqual([6,5,0,0]);
+    expect(SKILLS.map(s => availableDeeds(s,BASE_SEAMANSHIP).length)).toEqual([6,5,0,0,0]);
     const initial = merge(emptySeamanship(),{
       deeds:['rope.lesson','rope.ebb','nav.guess','tide.rest'],
       facts:{tied:[ijak],linked:[ijak,soijak]},notes:{near:true},

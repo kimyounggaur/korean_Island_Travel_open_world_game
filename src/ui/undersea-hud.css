@@ -1,0 +1,22 @@
+#underseaAction[hidden],#underseaExposed[hidden],#underseaVisit[hidden]{display:none!important}
+#underseaAction,#underseaExposed{height:50px;min-height:44px;padding:0 14px;border-radius:14px;background:var(--card);border:1px solid var(--line);font-size:calc(14px * var(--rh,1));display:inline-flex;align-items:center;justify-content:center;gap:8px}
+#underseaAction svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#underseaAction[aria-expanded=true],#underseaExposed{background:var(--sand);color:#3b2a0b;border-color:transparent;font-weight:600}
+#underseaAction[aria-disabled=true]{opacity:.72}
+#underseaVisit{margin:0;padding:.4rem .6rem;max-width:180px;font-size:calc(13px * var(--rh,1));pointer-events:none}
+.undersea-confirm{max-width:min(28rem,92vw);padding:1.2rem;border:1px solid #c8bca9;border-radius:1rem;background:#f5eddf;color:#243c40}
+.undersea-confirm::backdrop{background:#12282e88}
+.undersea-confirm p{white-space:pre-line}
+.undersea-confirm button{margin:.3rem;min-height:44px}
+@media (max-height:480px){
+  #underseaAction,#underseaExposed{height:44px;padding:0 10px}
+  /* Reuse the existing two-column boat arrangement without moving the other controls. */
+  #acts:has(#underseaAction:not([hidden])):has(#form:not([hidden])) #underseaAction{grid-column:1;grid-row:1}
+  #acts:has(#underseaExposed:not([hidden])),#acts:has(#underseaVisit:not([hidden])){grid-template-columns:auto auto;column-gap:8px}
+  #acts:has(#underseaExposed:not([hidden])) #underseaExposed{grid-column:1;grid-row:1}
+  #acts:has(#underseaVisit:not([hidden])) #underseaVisit{grid-column:1;grid-row:2}
+  #acts:is(:has(#underseaExposed:not([hidden])),:has(#underseaVisit:not([hidden]))) #viewb{grid-column:2;grid-row:1}
+  #acts:is(:has(#underseaExposed:not([hidden])),:has(#underseaVisit:not([hidden]))) #shot{grid-column:2;grid-row:2}
+  #acts:is(:has(#underseaExposed:not([hidden])),:has(#underseaVisit:not([hidden]))) .actrow{grid-column:1 / 3;grid-row:3}
+  #acts:is(:has(#underseaExposed:not([hidden])),:has(#underseaVisit:not([hidden]))):has(#look-scan:not([hidden])) #look-scan{grid-column:1;grid-row:4}
+}

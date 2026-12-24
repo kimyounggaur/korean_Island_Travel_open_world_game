@@ -24,6 +24,16 @@ vec3 outc(vec3 c){
   return mix(c,mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),step(.04045,c)),uLin);
 }`;
 
+/** Screen-space cutout in drawing-buffer pixels; disabled path does no lens work. */
+export const LENS_GLSL = `
+uniform vec3 uLens;
+uniform float uLensOn;
+float lensWeight(){
+  if(uLensOn<=0.) return 0.;
+  return uLensOn*(1.-smoothstep(max(0.,uLens.z-3.),uLens.z,distance(gl_FragCoord.xy,uLens.xy)));
+}
+`;
+
 export const TERRAIN_VERT = `
 varying vec3 vW,vN;
 void main(){
@@ -35,13 +45,14 @@ void main(){
 
 export const TERRAIN_FRAG = `
 precision highp float;
-uniform float uWater,uWet,uLight,uFogN,uFogF;
+uniform float uWater,uWet,uLight,uFogN,uFogF,uTime,uCalm;
 uniform vec3 uSun,uSunCol,uAmb,uFogC,uSkyZ;
 varying vec3 vW,vN;
 ${NOISE}
 ${OUTF}
 ${MEOK_COAST_GLSL}
 ${MEOK_RELIEF_GLSL}
+${LENS_GLSL}
 void main(){
   vec3 N=normalize(vN), V=normalize(cameraPosition-vW);
   float h=vW.y, ab=h-uWater, fd=length(cameraPosition-vW);
@@ -82,13 +93,24 @@ void main(){
   float line=ab+.23*(bank-.5)+.12*grain+.025*ripple;
   float wet=1.-smoothstep(0.,max(uWet-uWater,.14),line);
   float film=(1.-smoothstep(.03,.36,line))*smoothstep(-.42,-.01,ab);
-  c*=mix(vec3(1.),vec3(.56,.59,.62),wet);
+  float lk=lensWeight();
+  // The glass reveals submerged sand only, and fades out by 8 game metres.
+  if(lk>0.) lk*=step(0.,-ab)*(1.-smoothstep(6.,8.,-ab));
+  c*=mix(vec3(1.),vec3(.56,.59,.62),wet*(1.-lk));
   vec3 lit=c*(uAmb+uSunCol*max(dot(N,uSun),0.));
   float edge=1.-clamp(dot(V,N),0.,1.);
   lit=mix(lit,mix(uFogC,uSkyZ,.27),film*(.12+.47*edge*edge));
   float shine=max(dot(reflect(-uSun,N),V),0.);
   lit+=uSunCol*pow(shine,58.)*film*(.23+.18*grain+.06*ripple);
-  lit*=mix(vec3(1.),vec3(.48,.74,.78),smoothstep(0.,4.,-ab));
+  lit*=mix(vec3(1.),vec3(.48,.74,.78),smoothstep(0.,4.,-ab)*(1.-.5*lk));
+  if(lk>0.){
+    lit*=1.+.30*lk;
+    // Reduced motion keeps this pattern still instead of merely slowing it down.
+    float lt=uTime*(1.-uCalm);
+    float cz=nz(p*vec2(.55,.8)+vec2(.35,-.27)*lt)+nz(p*vec2(1.05,.7)-vec2(.21,.33)*lt);
+    float caus=smoothstep(1.02,1.5,cz);
+    lit+=lk*smoothstep(0.,.5,-ab)*(1.-smoothstep(5.,9.,-ab))*caus*uSunCol*.30;
+  }
   float haze=.17*smoothstep(38.,uFogN,fd);
   lit=mix(tmap(lit),uFogC,mix(haze,1.,smoothstep(uFogN,uFogF,fd)));
   gl_FragColor=vec4(outc(lit),1.);
@@ -111,6 +133,7 @@ varying vec3 vW;
 ${NOISE}
 ${OUTF}
 ${MEOK_COAST_GLSL}
+${LENS_GLSL}
 void main(){
   vec2 f=clamp((vW.xz+uL*.5)/uL,0.,1.);
   vec2 uv=(f*(uN-1.)+.5)/uN;
@@ -166,6 +189,16 @@ void main(){
     col=mix(col,vec3(.97,.99,.93)*uLight,foam);
   }
   float al=max(mix(.39,.965,smoothstep(0.,3.6,dp)),foam*.94);
+  float lk=lensWeight();
+  if(lk>0.){
+    vec3 body=mix(sh,mid,smoothstep(0.,9.,dp))*uLight*(1.+.10*ripples);
+    col=mix(col,mix(body,col,.16),lk);
+    float glass=min(mix(.06,.22,smoothstep(0.,6.,dp))+.62*smoothstep(6.,8.,dp)
+      +.30*smoothstep(22.,70.,fd),.97);
+    // Above 8m the cutout shows water rather than a transparent seabed.
+    glass=mix(glass,1.,smoothstep(6.,8.,dp));
+    al=mix(al,max(glass,foam*.94),lk);
+  }
   float fg=smoothstep(uFogN,uFogF,fd);
   col=mix(col,uFogC,fg);
   gl_FragColor=vec4(outc(tmap(col)),mix(al,1.,fg));

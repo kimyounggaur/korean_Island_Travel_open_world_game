@@ -11,7 +11,7 @@ import { getNeighbor } from '../data/neighbors';
 import { NeighborCard } from './neighbor-card';
 import { esc } from './html';
 import { fmtLevel } from './tide-card';
-import { JOURNAL_T, JOURNAL_NEIGHBOR_T, JOURNAL_TABS_T as TABS } from './texts';
+import { JOURNAL_T, JOURNAL_NEIGHBOR_T, JOURNAL_TABS_T as TABS, UNDERSEA_PAIR_T as UT } from './texts';
 import { noteIds, noteTargets, villageStampId, type NoteId, type HintId, type RouteProfile } from '../journal/record-box';
 import './journal-tabs.css';
 
@@ -70,10 +70,10 @@ interface ReadingReturn {
 
 export { esc };
 
-function slot(rec: PhotoView | null, label: string): string {
+function slot(rec: PhotoView | null, label: string, metadata = '', waterLabel = ''): string {
   const safe = esc(label);
   return rec
-    ? `<div class="slot" data-record-id="${esc(rec.id)}" tabindex="-1"><img src="${esc(rec.url)}" alt="${esc(JT.photoAlt(label))}"><span>${safe} · ${esc(rec.clock)} · ${fmtLevel(rec.level)}</span></div>`
+    ? `<div class="slot" data-record-id="${esc(rec.id)}" tabindex="-1"><img src="${esc(rec.url)}" alt="${esc(JT.photoAlt(label))}"><span>${safe} · ${esc(rec.clock)} · ${esc(waterLabel)}${fmtLevel(rec.level)}${esc(metadata)}</span></div>`
     : `<div class="slot">${JT.slotEmpty(safe)}</div>`;
 }
 
@@ -466,7 +466,8 @@ export class JournalUi {
     const stamps = j.stamps.all().filter(s => (!s.id.startsWith('village-hint-') || visible.has(s.id))
       && (!s.id.startsWith('village-ask-') || this.loop?.asks)
       && (!s.id.startsWith('village-chain-') || this.loop?.chain)
-      && (!s.id.startsWith('village-tune-') || this.loop?.tunes));
+      && (!s.id.startsWith('village-tune-') || this.loop?.tunes)
+      && (!s.id.startsWith('undersea-') || j.underseaPairsEnabled));
     h += stamps.length
       ? `<div class="stamps">${stamps.map((s) => `<div class="stamp" data-record-id="${esc(s.id)}" tabindex="-1">${esc(s.title)}<small>${esc(JT.stampMeta(s.clock, fmtLevel(s.level)))}</small></div>`).join('')}</div>`
       : `<p>${JT.stampsEmpty}</p>`;
@@ -536,6 +537,15 @@ export class JournalUi {
         quizShown = true;
         h += this.quizHtml(p.low, p.high);
       }
+    }
+    if(j.underseaPairsEnabled){
+      const pairs=j.underseaPairs;
+      h += `<h3 tabindex="-1">${UT.heading}</h3>`;
+      for(const p of pairs){
+        const depth=p.submerged?.undersea ? UT.depth(p.submerged.level-p.submerged.undersea.mark.bottom) : '';
+        h+=`<div class="pair undersea-journal-pair" data-undersea-pair="${esc(p.id)}">${slot(p.submerged,UT.submerged,depth,UT.water)}${slot(p.exposed,UT.exposed,'',UT.water)}</div>`;
+      }
+      if(!pairs.length)h+=`<p>${UT.empty}</p>`;
     }
     h += `<h3 tabindex="-1">${JT.albumH}</h3>`;
     h += j.album.length ? `<div class="grid">${j.album.map((f) => `<img data-record-id="${esc(f.id)}" tabindex="-1" src="${esc(f.url)}" alt="${esc(JT.photoAlt(f.clock))}">`).join('')}</div>` : `<p>${JT.albumEmpty}</p>`;

@@ -1,7 +1,7 @@
 import type { Journal, PhotoView } from '../journal/journal';
 import type { IjakDisplay } from '../ijak/memory';
 import { availablePhotos, defaultDisplay, hasPair, makeDisplay, pairDisplay, resolveDisplay } from '../ijak/exhibit';
-import { IJAK_PANEL_T as T, LOOP_ACTION_T, ROUTE_T } from './texts';
+import { IJAK_PANEL_T as T, LOOP_ACTION_T, ROUTE_T, UNDERSEA_PAIR_T as UT } from './texts';
 import './ijak.css';
 
 export interface TalkOption { id: string; name: string; select: () => void }
@@ -494,7 +494,7 @@ export class IjakPanel {
         const photo = el('img');
         photo.src = ref.photo.url;
         photo.alt = T.photoAlt;
-        frame.append(photo, el('figcaption','',ref.photo.clock + (ref.photo.slot === 'free' ? T.freeSuffix : ref.photo.slot === 'high' ? T.highSuffix : T.lowSuffix)));
+        frame.append(photo, el('figcaption','',ref.photo.clock + (ref.photo.undersea ? (ref.photo.undersea.phase==='submerged'?UT.submergedSuffix:UT.exposedSuffix) : ref.photo.slot === 'free' ? T.freeSuffix : ref.photo.slot === 'high' ? T.highSuffix : T.lowSuffix)));
       } else {
         frame.append(drawing(ref.tide),el('figcaption','', (ref.tide === 'high' ? T.high : T.low) + T.sketchSuffix));
       }
@@ -531,7 +531,7 @@ export class IjakPanel {
       }
       choices.append(row);
     } else if (this.tab === 'photo') {
-      const all = availablePhotos(journal);
+      const all = availablePhotos(journal,journal.underseaPairsEnabled);
       if (!all.length) {
         choices.append(el('p','ijak-empty',T.emptyAlbum));
         return;
@@ -540,7 +540,7 @@ export class IjakPanel {
       photos.id = 'ijak-photos';
       for (const p of all) {
         const special = p.vp === 'buoy-keunpulan' && p.slot !== 'free';
-        const label = p.clock + (p.slot==='high'?T.highSuffix:p.slot==='low'?T.lowSuffix:T.freeSuffix);
+        const label = p.clock + (p.undersea ? (p.undersea.phase==='submerged'?UT.submergedSuffix:UT.exposedSuffix) : p.slot==='high'?T.highSuffix:p.slot==='low'?T.lowSuffix:T.freeSuffix);
         const b = button('', label, () => {
           this.display = makeDisplay(p);
           this.renderExhibit();

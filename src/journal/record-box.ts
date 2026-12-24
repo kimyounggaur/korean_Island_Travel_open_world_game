@@ -28,7 +28,7 @@ export type AskId = typeof askIds[number];
 export type AskRoute = 'buoy-keunpulan'|'soijak-lookout';
 export type ReturnPhase = 'waiting'|'away'|'landed';
 export interface AskRecord {state:'accepted'|'told'|'changed';revision:number;route?:AskRoute;returnPhase?:ReturnPhase}
-export const bookIds = ['b01','b02','b03','b04','b05','b06','b07','b08'] as const;
+export const bookIds = ['b01','b02','b03','b04','b05','b06','b07','b08','b09'] as const;
 export type BookId = typeof bookIds[number];
 export const islandIds = ['daeijak','soijak','seungbong'] as const;
 export type IslandId = typeof islandIds[number];

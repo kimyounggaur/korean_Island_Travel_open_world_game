@@ -1,6 +1,6 @@
 import { createMappedRoad } from './render/archipelago-mapped-road';
 import { createMappedLandArt, planMappedLandDecor, type MappedLandArt } from './render/mapped-land-assets';
-import { DJ_MAP_T } from './ui/texts';
+import { DJ_MAP_T, UNDERSEA_T } from './ui/texts';
 import { MAP_PIERS, mappedBridge, mappedWalks, mappedGate, mappedWalkable, MAP_BRIDGE_ID, type MappedBridge, type MappedWalk } from './world/archipelago-mapped';
 import { DJ_LAND_T } from './ui/texts';
 import { DJ_ARCH_T } from './ui/texts';
@@ -53,7 +53,7 @@ import { Track } from './play/track';
 import { StampBook } from './journal/stamps';
 import { Journal } from './journal/journal';
 import { ChartVisits, chartRecordState } from './journal/chart-records';
-import { openJournalStore } from './journal/store';
+import { openJournalStore, dataUrlToBlob } from './journal/store';
 import { JournalUi, JT } from './ui/journal-ui';
 import { PhotoFlow, type ObsSpot } from './photo/flow';
 import { FACTS, isCardId, type CardId } from './data/island-facts';
@@ -79,6 +79,13 @@ import { MINI } from './ui/mini-map-view';
 import { GameAudio, onFirstGesture } from './audio/audio';
 import { shoreDistance, waveGain } from './audio/synth';
 import { sailingFeatures } from './play/sailing-features';
+import { underseaFeatures, underseaReason, depthSample, isPuldeungPair } from './play/undersea';
+import type { UnderseaPanel } from './ui/undersea-panel';
+import type { UnderseaLook, UnderseaLookState } from './ui/undersea-look';
+import type { ChartDepths, DepthMark } from './ui/chart-depths';
+import type { DeedId } from './journal/seamanship';
+import { canCaptureUnderseaPair, canCaptureExposedPair, underseaPairCamera, underseaPhotoInput, commitUnderseaPhoto } from './photo/undersea-pair';
+import './ui/undersea-hud.css';
 import { SailingSight } from './ui/sailing-sight';
 import { SAILING_T } from './ui/texts';
 import { SettingsStore, deviceStore, effectiveCalm, watchReducedMotion } from './settings/settings';
@@ -314,11 +321,13 @@ if(DJ_BUILD&&!MUNGAP_ONLY&&!SOYA_TRIAL){
   if(!travelState)$('stMungap').before(links);
 }
 const archipelagoGuidance={enabled:DJ_INTEGRATED,meok:DJ_MEOK,shore:DJ_SHORE,pottery:DJ_POT,cabin:DJ_INTEGRATED,music:DJ_MUSIC,landDeokjeok:false,landSoya:false,landMungap:false,bridgeNavigation:false,bridgeWalk:false,tidalWalk:false,mappedDowu:false,mappedSoya:false,mappedSoyaLinked:false,mappedMungap:false,mappedBridge:false};
-const rollbook = new Rollbook({mungap:MUNGAP_ENABLED,sailing,archipelago:archipelagoGuidance},loop);
+const undersea = underseaFeatures(import.meta.env, location.search, MUNGAP_ONLY ? '' : region?.id ?? '');
+if(undersea.depth||undersea.look)sailing.craftAvailable=true;
+const rollbook = new Rollbook({mungap:MUNGAP_ENABLED,sailing,undersea,archipelago:archipelagoGuidance},loop);
 const search = new UnifiedSearch();
 search.getMungapContext=()=>({enabled:MUNGAP_ENABLED,archipelago:archipelagoGuidance});
 // 그래픽 장치가 없어도 롤북과 섬 명부를 검색할 수 있다.
-search.getData = () => ({ sailing, registry: loadRegistry(), chart: loadChart(), islands: loadIslands(), journal: null, spots: [], neighbors });
+search.getData = () => ({ sailing, registry: loadRegistry(), chart: loadChart(), islands: loadIslands(), journal: null, spots: [], neighbors, undersea });
 search.canSelect = (item) => item.kind === 'rollbook';
 search.onSelect = (item) => {
   if (item.kind === 'rollbook' && item.section) rollbook.openChapter($('stRollbook'), item.section, item.id);
@@ -363,6 +372,13 @@ input.leverHooks = {
 let journal: Journal | null = null;
 let journalUi: JournalUi | null = null;
 let photo: PhotoFlow | null = null;
+let depths: ChartDepths | undefined;
+let underseaPanel: UnderseaPanel | undefined;
+let underseaLook: UnderseaLook | undefined;
+let pairBusy = false;
+let pairConfirm: HTMLDialogElement | undefined;
+let underseaGuideShown = false;
+const exposedNotices = new Set<string>();
 let obsSpots: ObsSpot[] = [];
 /** 섬 카드(9단계): 관광공사 자료와 카드 화면, 카드가 열리는 구역, 지금 열 수 있는 카드 */
 const islands = loadIslands();
@@ -498,8 +514,9 @@ function closeSheets(): void {
   else if(wasOpen) village?.cancelMapRestore();
 }
 function restBusy():boolean { return !!rest?.isOpen || !!rest?.active || !!rewind?.active; }
-function loopLocked():boolean {return archOpen() || !!hands?.isOpen || restBusy() || !!chain?.isOpen || !!tunes?.isOpen || !!village?.isOpen || !!ijak?.panel.menuOpen;}
+function loopLocked(excludeUndersea=false):boolean {return (!excludeUndersea && (!!underseaPanel?.isOpen || pairBusy)) || archOpen() || !!hands?.isOpen || restBusy() || !!chain?.isOpen || !!tunes?.isOpen || !!village?.isOpen || !!ijak?.panel.menuOpen;}
 function closeLoop():void {
+  closeUndersea();
   photo?.cancelPendingJournal();
   rest?.cancel();
   rewind?.cancel(false);
@@ -708,6 +725,8 @@ function syncSailingMap(): void {
 }
 
 function resetSailing(): void {
+  closeUndersea();
+  exposedNotices.clear();
   stayId = 0;
   lessonGeneration = -1;
   hands?.reset();
@@ -903,6 +922,11 @@ function syncGuide(): void {
   const spot = obsSpots[0]?.id;
   const pr = spot ? journal.pair(spot) : { low: null, high: null };
   const busy = loopLocked() || photo.isOpen || p.missedOpen || p.warnOn || clock.skipping || !!document.querySelector('.sheet.open') || $('start').classList.contains('on');
+  if (!busy && undersea.look && !underseaGuideShown && guide.has('glow') && p.mode==='boat' && p.barDist()<900 &&
+      toaster.showIfIdle(UNDERSEA_T.guide,5)) {
+    underseaGuideShown=true;
+    return;
+  }
   const canTrySpeedboat = p.formEnabled && !p.formUsed && guide.has('next') && !guide.has('speedboat') && p.canTransform().ok;
   const id = guide.next({
     elapsed: guideT,
@@ -1012,6 +1036,171 @@ function archSafeStopped(allowSheet=false):boolean {
     !p.warnOn&&!p.missedOpen&&!clock.skipping&&!document.hidden&&!travelBusy&&!portTransition.busy&&
     !archOpen()&&!mungap?.isOpen&&!photo?.isOpen&&!photo?.fullAsking&&!rollbook.isOpen&&!search.isOpen&&
     (allowSheet||!p.uiLock)&&lever.step===0&&Math.hypot(input.read().x,input.read().y)<1e-6&&Math.abs(p.boat.v)<=.10&&archHullDepth()>=.95;
+}
+function underseaBlocked(): boolean {
+  return loopBlocked() || loopLocked(true) || clock.skipping || restFrame || !!play?.transferring ||
+    !!ijak?.isOpen || !!deokjeok?.isOpen || !!mungap?.isOpen || !!soya?.isOpen || !!play?.boat.push;
+}
+function underseaModelState() {
+  const p=play, bottom=p?heightAtFn(p.boat.x,p.boat.z):0;
+  return {regionId:region?.id??'', boating:!!p&&p.mode==='boat', explorer:!!p&&p.form.p===0&&p.form.dir===0,
+    blocked:underseaBlocked(), speed:Math.abs(p?.boat.v??0), night:nightFade(nightOf(lightAtHour(clock.hourOfDay())))>0,
+    bottom, water:p?.lv??level(model,clock.t)};
+}
+function lookState(): UnderseaLookState {
+  const a=underseaModelState();
+  return {available:undersea.look,inBoat:a.boating,explorer:a.explorer,blocked:a.blocked||!!underseaPanel?.isOpen||pairBusy,
+    night:a.night,speed:a.speed,depth:a.water-a.bottom,bottom:a.bottom,calm:effectiveCalm(settings.value,osReduceMotion)};
+}
+function pairMark(mark:DepthMark):DepthMark {
+  return journal?.underseaPairs.find(p=>p.id===mark.id)?.submerged?.undersea?.mark??mark;
+}
+function captureAllowed(mark:DepthMark,phase:'submerged'|'exposed'):boolean{
+  const p=play;
+  if(!undersea.pair||!p||!journal||underseaBlocked()||pairBusy)return false;
+  const saved=pairMark(mark);
+  if(phase==='submerged')return p.mode==='boat'&&p.form.p===0&&p.form.dir===0&&
+    canCaptureUnderseaPair(saved,p.boat.x,p.boat.z,p.boat.v,p.lv,!underseaModelState().night);
+  return p.mode==='walk'&&p.walkSupport.kind==='ground'&&
+    canCaptureExposedPair(saved,p.at.x,p.at.z,p.lv,!!journal.underseaPairs.find(a=>a.id===mark.id)?.submerged);
+}
+function nearestUnderseaMark(kind:'submerged'|'exposed'|'walk-guide'):DepthMark|undefined{
+  if(!undersea.pair||!play||!journal||!depths||pairBusy||underseaBlocked())return;
+  const p=play,at=p.at;
+  if(kind==='walk-guide'&&p.mode!=='walk')return;
+  return depths.list().filter(m=>{
+    if(kind!=='walk-guide')return captureAllowed(m,kind);
+    const saved=pairMark(m),pair=journal?.underseaPairs.find(a=>a.id===m.id);
+    return p.lv<=saved.bottom-.3&&Math.hypot(at.x-saved.x,at.z-saved.z)<=60&&!!pair?.submerged&&!pair.exposed;
+  }).sort((a,b)=>Math.hypot(at.x-pairMark(a).x,at.z-pairMark(a).z)-Math.hypot(at.x-pairMark(b).x,at.z-pairMark(b).z))[0];
+}
+function syncUnderseaControls():void {
+  const button=$<HTMLButtonElement>('underseaAction');
+  const visible=!!underseaPanel&&started&&play?.mode==='boat';
+  button.hidden=!visible;
+  if(visible){
+    const open=!!underseaLook?.isOpen||!!underseaPanel?.isOpen;
+    button.querySelector('span')!.textContent=underseaLook?.isOpen?UNDERSEA_T.stop:UNDERSEA_T.action;
+    button.setAttribute('aria-expanded',String(open));
+    button.setAttribute('aria-label',underseaLook?.isOpen?`${UNDERSEA_T.stop} (B)`:UNDERSEA_T.actionLabel);
+    const a=underseaModelState();
+    button.setAttribute('aria-disabled',String(!open&&(!undersea.depth||!!underseaReason(a,'depth'))&&(!undersea.look||!!underseaReason(a,'look'))));
+  }
+  $('underseaExposed').hidden=!nearestUnderseaMark('exposed');
+  const mark=nearestUnderseaMark('walk-guide'),visit=$('underseaVisit');
+  const text=mark&&play?UNDERSEA_T.visitDistance(Math.round(Math.hypot(play.at.x-pairMark(mark).x,play.at.z-pairMark(mark).z))):'';
+  if(visit.textContent!==text)visit.textContent=text;
+  visit.hidden=!text;
+}
+function closeUndersea():void {
+  underseaPanel?.close();
+  underseaLook?.close(undefined,true);
+  if(pairConfirm?.open)pairConfirm.close('cancel');
+}
+function toggleUndersea():boolean {
+  if(!underseaPanel||!started||play?.mode!=='boat')return false;
+  if(underseaLook?.isOpen)underseaLook.close();
+  else if(underseaPanel.isOpen)underseaPanel.close();
+  else if(!underseaBlocked()&&!pairBusy)underseaPanel.toggle($('underseaAction'));
+  syncUnderseaControls();
+  return true;
+}
+function depthDeeds(...deeds:DeedId[]):void {
+  if(!journal||(!undersea.depth&&!undersea.look)||!sailing.craftAvailable||!deeds.length)return;
+  deeds=deeds.filter(d=>!journal!.seamanship.deeds.includes(d));
+  if(!deeds.length)return;
+  const delta={generation:journal.seamanshipGeneration,deeds};
+  if(feedback)feedback.persist(delta);else void journal.updateSeamanship(delta);
+}
+function confirmUndersea(message:string):Promise<boolean>{
+  const dialog=document.createElement('dialog');
+  dialog.className='undersea-confirm';
+  const title=document.createElement('h2');title.textContent=UNDERSEA_T.confirmTitle;title.id='underseaConfirmTitle';
+  dialog.setAttribute('aria-labelledby',title.id);
+  const p=document.createElement('p');p.textContent=message;
+  const cancel=document.createElement('button'),yes=document.createElement('button');
+  cancel.type=yes.type='button';cancel.className=yes.className='btn';
+  cancel.textContent=UNDERSEA_T.cancel;yes.textContent=UNDERSEA_T.replace;
+  cancel.onclick=()=>dialog.close('cancel');yes.onclick=()=>dialog.close('yes');
+  dialog.append(title,p,cancel,yes);document.body.append(dialog);pairConfirm=dialog;
+  return new Promise(resolve=>{
+    dialog.addEventListener('close',()=>{pairConfirm=undefined;dialog.remove();resolve(dialog.returnValue==='yes');},{once:true});
+    dialog.addEventListener('keydown',e=>e.stopPropagation());
+    dialog.showModal();cancel.focus();
+  });
+}
+async function captureUnderseaPair(mark:DepthMark,phase:'submerged'|'exposed'):Promise<void>{
+  if(!captureAllowed(mark,phase)||!journal||!play)return;
+  const p=play,jr=journal,saved=pairMark(mark),time=clock.t,water=p.lv,gameClock=clock.clockText();
+  const generation=jr.seamanshipGeneration;
+  underseaPanel?.close(false);underseaLook?.close(undefined,true);
+  pairBusy=true;loopSync();
+  try{
+    actors.poseForPhoto();
+    const camera=underseaPairCamera(saved);
+    const blob=dataUrlToBlob(phase==='submerged'?sea.captureUndersea(camera):sea.capture(camera));
+    audio.shutter();
+    const result=await commitUnderseaPhoto(jr,underseaPhotoInput(saved,phase,blob,gameClock,water,time),confirmUndersea);
+    if(result.status==='added'){
+      if(result.underseaPairCompleted&&jr.seamanshipGeneration===generation)depthDeeds('depth.pair');
+      toaster.show(phase==='submerged'?UNDERSEA_T.submergedSaved:
+        UNDERSEA_T.completed,5);
+    }else if(result.status==='full')toaster.show(UNDERSEA_T.photosFull,4);
+  }catch(error){console.warn('Undersea capture unavailable',error);toaster.show(UNDERSEA_T.captureError,4);}
+  finally{pairBusy=false;loopSync();}
+}
+function tickUnderseaVisit():void{
+  if(!undersea.depth||!depths||!play||underseaBlocked()||underseaPanel?.isOpen||pairBusy)return;
+  const p=play,marks=depths.list();
+  if(p.mode==='walk'&&p.walkSupport.kind==='ground'&&marks.some(m=>p.lv<m.bottom&&Math.hypot(p.at.x-m.x,p.at.z-m.z)<=12))
+    depthDeeds('depth.visit');
+  if(!undersea.pair||!journal)return;
+  for(const m of marks){
+    const pair=journal.underseaPairs.find(a=>a.id===m.id),saved=pairMark(m);
+    if(pair?.submerged&&!pair.exposed&&p.lv<=saved.bottom-.3&&p.barDist()<420&&!exposedNotices.has(m.id)&&
+      toaster.showIfIdle(UNDERSEA_T.exposedNotice,5))exposedNotices.add(m.id);
+  }
+  if(underseaLook?.isOpen&&p.mode==='boat'&&p.depthAt(p.boat.x,p.boat.z)<=8&&p.depthAt(p.boat.x,p.boat.z)>0&&
+      isPuldeungPair({x:p.boat.x,z:p.boat.z,bottom:heightAtFn(p.boat.x,p.boat.z)})&&loop.book&&!journal.villageMemory.book.b09?.seen)
+    void journal.updateVillage({type:'addEvidence',id:'b09',kind:'seen',source:'undersea:look'});
+}
+async function initializeUndersea():Promise<void>{
+  if(!undersea.depth&&!undersea.look)return;
+  const [{UnderseaPanel},{UnderseaLook},{ChartDepths}]=await Promise.all([
+    import('./ui/undersea-panel'),import('./ui/undersea-look'),import('./ui/chart-depths')
+  ]);
+  if(undersea.depth){
+    depths=new ChartDepths('ijak');
+    mapSheet?.setDepths(depths);
+  }
+  if(undersea.look)underseaLook=new UnderseaLook(sea,{
+    toast:msg=>toaster.show(msg,4),onVisible:()=>depthDeeds('depth.look'),
+    onPair:()=>{const mark=nearestUnderseaMark('submerged');if(mark)void captureUnderseaPair(mark,'submerged');},
+  });
+  underseaPanel=new UnderseaPanel({
+    features:undersea,
+    measure:()=>{
+      const a=underseaModelState(),reason=underseaReason(a,'depth');
+      if(reason||!play)return reason??UNDERSEA_T.measureBoat;
+      return depthSample({x:play.boat.x,z:play.boat.z,heading:play.boat.h,bottom:a.bottom,water:a.water,
+        clock:clock.clockText()},model,clock.t,t=>clock.clockText(t));
+    },
+    save:sample=>depths?.add(sample)??{status:'unavailable'},
+    measured:sample=>{depthDeeds('depth.measure',...(isPuldeungPair(sample)?['depth.bar' as const]:[]));},
+    onSaved:()=>{mapSheet?.refreshDepths();depthDeeds('depth.mark');},
+    openLook:()=>{const ok=underseaLook?.open(lookState())??false;syncUnderseaControls();return ok;},
+    lookReason:()=>underseaReason(underseaModelState(),'look'),
+    onClose:()=>{},
+    onChange:()=>{loopSync();},
+    reduceMotion:()=>effectiveCalm(settings.value,osReduceMotion),
+    toast:msg=>toaster.show(msg,4),
+    sound:()=>audio.tone([660],.12,'sine'),
+    canCapture:mark=>captureAllowed(mark,'submerged'),
+    capture:mark=>captureUnderseaPair(mark,'submerged'),
+  });
+  $('underseaAction').addEventListener('click',toggleUndersea);
+  $('underseaExposed').addEventListener('click',()=>{const mark=nearestUnderseaMark('exposed');if(mark)void captureUnderseaPair(mark,'exposed');});
+  syncUnderseaControls();
 }
 function syncLocks(): void {
   // 시트가 열려 있으면 이동·시점·행동 키와 끌기는 받지 않는다(J·C·M·Esc만)
@@ -1141,6 +1330,7 @@ function syncPierHud(): void {
 let shownAct: ReturnType<PlaySession['displayAct']> = null;
 function syncButtons(): void {
   if (!play) return;
+  syncUnderseaControls();
   const k = shownAct = play.displayAct();
   const mungapAct=!k?mungap?.actionLabel:null;
   hud.setAct(mungapAct??play.actLabel(k), !!k||!!mungapAct);
@@ -1172,6 +1362,7 @@ function doAct(): void {
   soijak?.act(k, beforeBerth, play.mooring?.berth.pierId ?? null, play.at);
   soya?.act(k, beforeBerth, play.mooring?.berth.pierId ?? null);
   if (k) {
+    closeUndersea();
     if (settings.value.lever) input.releaseAll();
     neutralLeverIfNeeded();
   }
@@ -1201,6 +1392,7 @@ function doAct(): void {
 
 function doForm(): void {
   if (!FORM_ENABLED || !started || !play || input.locked || input.sheetOpen || photo?.isOpen || photo?.fullAsking || soya?.isOpen) return;
+  closeUndersea();
   play.requestForm();
   syncButtons();
 }
@@ -1231,6 +1423,7 @@ function canOpenSoijakCabin():boolean{
 function doPhoto():void {
   if(loopLocked()) return;
   if(soijak?.isOpen || mungap?.isOpen)return;
+  closeUndersea();
   if(soijak?.isTelescope||soijak?.isResting){soijak.leaveView();setGameFov(55);rig.snap();if(play)updatePlay(0,play.lv,0);}
   photo?.doShot();
 }
@@ -1351,7 +1544,7 @@ function wireUi(): void {
   };
   $('mapSearch').addEventListener('click', () => search.open($('mapSearch')));
   search.onChange = () => { mungap?.discontinuity(); syncLocks(); };
-  search.getData = () => ({ sailing, registry, chart: loadChart(registry), islands, journal, spots: obsSpots, portal, piers: mapSheet?.spec.piers ?? [], neighbors });
+  search.getData = () => ({ sailing, registry, chart: loadChart(registry), islands, journal, spots: obsSpots, portal, piers: mapSheet?.spec.piers ?? [], neighbors, undersea, depths: depths?.list() ?? [] });
   search.getMungapContext = () => ({
     enabled:MUNGAP_ENABLED,land:archipelagoGuidance.landMungap,archipelago:archipelagoGuidance,
     benchReplySeen:!!mungap?.state?.gifts.some(g=>g.slot==='bench'&&g.state==='seen'),
@@ -1404,7 +1597,8 @@ function wireUi(): void {
       openSheet('seaMap');
       mapTabs.show('sea');
       refreshMap();
-      if(!mapSheet?.selectSpot(item.id)) toaster.show(SOIJAK_MAIN_T.wireUi);
+      if(item.depthMark) { if(!mapSheet?.select('depth',item.id,true))toaster.show(UNDERSEA_T.missing); }
+      else if(!mapSheet?.selectSpot(item.id)) toaster.show(SOIJAK_MAIN_T.wireUi);
     }
   };
   pierHud.onWait = () => {
@@ -1567,7 +1761,7 @@ function wireUi(): void {
   input.handlers = {
     act: doAct,
     garden: ()=>mungap?.useLandControl('garden'),
-    bag: ()=>mungap?.useLandControl('workshop'),
+    bag: ()=>play?.mode==='boat' ? toggleUndersea() : mungap?.useLandControl('workshop'),
     view: toggleView,
     form: FORM_ENABLED ? doForm : undefined,
     shot: () => { if (!soya?.isOpen) doPhoto(); },
@@ -1575,6 +1769,8 @@ function wireUi(): void {
     card: toggleCard,
     map: toggleMap,
     escape: () => {
+      if(underseaLook?.isOpen){underseaLook.close();syncUnderseaControls();return;}
+      if(underseaPanel?.isOpen){underseaPanel.close();return;}
       if (hands?.isOpen || travelBusy || document.getElementById('gimpoTraining')?.hasAttribute('open')) return;
       if (deokjeok?.isOpen) { deokjeok.escape(); return; }
       if (archOpen() || mungap?.isOpen || chain?.isOpen || tunes?.isOpen) return; // native dialogs own Escape
@@ -1782,6 +1978,10 @@ function syncDepartureWait():void {
   waitArrivalButton.hidden=!arrivalWindow();
 }
 function advancePlayFrame(dt: number,rawDt=dt,draw=true): { t: number; lv: number } | null {
+  if (underseaPanel?.isOpen || pairBusy) {
+    voyage?.pause();tideVillage?.silence();audio.setSpeedboat(0,0);
+    return null;
+  }
   if(rewind?.active){
     restFrame=false;
     const p=play;
@@ -1838,6 +2038,7 @@ function advancePlayFrame(dt: number,rawDt=dt,draw=true): { t: number; lv: numbe
 }
 
 function frame(dt: number,rawDt=dt): void {
+  if(underseaLook?.isOpen && (underseaBlocked()||pairBusy))underseaLook.close(undefined,true);
   const state = advancePlayFrame(dt,rawDt);
   if (!state) return;
   const { t, lv } = state;
@@ -1867,6 +2068,10 @@ function frame(dt: number,rawDt=dt): void {
   if (soyaScene && soyaEcology) soyaScene.update(soyaEcology, clock.hourOfDay(), actors.calm, dt, journal?.soyaBook.season ?? 'summer');
   // 불빛은 화면 시간(simT, 실제 초)으로 깜빡인다. 바다 시간은 압축돼 있어 쓰지 않는다.
   lamp?.update(sea.camera, simT, sea.U.uLight.value, actors.calm, sea.renderer.domElement.height);
+  if(underseaLook){
+    underseaLook.update(lookState(),dt);
+    underseaLook.setPairAvailable(!!nearestUnderseaMark('submerged'));
+  }
   const chartOpen = $('seaMap').classList.contains('open');
   sea.render(dt, !chartOpen);
   if (!chartOpen) updateLabels();
@@ -1879,6 +2084,7 @@ function frame(dt: number,rawDt=dt): void {
   if (uiT <= 0) {
     uiT = 0.25;
     card.update(clock);
+    tickUnderseaVisit();
     syncButtons();
     syncDepartureWait();
     // Retry once the settings sheet and any active warnings have cleared.
@@ -2411,6 +2617,8 @@ async function init(): Promise<void> {
     },
   });
   const pl = play;
+  jr.underseaPairsEnabled=undersea.pair;
+  await initializeUndersea();
   if (sailing.craftAvailable || sailing.seamarkAvailable) {
     try {
       const {Voyage} = await import('./play/voyage');
@@ -2418,7 +2626,7 @@ async function init(): Promise<void> {
         const {SailingFeedback} = await import('./ui/sailing-feedback');
         await jr.reconcileSeamanship({
           rest:loop.rest, lesson:sailing.mooringAvailable && sailing.residentsAvailable && !!ijakLayout,
-          nav:sailing.seamarkAvailable, rope:sailing.mooringAvailable,
+          nav:sailing.seamarkAvailable, rope:sailing.mooringAvailable, depth:undersea.depth, underseaLook:undersea.look, underseaPair:undersea.pair,
         });
         feedback = new SailingFeedback(jr, toaster, sailing,
           () => !loopBlocked() && !loopLocked() && !pl.uiLock && !clock.skipping && !ijak?.state().playing,
@@ -2723,7 +2931,7 @@ async function init(): Promise<void> {
     try {
       const {BookController,bookHtml,bookEntries}=await import('./village/book');
       const r=spots?.residents;
-      const bookFlags={...loop,board:!!village,tides:!!tideVillage,look:!!look,tunes:!!tunes,asks:!!asks,
+      const bookFlags={...loop,undersea:undersea.pair,board:!!village,tides:!!tideVillage,look:!!look,tunes:!!tunes,asks:!!asks,
         doyun:asks?.enabled('doyun'),haneul:asks?.enabled('haneul'),musicAvailable:!!ijakLayout?.zones.music,
         residentComparison:!!(r?.doyun.valid&&r.chorong.valid&&r.sol.valid&&(r.haneul.valid||r.haneulFallback.valid))};
       book=new BookController({journal:jr,flags:bookFlags,layout:ijakLayout??null,targets:lookTargets,
@@ -3015,6 +3223,7 @@ async function init(): Promise<void> {
         sea.render(0,true);
       },
       ijak: ijak ? { layout: ijak.layout, spots, state: ()=>ijak?.state() } : null,
+      undersea:{features:undersea,depths,panel:underseaPanel,look:underseaLook},
       village:village??null, asks:asks??null, chain:chain??null,tunes:tunes??null, rewind:rewind??null, look:look??null,lookTargets,book:book??null,loop, sailing, voyage, hands, routeHints,
       tideVillage:tideVillage?{state:()=>tideVillage?.state()}:null,
       deokjeok: deokjeok ? { layout:deokjeok.layout,state:()=>deokjeok?.state() } : null,

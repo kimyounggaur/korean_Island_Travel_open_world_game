@@ -1,4 +1,4 @@
-import { DJ_ARCH_T } from './texts';
+import { DJ_ARCH_T, UNDERSEA_T } from './texts';
 import { portsOf, type PortPlan } from '../play/port-travel';
 import { ANCHOR_SVG } from './port-marks';
 import { portCardText } from './port-card-text';
@@ -19,6 +19,8 @@ import { MapPinPanel } from './map-pin-panel';
 import { MapSeamarkControls, type PositionShown, type SampleAtPress } from './map-sheet-seamark';
 import { chartFrame } from '../play/seamark';
 import { PIN_STYLE, type MapPin } from './chart-pins';
+import type { ChartDepths } from './chart-depths';
+import { currentDepthText, lowTideText, markDepthText, MODEL_NOTE } from '../play/undersea';
 import { MAP_T, PIER_T as PT, PORT_T, CHART_PIN_T as T, VILLAGE_T } from './texts';
 import { SOIJAK_FEATURES } from '../data/soijak-content';
 import { SOIJAK_MAP_T } from './texts';
@@ -150,6 +152,7 @@ export class MapSheet {
   readonly ui: SeaMapUi;
   private readonly pinPanel: MapPinPanel;
   private seamark?: MapSeamarkControls;
+  private depthStore: ChartDepths | null = null;
   private readonly pinNames = new Map<string, string>();
   private journal: Journal | null = null;
   private crest: number | null = null;
@@ -180,7 +183,13 @@ export class MapSheet {
       `<h3 id="mapHintsH" hidden>${T.hints}</h3><ol id="mapHints" class="inclist" hidden></ol>`);
     el('mapLegendPanel')?.querySelector('.chart-symbols')?.insertAdjacentHTML('beforeend',
       `<li id="symHint" hidden><b aria-hidden="true">? ✉ ✓</b>${T.hints}</li>
-       <li id="symPersonalPin" hidden><b aria-hidden="true">● ◆ ▲</b>${T.pins}</li>`);
+       <li id="symPersonalPin" hidden><b aria-hidden="true">● ◆ ▲</b>${T.pins}</li>
+       <li id="symDepthMark" hidden><b aria-hidden="true" style="color:#226d71">●</b> ${UNDERSEA_T.legend}</li>`);
+    el('mapPinPanel')?.querySelector('.chart-drawer-content')?.insertAdjacentHTML('beforeend',
+      `<h3 id="mapDepthsH" hidden>${UNDERSEA_T.mark}</h3><ol id="mapDepths" class="inclist" hidden></ol>
+       <p id="mapDepthsEmpty" hidden>${UNDERSEA_T.markEmpty}</p>`);
+    el('mapNow')?.insertAdjacentHTML('afterend','<p id="mapDepthNotice" class="chart-status" role="status" hidden></p>');
+    window.addEventListener('storage',e=>{if(this.depthStore&&(!e.key||e.key.startsWith(this.depthStore.prefix)))this.refreshDepths();});
     this.ui.onSelect = selection => {
       this.candidates = null;
       if (selection) this.closeDrawers();
@@ -210,7 +219,7 @@ export class MapSheet {
       });
     }
 
-    for (const id of ['mapSpots', 'mapPlaces', 'mapPorts', 'mapHints', 'mapPins', 'mapInfo']) {
+    for (const id of ['mapSpots', 'mapPlaces', 'mapPorts', 'mapHints', 'mapPins', 'mapDepths', 'mapInfo']) {
       el(id)?.addEventListener('click', e => {
         const button = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[data-map-kind],button[data-map-action]');
         if (!button) return;
@@ -220,6 +229,14 @@ export class MapSheet {
           if (this.select(kind, target, button.dataset.mapFocus !== 'false')) {
             el('mapSelectionClose')?.focus({ preventScroll: true });
           }
+        }
+        else if (button.dataset.mapAction === 'depth-delete' && target && this.selected?.kind==='depth' && this.selected.id===target) {
+          if(this.depthStore?.remove(target)){
+            this.refreshDepths();this.els.canvas.focus({preventScroll:true});
+            const note=el('mapDepthNotice');
+            if(note){note.hidden=false;note.textContent=UNDERSEA_T.deleteOK;setTimeout(()=>{note.hidden=true;note.textContent='';},4000);}
+          }
+          else this.setText(el('mapDepthStatus'),UNDERSEA_T.deleteError);
         }
         else if (button.dataset.mapAction === 'journal' && target) this.onOpenJournal?.(target);
         else if (button.dataset.mapAction === 'card' && isCardId(target)) this.onOpenCard?.(target);
@@ -252,6 +269,24 @@ export class MapSheet {
   }
 
   setPinRegion(region: string): void { this.pinPanel.setRegion(region); }
+
+  setDepths(store:ChartDepths|null):void {
+    this.depthStore=store;
+    this.refreshDepths();
+  }
+  refreshDepths():void {
+    this.depthStore?.refresh();
+    const depths=this.depthStore?.list()??[];
+    const enabled=!!this.depthStore;
+    const legend = el('symDepthMark');if(legend)legend.hidden=!enabled;
+    const title=el('mapDepthsH');if(title)title.hidden=!enabled;
+    const list=el('mapDepths');if(list)list.hidden=!enabled||!depths.length;
+    const empty=el('mapDepthsEmpty');if(empty)empty.hidden=!enabled||!!depths.length;
+    if(JSON.stringify(depths)===JSON.stringify(this.spec.depths??[]))return;
+    this.candidates=null;
+    this.ui.setDepths(depths);
+    this.renderAnnotations();this.updateSelection();
+  }
 
   setSeamark(active: boolean, sample: SampleAtPress, shown: PositionShown): void {
     if (!active && !this.seamark) return;
@@ -361,6 +396,10 @@ export class MapSheet {
   }
 
   private item(selection: SeaSelection): PlaceItem | null {
+    if(selection.kind==='depth') {
+      const at=this.spec.depths?.findIndex(p=>p.id===selection.id)??-1;
+      return at>=0?{...selection,name:UNDERSEA_T.markName(at)}:null;
+    }
     if (selection.kind === 'pin') {
       const name = this.pinNames.get(selection.id);
       return name ? { ...selection, name } : null;
@@ -415,6 +454,7 @@ export class MapSheet {
     for (const [kind, listId, legend, data] of [
       ['hint', 'mapHints', 'symHint', this.spec.hints],
       ['pin', 'mapPins', 'symPersonalPin', this.spec.pins],
+      ['depth', 'mapDepths', '', this.spec.depths],
     ] as const) {
       const list = el(listId);
       if (!list) continue;
@@ -423,7 +463,7 @@ export class MapSheet {
         return item ? `<li>${this.listButton(item)}</li>` : '';
       }).join('');
       list.hidden = !data?.length;
-      for (const node of [el(legend), el(listId + 'H')]) if (node) node.hidden = list.hidden;
+      if(kind !== 'depth')for (const node of [el(legend), el(listId + 'H')]) if (node) node.hidden = list.hidden;
     }
   }
 
@@ -439,6 +479,12 @@ export class MapSheet {
   private recordText(item: SeaSelection): string {
     if (item.kind === 'hint') return this.spec.hints?.find(h => h.id === item.id)?.visited ? VILLAGE_T.visited : '';
     if (item.kind === 'pin') return '';
+    if (item.kind === 'depth') {
+      const mark=this.spec.depths?.find(p=>p.id===item.id);
+      if(!mark||!this.now)return '';
+      const text=markDepthText(mark.bottom,this.now.lv);
+      return text===UNDERSEA_T.markDry?text:`${text} m`;
+    }
     if (item.kind === 'spot') {
       if(this.spec.spots.find(s=>s.id===item.id)?.guide)return DJ_ARCH_T.mapSheet01;
       switch (this.records.spots.get(item.id)) {
@@ -455,7 +501,7 @@ export class MapSheet {
     return this.records.visited.has(item.id) ? D.visited : D.unvisited;
   }
   private updateListStates(): void {
-    document.querySelectorAll<HTMLButtonElement>('#mapSpots button[data-map-kind],#mapPlaces button[data-map-kind],#mapPorts button[data-map-kind],#mapHints button[data-map-kind],#mapPins button[data-map-kind]').forEach(b => {
+    document.querySelectorAll<HTMLButtonElement>('#mapSpots button[data-map-kind],#mapPlaces button[data-map-kind],#mapPorts button[data-map-kind],#mapHints button[data-map-kind],#mapPins button[data-map-kind],#mapDepths button[data-map-kind]').forEach(b => {
       const item = { kind: b.dataset.mapKind as SeaSelection['kind'], id: b.dataset.mapId! };
       if (item.kind === 'hint') item.id = this.spec.hints?.[Number(item.id)]?.id ?? '';
       const current = this.selected?.id === item.id && (this.selected.kind === item.kind || (item.kind === 'bar' && this.selected.kind === 'label'));
@@ -487,7 +533,15 @@ export class MapSheet {
       return;
     }
     // 같은 선착장 카드에 있는 초점과 스크롤은 물때 및 항해록 갱신 중 보존한다.
-    if (item.kind === 'pin') {
+    if(item.kind==='depth') {
+      const mark=this.spec.depths?.find(p=>p.id===item.id);
+      if(!mark)return;
+      // Mark remeasurement updates the saved fields; normal tide ticks update only the reading.
+      const key=JSON.stringify(mark);
+      if(info.firstElementChild?.getAttribute('data-depth-revision')!==key){
+        info.innerHTML=`<h3 data-depth-revision="${esc(key)}">${UNDERSEA_T.mark}</h3><p id="mapDepthNow"></p><p>${esc(UNDERSEA_T.markClock(mark.clock))} ${esc(lowTideText(mark.bottom))}</p><p class="small">${MODEL_NOTE}</p><div class="chart-card-actions"><button type="button" class="btn" data-map-action="depth-delete" data-map-id="${esc(mark.id)}">${UNDERSEA_T.delete}</button></div><p id="mapDepthStatus" role="status"></p>`;
+      }
+    } else if (item.kind === 'pin') {
       const pin = this.spec.pins?.find(p => p.id === item.id);
       if (pin) this.pinPanel.showCard(info, pin, item.name);
     } else if (item.kind === 'hint') {
@@ -565,10 +619,18 @@ export class MapSheet {
     if (button) button.disabled = !view.ok;
   }
   private updateTideHint(): void {
+    if(this.now&&this.spec.depths?.length) {
+      document.querySelectorAll<HTMLButtonElement>('#mapDepths button[data-map-kind="depth"]').forEach(b=>{
+        this.setText(b.querySelector<HTMLElement>('[data-map-record]'),this.recordText({kind:'depth',id:b.dataset.mapId??''}));
+      });
+    }
     if (this.selected?.kind === 'port' && !this.candidates) { this.updatePortCard(this.selected.id); return; }
     if (!this.now || !this.selected || this.candidates) return;
     const selection = this.selected;
-    if (selection.kind === 'pier') {
+    if (selection.kind === 'depth') {
+      const mark=this.spec.depths?.find(p=>p.id===selection.id);
+      if(mark)this.setText(el('mapDepthNow'),currentDepthText(mark.bottom,this.now.lv));
+    } else if (selection.kind === 'pier') {
       const pier = this.spec.piers.find(p => p.id === selection.id);
       if (!pier) return;
       this.setText(el('mapPierTide'), MAPT.now(this.now.lv,this.nowRt));

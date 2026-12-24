@@ -50,6 +50,9 @@ function makeUniforms() {
     uMoon: { value: new THREE.Vector3(0, 1, 0) },
     uMoonI: { value: 0 },
     uLin: { value: 0 },
+    // CSS viewport coordinates are converted to drawing-buffer pixels by setUnderseaLens.
+    uLens: { value: new THREE.Vector3(0, 0, 0) },
+    uLensOn: { value: 0 },
     /** 하늘 그림 속 가짜 먼 섬 무늬(1 켬, 0 끔). 진짜 먼 섬 띠(HorizonBand)가 있으면 끈다 */
     uRidge: { value: 1 },
     uMeokCoast: { value: 0 },
@@ -123,6 +126,7 @@ export class SeaScene {
   /** 물 깊이 텍스처와 같은 원본 해안선을 그린다. */
   setHeightfield(hf: Heightfield): void {
     this.disposeWorld();
+    this.U.uLensOn.value = 0;
     const L = hf.size;
     this.size = L;
     this.U.uMeokCoast.value=Number(hasMeokCoast(hf.meta));
@@ -189,6 +193,27 @@ export class SeaScene {
   /** 흔들림 줄이기: 물결이 4배 느리게 움직인다(uCalm). 배와 부표의 출렁임은 Actors가 맡는다. */
   setCalm(on: boolean): void {
     this.U.uCalm.value = on ? 1 : 0;
+  }
+
+  /** Convert a CSS screen-space circle (top-left origin) into drawing-buffer pixels. */
+  setUnderseaLens(circle: { x: number; y: number; diameter: number } | null, amount = 1): void {
+    if (!circle || !Number.isFinite(amount) || amount <= 0 || circle.diameter <= 0) {
+      this.U.uLensOn.value = 0;
+      return;
+    }
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      this.U.uLensOn.value = 0;
+      return;
+    }
+    const sx = this.renderer.domElement.width / rect.width;
+    const sy = this.renderer.domElement.height / rect.height;
+    this.U.uLens.value.set(
+      (circle.x - rect.left) * sx,
+      (rect.bottom - circle.y) * sy,
+      circle.diameter * .5 * Math.min(sx, sy)
+    );
+    this.U.uLensOn.value = Math.min(1, amount);
   }
 
   /** 물 높이와 젖은 모래 자국 높이(지난 1.5시간 가장 높은 물). */
@@ -282,6 +307,15 @@ export class SeaScene {
    * sRGB 렌더 타깃은 저장할 때 색을 한 번 더 바꾸므로, 그리는 동안만 uLin = 1로 둔다.
    */
   capture(cam: THREE.Camera, w = 960, h = 720, quality = 0.86): string {
+    return this.captureFrame(cam, w, h, quality, false);
+  }
+
+  /** A fixed-pose underwater-pair photo fills the entire target, without a HUD ring. */
+  captureUndersea(cam: THREE.Camera, w = 960, h = 720, quality = 0.86): string {
+    return this.captureFrame(cam, w, h, quality, true);
+  }
+
+  private captureFrame(cam: THREE.Camera, w: number, h: number, quality: number, undersea: boolean): string {
     if (this.contextLost) throw new Error('WebGL context lost');
     if (!this.rt || this.rt.width !== w || this.rt.height !== h) {
       this.rt?.dispose();
@@ -289,19 +323,28 @@ export class SeaScene {
       this.rt.texture.colorSpace = THREE.SRGBColorSpace;
     }
     const sp = this.sky.position.clone();
+    const formerTarget = this.renderer.getRenderTarget();
+    const formerLin = this.U.uLin.value;
+    const formerLens = this.U.uLens.value.clone();
+    const formerLensOn = this.U.uLensOn.value;
     let px: Uint8Array;
     try {
       this.sky.position.copy(cam.position);
       this.horizon?.follow(cam.position);
       this.U.uLin.value = 1;
+      // Photo target pixels are independent of the current viewport and its device scale.
+      this.U.uLensOn.value = undersea ? 1 : 0;
+      if (undersea) this.U.uLens.value.set(w*.5, h*.5, Math.hypot(w,h));
       this.renderer.setRenderTarget(this.rt);
       this.renderer.clear();
       this.renderer.render(this.scene, cam);
       px = new Uint8Array(w * h * 4);
       this.renderer.readRenderTargetPixels(this.rt, 0, 0, w, h, px);
     } finally {
-      this.renderer.setRenderTarget(null);
-      this.U.uLin.value = 0;
+      this.renderer.setRenderTarget(formerTarget);
+      this.U.uLin.value = formerLin;
+      this.U.uLens.value.copy(formerLens);
+      this.U.uLensOn.value = formerLensOn;
       this.sky.position.copy(sp);
       this.horizon?.follow(this.camera.position);
     }
