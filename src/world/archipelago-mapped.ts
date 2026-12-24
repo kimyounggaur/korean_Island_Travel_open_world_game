@@ -121,7 +121,35 @@ export function mappedBridge(ctx:BridgeReviewContext):MappedBridge|null{
  }
  return null;
 }
-export interface MappedWalk {site:PierSite;road:XZ[];accessPath?:XZ[]}
+export interface MappedWalk {site:PierSite;road:XZ[];accessPath?:XZ[];soyaLinked?:boolean}
+
+/** A game-only dry link between the checked Soya landing path and the east
+ * side of the mapped bridge. This is not a surveyed road. Check both height
+ * surfaces and the full walking width; fail closed if either has changed. */
+export function verifiedSoyaLink(from:XZ,to:XZ,ctx:BridgeReviewContext):boolean {
+ const L=dist(from,to),half=.85;
+ if(!Number.isFinite(L)||L<1||L>45||!safeRoad([from,to],ctx,half))return false;
+ const n=nrm(unit(sub(to,from))),steps=Math.ceil(L/.15),lanes=8;
+ let prev:number[]=[];
+ for(let i=0;i<=steps;i++){
+  const row:number[]=[];
+  for(let k=0;k<=lanes;k++){
+   const p=plus(lerp(from,to,i/steps),n,half*(2*k/lanes-1)),y=ctx.ground(p.x,p.z),w=ctx.waterGround(p.x,p.z);
+   if(![y,w].every(Number.isFinite)||Math.min(y,w)<ctx.highWater+.12||ctx.blockedGround?.(p.x,p.z))return false;
+   if(i&&Math.abs(y-prev[k])>.12*L/steps+1e-6)return false;
+   if(k&&Math.abs(y-row[k-1])>.08*2*half/lanes+1e-6)return false;
+   row.push(y);
+  }
+  prev=row;
+ }
+ // Turning circles where the new link joins the two existing paths.
+ for(const end of [from,to])for(let i=0;i<16;i++){
+  const p={x:end.x+half*Math.cos(i*Math.PI/8),z:end.z+half*Math.sin(i*Math.PI/8)};
+  const y=ctx.ground(p.x,p.z),w=ctx.waterGround(p.x,p.z);
+  if(![y,w].every(Number.isFinite)||Math.min(y,w)<ctx.highWater+.12||ctx.blockedGround?.(p.x,p.z))return false;
+ }
+ return true;
+}
 export const MAP_SOYA_ACCESS_ID='dj-map-soya-game-access';
 
 /** The public service road sits too low in the unchanged heightfield to
@@ -212,19 +240,25 @@ export function mappedWalks(sites:readonly PierSite[],link:MappedBridge|null,ctx
    // Before exposing this pier, traverse the exact surface transitions both
    // ways, including the dry endpoint. No teleport or terrain height edits.
    const start=pierPoint(site,5,0);
-   const route=[start,...connector.path,...connector.road.slice(1)];
-   const candidate:MappedWalk={site,road:connector.road,accessPath:connector.path};
-   let support:Support={kind:'deck',pierId:site.id,y:PIER.DECK_Y},valid=true;
-   for(const points of [route,[...route].reverse()]){
-    for(let i=1;i<points.length;i++){
-     const a=points[i-1],b=points[i];
-     const next=walkSupport(sites,ctx.ground,support,a,b,null,link?.bridge);
-     if(!next||mappedGate([candidate],link,a.x,a.z,b.x,b.z)!=='ok'){valid=false;break;}
-     support=next;
+   const directEnd=link?.east[1];
+   const joined=!!directEnd&&verifiedSoyaLink(connector.road.at(-1)!,directEnd,ctx);
+   function checkRoad(road:XZ[],soyaLinked:boolean):MappedWalk|null {
+    const route=[start,...connector!.path,...road.slice(1)];
+    const candidate:MappedWalk={site,road,accessPath:connector!.path,soyaLinked};
+    let support:Support={kind:'deck',pierId:site.id,y:PIER.DECK_Y};
+    for(const points of [route,[...route].reverse()]){
+     for(let i=1;i<points.length;i++){
+      const a=points[i-1],b=points[i];
+      const next=walkSupport(sites,ctx.ground,support,a,b,null,link?.bridge);
+      if(!next||mappedGate([candidate],link,a.x,a.z,b.x,b.z)!=='ok')return null;
+      support=next;
+     }
+     if(support.kind!==(points===route?'ground':'deck'))return null;
     }
-    if(!valid||support.kind!==(points===route?'ground':'deck')){valid=false;break;}
+    return candidate;
    }
-   if(valid)out.push(candidate);
+   const candidate=(joined?checkRoad([...connector.road,directEnd!],true):null)??checkRoad(connector.road,false);
+   if(candidate)out.push(candidate);
    else{site.access=undefined;site.berths.forEach(b=>{b.enabled=false;b.blockedReason='noPath';});}
    continue;
   }

@@ -46,11 +46,12 @@ test('공개지도 기반 덕적소야교 왕복, 소야 직접 접안 및 세 �
    }
    throw Error('검증된 조위 창 없음');
   },id) as {site:PierSite;berth:Berth;route:XZ[];accessPath?:XZ[];link:{path:XZ[];east:XZ[]}};
-  if(id==='dj-map-soya'){expect(route.length).toBeGreaterThanOrEqual(2);expect(accessPath?.length).toBeGreaterThanOrEqual(2);expect(site.ramp).toBeNull();}
+  if(id==='dj-map-soya'){expect(route.length).toBeGreaterThanOrEqual(4);expect(route.at(-1)).toEqual(link.east[1]);expect(accessPath?.length).toBeGreaterThanOrEqual(2);expect(site.ramp).toBeNull();}
   await page.locator('#act').click();await page.evaluate(()=>{const q=window.__iiv as unknown as Probe;q.stepSim(8,.05);q.sync();});
   const approach=site.ramp?[pierPoint(site,0),...site.ramp.inlandPath.map(p=>pierPoint(site,p.s,p.t))]:accessPath??[];
   const points=[pierPoint(site,site.len-3),...approach,...route];
   if(id==='dj-map-dowu')points.push(...link.path,...link.east);
+  if(id==='dj-map-soya')points.push(link.east[0],...link.path.slice().reverse());
   const walkPoints=(locations:XZ[])=>page.evaluate(points=>{
     const q=window.__iiv as unknown as Probe,p=q.play;let bridge=0,ground=0,promenade=0;
     for(const target of points){

@@ -313,7 +313,7 @@ if(DJ_BUILD&&!MUNGAP_ONLY&&!SOYA_TRIAL){
   }
   if(!travelState)$('stMungap').before(links);
 }
-const archipelagoGuidance={enabled:DJ_INTEGRATED,meok:DJ_MEOK,shore:DJ_SHORE,pottery:DJ_POT,cabin:DJ_INTEGRATED,music:DJ_MUSIC,landDeokjeok:false,landSoya:false,landMungap:false,bridgeNavigation:false,bridgeWalk:false,tidalWalk:false,mappedDowu:false,mappedSoya:false,mappedMungap:false,mappedBridge:false};
+const archipelagoGuidance={enabled:DJ_INTEGRATED,meok:DJ_MEOK,shore:DJ_SHORE,pottery:DJ_POT,cabin:DJ_INTEGRATED,music:DJ_MUSIC,landDeokjeok:false,landSoya:false,landMungap:false,bridgeNavigation:false,bridgeWalk:false,tidalWalk:false,mappedDowu:false,mappedSoya:false,mappedSoyaLinked:false,mappedMungap:false,mappedBridge:false};
 const rollbook = new Rollbook({mungap:MUNGAP_ENABLED,sailing,archipelago:archipelagoGuidance},loop);
 const search = new UnifiedSearch();
 search.getMungapContext=()=>({enabled:MUNGAP_ENABLED,archipelago:archipelagoGuidance});
@@ -2108,7 +2108,7 @@ async function init(): Promise<void> {
     pierSites=pierSites.filter(p=>ids.has(p.id));gp={...gp,piers:gp.piers.filter(p=>ids.has(p.id))};
     harborPlaces=gp;piers=gp.piers.map(p=>planPier(p,hAt));djEntry.activePierIds=pierSites.map(s=>s.id);
     const intro=$('start').querySelector('p');
-    if(intro)intro.textContent=mapLink?(realWalks.some(w=>w.site.id==='dj-map-soya')?DJ_MAP_T.introSoya:DJ_MAP_T.intro):DJ_MAP_T.partial;
+    if(intro)intro.textContent=mapLink?(realWalks.some(w=>w.site.id==='dj-map-soya')?(realWalks.some(w=>w.soyaLinked)?DJ_MAP_T.introSoyaLinked:DJ_MAP_T.introSoya):DJ_MAP_T.intro):DJ_MAP_T.partial;
   }
   const bridge=mapLand?mapLink?.bridge??null:trainingLand&&soyaLayout?buildArchipelagoTrainingBridge({terrainRev,ground:surfaceAt,waterGround:playH,
     lowWater:tideEnvelope(model)[0],highWater:tideEnvelope(model)[1],limit:worldLimit,blockedGround:groundExcluded}):null;
@@ -2129,6 +2129,7 @@ async function init(): Promise<void> {
   archipelagoGuidance.tidalWalk=trainingLand&&!!soyaLayout?.tidalSpur;
   archipelagoGuidance.mappedDowu=realWalks.some(w=>w.site.id==='dj-map-dowu');
   archipelagoGuidance.mappedSoya=realWalks.some(w=>w.site.id==='dj-map-soya');
+  archipelagoGuidance.mappedSoyaLinked=realWalks.some(w=>w.soyaLinked);
   archipelagoGuidance.mappedMungap=realWalks.some(w=>w.site.id==='dj-map-mungap');
   archipelagoGuidance.mappedBridge=!!mapLink&&!!bridgeVisual;
   rollbook.updateArchipelago(archipelagoGuidance);
@@ -2244,7 +2245,7 @@ async function init(): Promise<void> {
   barCrest = bar?.crest ?? null;
   mapSheet = new MapSheet(
     { canvas: $<HTMLCanvasElement>('mapCv'), now: $('mapNow'), legend: $('mapLegend'), spots: $('mapSpots'), note: $('mapNote') },
-    buildMapSpec(verifiedLookout&&harborPlaces?{...harborPlaces,viewpoints:harborPlaces.viewpoints?.map(sp=>sp.id==='soijak-lookout'?{...sp,x:verifiedLookout.x,z:verifiedLookout.z}:sp)}:harborPlaces, hf.meta.sandbars ?? [], hf.size, pierSites,DJ_INTEGRATED?[...archipelagoGuideSpots(DJ_MEOK,DJ_SHORE), ...(bridgeVisual?(mapLink?[{id:MAP_BRIDGE_ID,name:DJ_MAP_T.bridgeName,x:485,z:20,guide:DJ_MAP_T.bridgeGuide}]:[{id:'dj-training-bridge',name:TRAINING_BRIDGE_LABEL,x:TRAINING_BRIDGE_PASS.x,z:TRAINING_BRIDGE_PASS.z,guide:DJ_LAND_T.bridgeGuide}]):[]), ...realWalks.filter(w=>w.site.id==='dj-map-soya'&&w.site.access?.walkOpen).map(w=>({id:'dj-map-soya-game-access',name:DJ_MAP_T.soyaAccess,x:w.road[0].x,z:w.road[0].z,guide:DJ_MAP_T.soyaAccessGuide}))]:[]),
+    buildMapSpec(verifiedLookout&&harborPlaces?{...harborPlaces,viewpoints:harborPlaces.viewpoints?.map(sp=>sp.id==='soijak-lookout'?{...sp,x:verifiedLookout.x,z:verifiedLookout.z}:sp)}:harborPlaces, hf.meta.sandbars ?? [], hf.size, pierSites,DJ_INTEGRATED?[...archipelagoGuideSpots(DJ_MEOK,DJ_SHORE), ...(bridgeVisual?(mapLink?[{id:MAP_BRIDGE_ID,name:DJ_MAP_T.bridgeName,x:485,z:20,guide:DJ_MAP_T.bridgeGuide}]:[{id:'dj-training-bridge',name:TRAINING_BRIDGE_LABEL,x:TRAINING_BRIDGE_PASS.x,z:TRAINING_BRIDGE_PASS.z,guide:DJ_LAND_T.bridgeGuide}]):[]), ...realWalks.filter(w=>w.site.id==='dj-map-soya'&&w.site.access?.walkOpen).map(w=>({id:'dj-map-soya-game-access',name:DJ_MAP_T.soyaAccess,x:w.road[0].x,z:w.road[0].z,guide:w.soyaLinked?DJ_MAP_T.soyaAccessGuideLinked:DJ_MAP_T.soyaAccessGuide}))]:[]),
     hAt,
   );
   mapSheet.setPinRegion(terrainName);
@@ -2732,7 +2733,7 @@ async function init(): Promise<void> {
     }catch(e){console.warn(LOOP_ACTION_T.init,e);}
   }
   await journalUi.configureLoop({...loop,sailing,board:!!village,tides:!!tideVillage,asks:!!asks,chain:!!chain?.enabled&&!!village,
-    tunes:!!tunes,book:!!book,noteText:id=>noteText(id,ACTIVE_VILLAGE_ROUTE.profile),hintName,
+    tunes:!!tunes,book:!!book,noteText:(id,route)=>noteText(id,route??ACTIVE_VILLAGE_ROUTE.profile),hintName,
     peopleHtml:()=>(asks?.peopleHtml()??'')+chainPeopleHtml()+tunesPeopleHtml(),
     notebookHtml:()=>notebookHtml(),
     peopleClick:b=>asks?.peopleClick(b),

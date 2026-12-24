@@ -8,7 +8,7 @@ import { MUNGAP_VILLAGE_LIFE_T } from '../data/mungap-layout';
 import { growthStage } from '../mungap/growth';
 import { GIFT_SLOTS, isBudSlot, type GiftSlot } from '../mungap/gifts';
 import { ANIMAL_IDS, RESIDENT_IDS, MungapVillageLife, mungapPathDistance, type MungapLifeId, type MungapLifeTraveler, type MungapResidentPrompt } from '../mungap/village-life';
-import { activeGardenItems, gardenFootprint, type GardenPlacement } from '../mungap/garden';
+import { activeGardenItems, gardenFootprint, gardenMountPose, type GardenPlacement } from '../mungap/garden';
 import type { MungapMemory, MungapPot, MungapPlant } from '../mungap/memory';
 import type { PotTravelPattern } from '../mungap/travel-pattern';
 
@@ -282,6 +282,25 @@ function renderGardenItem(b:Batch,item:GardenPlacement,w:number,d:number):void {
     case 'fence':
       for(const x of [-w*.4,0,w*.4])b.box(x,.31,0,.07,.62,d*.36,C.wood);
       for(const y of [.19,.45])b.box(0,y,0,w,.075,d*.25,c);break;
+    case 'garden-wall':
+      for(const x of [-w*.43,w*.43])b.box(x,.67,0,.085,1.34,d*.42,C.wood);
+      for(let i=0;i<5;i++)b.box(0,.35+i*.195,0,w*.9,.18,.085,c);
+      b.box(0,1.29,0,w,.085,d*.63,C.wood);break;
+    case 'garden-eave':
+      for(const x of [-w*.4,w*.4])for(const z of [-d*.38,d*.38])b.box(x,.78,z,.065,1.56,.065,C.wood);
+      b.box(0,1.51,0,w*.94,.075,d*.10,c);
+      for(const side of [-1,1])b.box(0,1.65,side*d*.23,w,.07,d*.56,c,0,side*.22);
+      b.box(0,1.42,0,.03,.13,.035,C.dark);break;
+    case 'wall-plate':
+      b.put(new THREE.CylinderGeometry(.124,.11,.032,24),c,0,0,0,1,1,1,Math.PI/2);
+      b.put(new THREE.TorusGeometry(.095,.009,6,24),C.cream,0,0,-.021);
+      b.rock(0,0,-.021,.041,.041,.008,C.cream);break;
+    case 'hanging-chime':
+      b.box(0,-.04,0,.012,.08,.012,C.wood);
+      b.column(0,-.13,0,.034,.086,.115,c,12);
+      b.column(0,-.197,0,.012,.035,.025,C.dark,8);
+      b.box(0,-.251,0,.009,.11,.009,C.wood);
+      b.box(0,-.31,0,.057,.078,.012,C.cream);break;
     case 'floor':b.box(0,.026,0,w,.052,d,c);break;
     case 'flowerbed':
       b.box(0,.10,0,w,.20,d,C.wood);b.box(0,.21,0,w*.91,.035,d*.85,C.soil);
@@ -686,9 +705,11 @@ export class MungapScene {
     const boxes=new Map(items.map(item=>[item.id,gardenFootprint(item)]));
     for(const item of items){
       const box=boxes.get(item.id);if(!box)continue;
-      const x=box.center.x,z=box.center.z;
       const parent=item.parentId?boxes.get(item.parentId):null;
-      const y=parent?this.ground(parent.center.x,parent.center.z)+.72:this.ground(x,z);
+      const parentItem=items.find(p=>p.id===item.parentId);
+      const mount=parentItem?gardenMountPose(item,parentItem):null;
+      const x=mount?.x??box.center.x,z=mount?.z??box.center.z;
+      const y=parent?this.ground(parent.center.x,parent.center.z)+(mount?.yOffset??.72):this.ground(x,z);
       const b=new Batch(),angle=item.rotation*Math.PI/180;
       const w=item.mode==='grid'&&item.rotation%180===90?box.depth:box.width,d=item.mode==='grid'&&item.rotation%180===90?box.width:box.depth;
       renderGardenItem(b,item,w,d);
@@ -906,7 +927,7 @@ function previewTerrain(ground:MungapGround):THREE.Mesh {
   pos.needsUpdate=true;g.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));g.computeVertexNormals();
   return new THREE.Mesh(g,new THREE.MeshStandardMaterial({vertexColors:true,roughness:1}));
 }
-export interface MungapPreviewOptions {ground?:MungapGround;water?:number;walkable?:boolean;}
+export interface MungapPreviewOptions {ground?:MungapGround;water?:number;walkable?:boolean;renderer?:THREE.WebGLRenderer;}
 /** Optional picture-frame view for the UI. Draw only on actual changes / resize;
  * no private game loop, no state mutations. If WebGL is unavailable the caller
  * can show its normal accessible fallback instead. */
@@ -927,12 +948,12 @@ export class MungapPreview {
   private readonly onContextRestored=():void=>{this.lost=false;this.draw();};
   constructor(private readonly container:HTMLElement, private readonly options:MungapPreviewOptions={}) {
     this.water=options.water??0;
-    this.canvas=document.createElement('canvas');
+    this.canvas=options.renderer?.domElement??document.createElement('canvas');
     this.canvas.setAttribute('aria-label',MUNGAP_SCENE_TEXT.previewLabel);this.canvas.setAttribute('role','img');
     Object.assign(this.canvas.style,{display:'block',width:'100%',height:'100%',objectFit:'contain',aspectRatio:'4 / 3'});
     // Construct renderer before allocating buffers or adding canvas, in case
     // the browser does not provide a second WebGL context.
-    this.renderer=new THREE.WebGLRenderer({canvas:this.canvas,antialias:true,powerPreference:'low-power',alpha:false});
+    this.renderer=options.renderer??new THREE.WebGLRenderer({canvas:this.canvas,antialias:true,powerPreference:'low-power',alpha:false});
     try{
       this.canvas.addEventListener('webglcontextlost',this.onContextLost);
       this.canvas.addEventListener('webglcontextrestored',this.onContextRestored);
@@ -989,6 +1010,8 @@ export class MungapPreview {
     this.village?.dispose();
     this.terrain?.geometry.dispose();(this.terrain?.material as THREE.Material|undefined)?.dispose();
     this.waterPlane?.geometry.dispose();(this.waterPlane?.material as THREE.Material|undefined)?.dispose();
-    this.scene.clear();this.renderer.dispose();this.renderer.forceContextLoss();this.canvas.remove();
+    this.scene.clear();this.renderer.renderLists.dispose();
+    if(!this.options.renderer){this.renderer.dispose();this.renderer.forceContextLoss();}
+    this.canvas.remove();
   }
 }

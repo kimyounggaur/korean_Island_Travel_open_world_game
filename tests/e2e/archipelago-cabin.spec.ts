@@ -47,3 +47,34 @@ test('Q31 Q63–68: 선상 견본, 원본을 보존하는 네 서랍과 무음 �
   expect((await read(page)).memory.drawers.deokjeok.selection?.kind).toBe('flag');
   expect(errors).toEqual([]);
 });
+
+test('선실 3D 걷기: 방향키와 터치 단추, 가구 충돌, 항해·기록 분리',async({page})=>{
+  test.skip(process.env.VITE_DJ_ARCHIPELAGO!=='1','통합 기능을 켠 개발 빌드에서 실행');
+  test.setTimeout(300_000);
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  const shaderErrors:string[]=[];page.on('console',m=>{if(/Shader Error|VALIDATE_STATUS/.test(m.text()))shaderErrors.push(m.text());});
+  await home(page);
+  const pose=()=>page.evaluate(()=>{
+    const b=(window.__iiv as unknown as Probe).play.boat;
+    return {x:b.x,z:b.z,h:b.h,v:b.v};
+  });
+  const before=await pose(),initial=(await read(page)).owners.deokjeok.cabin;
+  const tools=cabin(page).locator('.cabin-walk-tools'),toggle=tools.locator('[data-cabin-walk=toggle]');
+  const group=tools.getByRole('group'),status=tools.getByRole('status');
+  await expect(cabin(page).locator('.arch-preview canvas')).toBeVisible();
+  await expect(toggle).toBeEnabled();
+  await toggle.click();await expect(group).toBeVisible();await expect(toggle).toHaveAttribute('aria-pressed','true');
+  await page.keyboard.press('ArrowLeft');
+  await expect(status).toHaveAttribute('data-state','moved');
+  await group.locator('[data-cabin-walk=left]').click();
+  await group.locator('[data-cabin-walk=left]').click();
+  await group.locator('[data-cabin-walk=left]').click();
+  await expect(status).toHaveAttribute('data-state','blocked');
+  await group.locator('[data-cabin-walk=right]').click();
+  await expect(status).toHaveAttribute('data-state','moved');
+  await toggle.click();await expect(group).toBeHidden();await expect(toggle).toHaveAttribute('aria-pressed','false');
+  await act(page,'닫기').click();await expect(cabin(page)).toBeHidden();
+  expect(await pose()).toEqual(before);
+  expect((await read(page)).owners.deokjeok.cabin).toEqual(initial);
+  expect(errors).toEqual([]);expect(shaderErrors).toEqual([]);
+});

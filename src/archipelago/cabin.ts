@@ -9,6 +9,7 @@ import { resolveCabinLink, journalCabinSource } from '../deokjeok/links';
 import { growthStage } from '../mungap/growth';
 import { POTTERY_FORM_NAMES,POTTERY_GLAZE_NAMES } from '../data/mungap-names';
 import { potIllustration } from '../ui/mungap-panel';
+import { cabinWalkControls } from '../ui/cabin-walk-controls';
 import { mountCabinPreview } from '../render/deokjeok-preview';
 import { createPlantedPotModel } from '../render/mungap-scene';
 import { ARCHIPELAGO_CHANNEL, newArchipelagoOperationId, equal, type ArchipelagoRead, type ArchipelagoOperation, type SourceRef,type Island,type Motifs, type PotRef, type TravelPattern } from './memory';
@@ -253,7 +254,7 @@ export class ArchipelagoCabin {
         ref=>resolveCabinLink(ref,journalCabinSource(this.opts.journal),read.memory.generation),
         id=>read.owners.deokjeok.flags.find(f=>f.id===id),{mask:returnMask(read),
           ...(source?.kind==='pot'?{createExhibit:()=>{const pot=createPlantedPotModel(source.pot,plant,patternForTarget(read,potRef(read.owners.mungap,source.pot)),0);pot.rotation.y=2.35;return pot;}}:{})});
-      const view=el('div','arch-row');view.append(this.button(DJ_ARCH_T.cabin45,()=>this.model?.view(-25,0),'view-left'),this.button(DJ_ARCH_T.cabin46,()=>this.model?.view(0,0),'view-front'),this.button(DJ_ARCH_T.cabin47,()=>this.model?.view(25,0),'view-right'));room.append(view);
+      const view=el('div','arch-row');view.append(this.button(DJ_ARCH_T.cabin45,()=>this.model?.view(-25,0),'view-left'),this.button(DJ_ARCH_T.cabin46,()=>this.model?.view(0,0),'view-front'),this.button(DJ_ARCH_T.cabin47,()=>this.model?.view(25,0),'view-right'));room.append(view,cabinWalkControls(this.model,this.opts.reducedMotion));
     }catch{preview.replaceChildren(el('p','',DJ_ARCH_T.cabin48));}
     room.append(el('h4','',DJ_ARCH_T.cabin49));
     const slots=el('dl','arch-slot-grid');for(const slot of CABIN_SLOTS){

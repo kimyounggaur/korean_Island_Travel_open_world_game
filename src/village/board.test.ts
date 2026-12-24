@@ -14,6 +14,7 @@ import { loadChart } from '../data/incheon-chart';
 import { loadRegistry } from '../data/island-registry';
 import { cardHtml } from '../ui/island-card';
 import { VILLAGE_T as T } from '../ui/texts';
+import { ACTIVE_VILLAGE_ROUTE,villageRouteViewpoints } from './routes';
 
 const boards: BoardSpot[] = boardIds.map(id => ({ id,x:0,z:0,y:3,yaw:1.3,valid:true }));
 const at: Sample = {x:0,z:0,mode:'walk',ground:true,blocked:false};
@@ -192,6 +193,14 @@ describe('N04–05 search and island cards', () => {
 });
 
 describe('expanded board route and gating',()=>{
+  it('기존 좌표가 있어도 미승인 전망대를 신규 목적지로 노출하지 않는다',()=>{
+    expect(ACTIVE_VILLAGE_ROUTE).toEqual({profile:'buoy',photo:'buoy-keunpulan',firstPaper:'studio'});
+    for (const route of ['buoy','lookout'] as const) {
+      const active=makeTargets(layout,villageRouteViewpoints(spots,route));
+      expect(active.has('soijak-lookout')).toBe(false);
+      expect(active.has('buoy-keunpulan')).toBe(true);
+    }
+  });
   it('shows five starting notes at Daeijak and never assigns a false map target',()=>{
     const ctx:VillageContext={memory:emptyVillage(),tides:true,asks:true,chain:true,route:'buoy',available:new Set(targets.keys())};
     expect(boardNotes('daeijak',ctx)).toEqual([1,2,3,4,11]);

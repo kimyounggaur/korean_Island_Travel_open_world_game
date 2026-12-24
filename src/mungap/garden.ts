@@ -27,7 +27,7 @@ type PlacementBase = {
   id: string;
   /** 동일 배치 ID의 이동·회전은 ID를 유지한다. */
   kind: string;
-  /** 지면 또는 기존 탁자 위만 이 검증기에서 지원. 벽·고리 지점은 별도 검증 필요. */
+  /** 지면, 탁자 또는 전용 정원 벽·처마 앵커. */
   surface?: 'ground' | 'table' | 'wall' | 'hook';
   parentId?: string;
   /** 실제 충돌 외곽이 예약 영역보다 좁으면 한 변의 여유를 cm로 기록. */
@@ -177,6 +177,39 @@ type Checked = { p: GardenPlacement; box: GardenFootprint; reserved: GardenFootp
 const isFloor = (p: GardenPlacement) => p.kind === 'floor' || p.kind === 'path' || p.kind === 'stepping-stone';
 const isTable = (p: GardenPlacement) => p.kind === 'table' || p.kind === 'outdoor-table';
 const canSit = (p: GardenPlacement) => ['bench', 'chair', 'rocker', 'rocking-chair', 'hammock'].includes(p.kind);
+export function gardenAnchorKind(kind: string): 'wall' | 'hook' | undefined {
+  if(kind==='wall-plate')return 'wall';
+  if(kind==='hanging-chime')return 'hook';
+  return undefined;
+}
+export function gardenAnchorSupports(kind: string, parent: GardenPlacement): boolean {
+  const anchor=gardenAnchorKind(kind);
+  return !parent.stored&&(parent.surface??'ground')==='ground'&&parent.mode==='grid'&&
+    (anchor==='wall'&&parent.kind==='garden-wall'||anchor==='hook'&&parent.kind==='garden-eave');
+}
+/** An attachment has exactly one local mounting point and is stored as a child, not as a second ground prop. */
+export function mountGardenItem<T extends GardenPlacement>(item:T,parent:GardenPlacement): (T & GardenFreePlacement)|null {
+  const surface=gardenAnchorKind(item.kind);
+  if(!surface||!gardenAnchorSupports(item.kind,parent)||item.id===parent.id)return null;
+  const box=gardenFootprint(parent);if(!box)return null;
+  const {center}=box;
+  const next={...item,mode:'free' as const,surface,parentId:parent.id,rotation:parent.rotation,
+    xCm:Math.round((center.x-G.minX)*100/5)*5,zCm:Math.round((center.z-G.minZ)*100/5)*5,
+    widthCm:50,depthCm:50,insetCm:10} as T & GardenFreePlacement;
+  return next;
+}
+/** The mount follows its parent's edit; saved children retain their ownership and storage flag. */
+export function replaceGardenItem<T extends GardenPlacement>(items:readonly T[],replacement:T):T[] {
+  return items.map(item=>item.id===replacement.id?replacement:
+    item.parentId===replacement.id&&gardenAnchorKind(item.kind)?mountGardenItem(item,replacement)??item:item);
+}
+/** Three.js rotation by -angle agrees with the footprint coordinate convention. */
+export function gardenMountPose(item:GardenPlacement,parent:GardenPlacement): {x:number;z:number;yOffset:number}|null {
+  const p=mountGardenItem(item,parent);if(!p)return null;
+  const center=gardenFootprint(p)?.center;if(!center)return null;
+  const angle=p.rotation*Math.PI/180,offset=p.surface==='wall'?.09:0;
+  return {x:center.x+offset*Math.sin(angle),z:center.z-offset*Math.cos(angle),yOffset:p.surface==='wall'?1.03:1.40};
+}
 const isGround = (p: GardenPlacement) => (p.surface ?? 'ground') === 'ground';
 const isGroundObstacle = (o: Checked) => isGround(o.p) && !isFloor(o.p);
 
@@ -257,8 +290,8 @@ export function validateGarden(items: readonly GardenPlacement[], opts: GardenOp
     ids.add(p.id);
     if (!bounds(reserved) || !bounds(box)) return failure('bounds', p.id);
     if (inPath(reserved) || inPath(box)) return failure('path', p.id);
-    // 벽·처마 지점은 별도 승인된 앵커 자료가 생긴 뒤 검증한다.
-    if (p.surface === 'wall' || p.surface === 'hook') return failure('parent', p.id);
+    const anchor=gardenAnchorKind(p.kind);
+    if((anchor&&p.surface!==anchor)||(!anchor&&(p.surface==='wall'||p.surface==='hook')))return failure('parent',p.id);
     if (isGround(p)) {
       if (p.parentId !== undefined) return failure('parent', p.id);
       const m = measureGardenFootprint(reserved, opts);
@@ -266,6 +299,15 @@ export function validateGarden(items: readonly GardenPlacement[], opts: GardenOp
       if (m.rise > G.maxRise + EPS) return failure('slope', p.id);
     }
     checked.push({ p, box, reserved });
+  }
+  const occupiedAnchors=new Set<string>();
+  for(const o of checked) if(o.p.surface==='wall'||o.p.surface==='hook') {
+    const parent=checked.find(a=>a.p.id===o.p.parentId);
+    const expected=parent?mountGardenItem(o.p,parent.p):null;
+    if(!parent||!expected||o.p.mode!=='free'||o.p.surface!==expected.surface||o.p.xCm!==expected.xCm||o.p.zCm!==expected.zCm||
+       o.p.rotation!==expected.rotation||o.p.widthCm!==expected.widthCm||o.p.depthCm!==expected.depthCm||o.p.insetCm!==expected.insetCm||
+       !containedBy(o.box,parent.box)||occupiedAnchors.has(parent.p.id))return failure('parent',o.p.id,o.p.parentId);
+    occupiedAnchors.add(parent.p.id);
   }
   for (const o of checked) if (o.p.surface === 'table') {
     const parent = checked.find(a => a.p.id === o.p.parentId);
@@ -359,12 +401,14 @@ export type GardenCategory = 'fence'|'floor'|'rest'|'light'|'decor'|'nature'|'to
 export const GARDEN_CATEGORIES:Record<GardenCategory,string>={fence:LIFE_T.copy001,floor:LIFE_T.copy002,rest:LIFE_T.copy003,light:LIFE_T.copy004,decor:LIFE_T.copy005,nature:LIFE_T.copy006,tool:LIFE_T.copy007,pottery:LIFE_T.copy008};
 export interface GardenCatalogItem {
   kind:string;label:string;category:GardenCategory;w:number;d:number;mark:string;
-  variants:readonly {id:string;label:string}[];small?:boolean;surface?:'ground'|'table';
+  variants:readonly {id:string;label:string}[];small?:boolean;surface?:'ground'|'table'|'wall'|'hook';
 }
 const wood=[{id:'wood',label:LIFE_T.copy009},{id:'white',label:LIFE_T.copy010},{id:'stone',label:LIFE_T.copy011}] as const;
 const clay=[{id:'earth',label:LIFE_T.copy012},{id:'honey',label:LIFE_T.copy013},{id:'teal',label:LIFE_T.copy014},{id:'milk',label:LIFE_T.copy015}] as const;
 export const GARDEN_CATALOG:readonly GardenCatalogItem[]=[
  {kind:'fence',label:LIFE_T.copy016,category:'fence',w:2,d:1,mark:'▥',variants:wood},
+ {kind:'garden-wall',label:LIFE_T.gardenWall,category:'fence',w:3,d:1,mark:'▥',variants:wood},
+ {kind:'garden-eave',label:LIFE_T.gardenEave,category:'fence',w:2,d:2,mark:'⌂',variants:wood},
  {kind:'floor',label:LIFE_T.copy002,category:'floor',w:2,d:2,mark:'▦',variants:[{id:'grass',label:LIFE_T.copy017},{id:'gravel',label:LIFE_T.copy018},{id:'stone',label:LIFE_T.copy019},{id:'wood',label:LIFE_T.copy020}]},
  {kind:'bench',label:LIFE_T.copy021,category:'rest',w:4,d:2,mark:'━',variants:wood},
  {kind:'rocker',label:LIFE_T.copy022,category:'rest',w:2,d:2,mark:'▱',variants:wood},
@@ -390,6 +434,8 @@ export const GARDEN_CATALOG:readonly GardenCatalogItem[]=[
  {kind:'onggi',label:LIFE_T.copy045,category:'pottery',w:1,d:1,mark:'◕',variants:clay,small:true},
  {kind:'plate',label:LIFE_T.copy046,category:'pottery',w:1,d:1,mark:'◉',variants:clay,small:true,surface:'table'},
  {kind:'chime',label:LIFE_T.copy047,category:'pottery',w:1,d:1,mark:'♢',variants:clay,small:true},
+ {kind:'wall-plate',label:LIFE_T.wallPlate,category:'pottery',w:1,d:1,mark:'◉',variants:clay,small:true,surface:'wall'},
+ {kind:'hanging-chime',label:LIFE_T.hangingChime,category:'pottery',w:1,d:1,mark:'♢',variants:clay,small:true,surface:'hook'},
 ];
 export const catalogGardenItem = (kind:string):GardenCatalogItem|undefined=>GARDEN_CATALOG.find(a=>a.kind===kind);
 export type SavedGardenItem = GardenPlacement & {variant:string;revision:number};
@@ -400,7 +446,10 @@ export function isSavedGardenItem(value:unknown):value is SavedGardenItem {
     !Number.isSafeInteger(p.revision)||p.revision<1||p.revision>=Number.MAX_SAFE_INTEGER||
     (p.stored!==undefined&&p.stored!==true)||(p.color!==undefined&&(typeof p.color!=='string'||p.color.length>32)))return false;
   if(p.rotation===undefined||p.insetCm!==undefined&&typeof p.insetCm!=='number')return false;
-  if(p.surface==='table'&&!catalog.surface||p.surface==='wall'||p.surface==='hook')return false;
+  const anchor=gardenAnchorKind(p.kind);
+  if(anchor){
+    if(p.surface!==anchor||typeof p.parentId!=='string'||p.mode!=='free'||p.insetCm!==10)return false;
+  }else if(p.surface==='table'&&catalog.surface!=='table'||p.surface==='wall'||p.surface==='hook')return false;
   if(p.mode==='grid'&&!((p.w===catalog.w&&p.d===catalog.d)||(p.w===catalog.d&&p.d===catalog.w)))return false;
   if(p.mode==='free'&&(!catalog.small||p.widthCm!==catalog.w*50||p.depthCm!==catalog.d*50))return false;
   return !!gardenFootprint(p,false)&&!!gardenFootprint(p,true);

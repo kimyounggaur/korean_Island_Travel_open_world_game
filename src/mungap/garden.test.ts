@@ -5,7 +5,8 @@ import { surfaceHeight } from '../render/coastal-grid';
 import {
   MUNGAP_GARDEN, gardenCellCenter, gardenGridIndex, gardenFootprint,
   measureGardenFootprint, rotateGardenPlacement, validateGarden,
-  GardenEditHistory, recoverGarden, putAwayGardenItem, type GardenGridPlacement,
+  GardenEditHistory, recoverGarden, putAwayGardenItem, mountGardenItem, gardenMountPose, replaceGardenItem,
+  type GardenGridPlacement, type SavedGardenItem, validateSavedGarden,
 } from './garden';
 
 const meta=JSON.parse(readFileSync('public/terrain/deokjeok.json','utf8')) as HeightfieldMeta;
@@ -80,6 +81,30 @@ describe('MG-9: 정원 배치와 지형',()=>{
     expect(validateGarden([child],flat)).toMatchObject({ok:false,reason:'parent'});
     expect(validateGarden([table,{...child,c:5}],flat)).toMatchObject({ok:false,reason:'parent'});
     expect(putAwayGardenItem([table,child],'table')).toEqual({active:[],stored:[table,child]});
+  });
+
+  it('wall and eave attachments are validated against their dedicated mount',()=>{
+    const wall:SavedGardenItem={...grid('wall',1,1,3,1,'garden-wall',3),variant:'wood',revision:1};
+    const eave:SavedGardenItem={...grid('eave',12,2,2,2,'garden-eave',3),variant:'white',revision:1};
+    const unmounted:SavedGardenItem={...grid('dish',1,1,1,1,'wall-plate',3),variant:'teal',revision:1};
+    const plate=mountGardenItem<SavedGardenItem>(unmounted,wall)!;
+    const chime=mountGardenItem<SavedGardenItem>({...unmounted,id:'chime',kind:'hanging-chime'},eave)!;
+    expect(plate).toMatchObject({surface:'wall',parentId:wall.id,mode:'free',rotation:0});
+    expect(chime).toMatchObject({surface:'hook',parentId:eave.id});
+    expect(mountGardenItem(unmounted,eave)).toBeNull();
+    expect(validateGarden([wall,eave,plate,chime],flat)).toEqual({ok:true});
+    expect(validateSavedGarden([wall,eave,plate,chime])).toBe(true);
+    expect(validateGarden([plate],flat)).toMatchObject({ok:false,reason:'parent'});
+    expect(validateGarden([wall,plate,{...plate,id:'duplicate'}],flat)).toMatchObject({ok:false,reason:'parent'});
+    expect(validateGarden([wall,{...plate,xCm:plate.xCm+5}],flat)).toMatchObject({ok:false,reason:'parent'});
+    expect(validateGarden([wall,unmounted],flat)).toMatchObject({ok:false,reason:'parent'});
+    const pose=gardenMountPose(plate,wall)!;expect(pose.yOffset).toBeCloseTo(1.03);
+    const rotated=rotateGardenPlacement(wall),moved=replaceGardenItem<SavedGardenItem>([wall,plate],rotated);
+    expect(validateSavedGarden(moved)).toBe(true);
+    expect(moved[1]).toMatchObject({rotation:90,parentId:wall.id});
+    expect(gardenMountPose(moved[1],moved[0])!.x).toBeCloseTo(gardenFootprint(moved[0])!.center.x+.09);
+    expect(putAwayGardenItem(moved,'wall').active).toHaveLength(0);
+    expect(putAwayGardenItem(moved,'wall').stored).toHaveLength(2);
   });
 
   it('필수 접근 지점에 대한 대각선 틈 통행을 허용하지 않는다',()=>{

@@ -3,6 +3,7 @@ import { MUNGAP_LIFE_T as LIFE_T } from '../data/mungap-life-copy';
 import {
   MUNGAP_GARDEN, GARDEN_CATALOG, GARDEN_CATEGORIES, GardenEditHistory, activeGardenItems, storedGardenItems,
   catalogGardenItem, recoverGarden, gardenFootprint, rotateGardenPlacement, validateGarden, putAwayGardenItem,
+  gardenAnchorKind, gardenAnchorSupports, mountGardenItem, replaceGardenItem,
   type GardenPlacement, type SavedGardenItem, type GardenOptions, type GardenCategory,
 } from '../mungap/garden';
 import {
@@ -228,33 +229,47 @@ export class MungapLifePanel {
     if(!r.ok){this.notice=r.message;this.failing=r.id??candidate?.id??'';this.proposal=candidate??null;return false;}
     this.history?.edit(next);this.notice=LIFE_T.copy123;this.proposal=null;this.failing='';this.discardClose=false;return true;
   }
-  private newItem():SavedGardenItem {
+  private newItem():SavedGardenItem|null {
     const item=catalogGardenItem(this.kind)!;
     const base={id:'garden-'+operationId(),kind:item.kind,variant:this.variant,revision:1,rotation:0,insetCm:3,
       ...(this.parent&&item.surface==='table'?{surface:'table' as const,parentId:this.parent}:{})};
+    if(gardenAnchorKind(item.kind)){
+      const parent=this.gardenItems().find(p=>p.id===this.parent&&gardenAnchorSupports(item.kind,p));
+      if(!parent)return null;
+      const child:SavedGardenItem={...base,mode:'free',xCm:0,zCm:0,widthCm:item.w*50,depthCm:item.d*50};
+      return mountGardenItem(child,parent);
+    }
     if(this.free&&item.small)return {...base,mode:'free',xCm:(this.cell.c-1)*50+25,zCm:(this.cell.r-1)*50+25,widthCm:item.w*50,depthCm:item.d*50};
     return {...base,mode:'grid',c:this.cell.c,r:this.cell.r,w:item.w,d:item.d};
   }
   private addItem(){
     if(this.gardenItems().length>=G.maxActivePlacements){this.notice=LIFE_T.copy124;this.render();return;}
     const p=this.proposal&&this.proposal.kind===this.kind&&!this.gardenItems().some(x=>x.id===this.proposal!.id)?this.proposal:this.newItem();
+    if(!p){this.notice=LIFE_T.anchorRequired;this.render();return;}
     if(this.applyGardenDraft([...this.gardenItems(),p],p))this.selected=p.id;this.render();
   }
   private moveItem(){
     const current=this.currentItem();if(!current)return;
-    const p:SavedGardenItem=current.mode==='grid'?{...current,c:this.cell.c,r:this.cell.r}:{...current,xCm:(this.cell.c-1)*50+25,zCm:(this.cell.r-1)*50+25};
-    delete p.stored;this.applyGardenDraft(this.gardenItems().map(x=>x.id===p.id?p:x),p);this.render();
+    let p:SavedGardenItem;
+    if(gardenAnchorKind(current.kind)){
+      if(!current.stored){this.notice=LIFE_T.anchorMovesWithParent;this.render();return;}
+      const parent=this.gardenItems().find(x=>x.id===current.parentId&&!x.stored);
+      const mounted=parent?mountGardenItem(current,parent):null;
+      if(!mounted){this.notice=LIFE_T.anchorRestore;this.render();return;}
+      p=mounted;
+    }else p=current.mode==='grid'?{...current,c:this.cell.c,r:this.cell.r}:{...current,xCm:(this.cell.c-1)*50+25,zCm:(this.cell.r-1)*50+25};
+    delete p.stored;this.applyGardenDraft(replaceGardenItem(this.gardenItems(),p),p);this.render();
   }
   private rotate(){
-    const p=this.proposal??this.currentItem()??this.newItem();const rotated=rotateGardenPlacement(p);
+    const p=this.proposal??this.currentItem()??this.newItem();if(!p||gardenAnchorKind(p.kind))return;const rotated=rotateGardenPlacement(p);
     const existing=this.gardenItems().some(x=>x.id===p.id);
-    const next=existing?this.gardenItems().map(x=>x.id===p.id?rotated:x):[...this.gardenItems(),rotated];
+    const next=existing?replaceGardenItem(this.gardenItems(),rotated):[...this.gardenItems(),rotated];
     if(existing){this.applyGardenDraft(next,rotated);}
     else{this.proposal=rotated;this.notice=LIFE_T.copy125;}
     this.render();
   }
   private nudge(dx:number,dz:number){
-    const p=this.proposal??this.currentItem()??this.newItem();if(p.mode!=='free')return;
+    const p=this.proposal??this.currentItem()??this.newItem();if(!p||p.mode!=='free'||gardenAnchorKind(p.kind))return;
     const next={...p,xCm:p.xCm+dx,zCm:p.zCm+dz};
     if(this.gardenItems().some(x=>x.id===p.id))this.applyGardenDraft(this.gardenItems().map(x=>x.id===p.id?next:x),next);
     else this.proposal=next;
@@ -321,18 +336,27 @@ export class MungapLifePanel {
     panel.append(select('kind',LIFE_T.copy144,GARDEN_CATALOG.filter(a=>a.category===this.category).map(v=>({id:v.kind,label:v.label})),this.kind,v=>{this.kind=v;this.variant=catalogGardenItem(v)!.variants[0].id;this.free=false;this.parent='';this.proposal=null;this.render();}));
     const catalog=catalogGardenItem(this.kind)!;
     panel.append(select('variant',LIFE_T.copy145,catalog.variants,this.variant,v=>{this.variant=v;this.proposal=null;this.render();}));
-    if(catalog.small)panel.append(choice('free',LIFE_T.copy146,this.free,()=>{this.free=!this.free;this.proposal=null;this.render();}));
+    const anchor=gardenAnchorKind(this.kind),anchorSelected=!!anchor&&active.some(p=>p.id===this.parent&&gardenAnchorSupports(this.kind,p));
+    if(catalog.small&&!anchor)panel.append(choice('free',LIFE_T.copy146,this.free,()=>{this.free=!this.free;this.proposal=null;this.render();}));
     if(catalog.surface==='table'){
       const parents=[{id:'',label:LIFE_T.copy147},...active.filter(p=>p.kind==='table').map(p=>({id:p.id,label:LIFE_T.copy148+p.id.slice(-5)}))];
       panel.append(select('parent',LIFE_T.copy149,parents,this.parent,v=>{this.parent=v;this.proposal=null;this.render();}));
     }
-    panel.append(group(btn('add',LIFE_T.copy150,()=>this.addItem(),disabled),btn('rotate',LIFE_T.copy151,()=>this.rotate(),disabled),btn('proposal',LIFE_T.copy152,()=>{this.proposal=this.newItem();this.notice=LIFE_T.copy153;this.render();},disabled)));
-    if(this.free||this.currentItem()?.mode==='free')panel.append(group(btn('nudge-left','← 5cm',()=>this.nudge(-5,0),disabled),btn('nudge-right','→ 5cm',()=>this.nudge(5,0),disabled),btn('nudge-up','↑ 5cm',()=>this.nudge(0,-5),disabled),btn('nudge-down','↓ 5cm',()=>this.nudge(0,5),disabled)));
+    if(anchor){
+      const parents=[{id:'',label:LIFE_T.anchorChoose},...active.filter(p=>gardenAnchorSupports(this.kind,p)).map(p=>({id:p.id,label:(catalogGardenItem(p.kind)?.label??p.kind)+' · '+p.id.slice(-5)}))];
+      panel.append(select('parent',LIFE_T.anchorLabel,parents,this.parent,v=>{this.parent=v;this.proposal=null;this.render();}),el('p','mgl-paper-note',LIFE_T.anchorRequired));
+    }
+    const editMounted=!!gardenAnchorKind((this.proposal??this.currentItem())?.kind??this.kind);
+    const needsAnchor=!!anchor&&!anchorSelected;
+    panel.append(group(btn('add',LIFE_T.copy150,()=>this.addItem(),disabled||needsAnchor),btn('rotate',LIFE_T.copy151,()=>this.rotate(),disabled||editMounted),btn('proposal',LIFE_T.copy152,()=>{this.proposal=this.newItem();this.notice=LIFE_T.copy153;this.render();},disabled||needsAnchor)));
+    if(!editMounted&&(this.free||this.currentItem()?.mode==='free'))panel.append(group(btn('nudge-left','← 5cm',()=>this.nudge(-5,0),disabled),btn('nudge-right','→ 5cm',()=>this.nudge(5,0),disabled),btn('nudge-up','↑ 5cm',()=>this.nudge(0,-5),disabled),btn('nudge-down','↓ 5cm',()=>this.nudge(0,5),disabled)));
     if(active.length)panel.append(select('selected',LIFE_T.copy154,[{id:'',label:LIFE_T.copy155},...active.map(p=>({id:p.id,label:(catalogGardenItem(p.kind)?.label??p.kind)+' · '+p.id.slice(-5)}))],active.some(p=>p.id===this.selected)?this.selected:'',v=>{this.selected=v;this.proposal=null;this.render();}));
     const selected=this.currentItem();if(selected&&!selected.stored){
       const selectedCatalog=catalogGardenItem(selected.kind)!;
       panel.append(select('selected-color',LIFE_T.copy156,selectedCatalog.variants,selected.variant,v=>{this.applyGardenDraft(items.map(p=>p.id===selected.id?{...p,variant:v}:p));this.render();}));
-      panel.append(group(btn('move',LIFE_T.copy157,()=>this.moveItem(),disabled),btn('store',LIFE_T.copy158,()=>this.storeItem(),disabled)));
+      const mounted=!!gardenAnchorKind(selected.kind);
+      if(mounted)panel.append(el('p','mgl-paper-note',LIFE_T.anchorMovesWithParent));
+      panel.append(group(btn('move',LIFE_T.copy157,()=>this.moveItem(),disabled||mounted),btn('store',LIFE_T.copy158,()=>this.storeItem(),disabled)));
     }
     if(stored.length){
       panel.append(el('h4','',LIFE_T.copy159+stored.length+')'),select('stored',LIFE_T.copy160,[{id:'',label:LIFE_T.copy155},...stored.map(p=>({id:p.id,label:catalogGardenItem(p.kind)?.label??p.kind}))],stored.some(p=>p.id===this.selected)?this.selected:'',v=>{this.selected=v;this.render();}),btn('restore',LIFE_T.copy161,()=>this.moveItem(),disabled||!selected?.stored));

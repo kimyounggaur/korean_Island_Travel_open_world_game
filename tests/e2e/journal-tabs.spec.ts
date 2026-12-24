@@ -181,3 +181,44 @@ test('bookmarks support arrow keys, deep links, neighbor return and a single cle
   await expect(tabs).toHaveCount(0);
   await expect(page.locator('#jClear')).toHaveCount(1);
 });
+
+
+test('항해 일기는 저장 엽서 양면만 보여 주고 320px에서도 다른 책갈피와 삭제가 동작한다',async({page})=>{
+  await page.setViewportSize({width:320,height:640});
+  await page.route('**/diary-ui-probe',route=>route.fulfill({contentType:'text/html',body:
+    `<!DOCTYPE html><html data-big="1"><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/src/styles.css"></head><body><aside id="journal" class="sheet open"><header><h2>항해록</h2></header><div id="jBody"></div></aside></body></html>`}));
+  await page.goto('/diary-ui-probe');
+  await page.evaluate(async()=>{
+    const j='/src/journal/journal.ts',s='/src/journal/store.ts',b='/src/journal/stamps.ts',u='/src/ui/journal-ui.ts',c='/src/soijak/cards.ts',p='/src/soijak/postcard.ts';
+    const {Journal}=await import(j) as typeof import('../../src/journal/journal');
+    const {MemoryStore}=await import(s) as typeof import('../../src/journal/store');
+    const {StampBook}=await import(b) as typeof import('../../src/journal/stamps');
+    const {JournalUi}=await import(u) as typeof import('../../src/ui/journal-ui');
+    const {saveCard}=await import(c) as typeof import('../../src/soijak/cards');
+    const {blankDraft}=await import(p) as typeof import('../../src/soijak/postcard');
+    const journal=new Journal(new MemoryStore(),new StampBook(),()=>{});await journal.init();
+    const ui=new JournalUi(journal,()=>[],document.querySelector<HTMLElement>('#jBody')!,()=>{});
+    await ui.configureLoop({tabs:true,board:false,tides:false,noteText:()=>''});
+    ui.open();
+    Object.assign(window,{addDiary:async()=>{
+      const draft={...blankDraft(),cover:'B' as const,caption:'바다에서\n한 장'};
+      await journal.updateSoijak(journal.soijakMemory,m=>{if(!saveCard(m,draft,null,m.generation))return false;});
+      ui.open();
+    }, reopen:()=>ui.open()});
+  });
+  await expect(page.getByRole('tab')).toHaveText(['찾은 것','사진과 그림']);
+  await page.evaluate('window.addDiary()');
+  await expect(page.getByRole('tab')).toHaveText(['항해 일기','찾은 것','사진과 그림']);
+  await expect(page.locator('#j-tab-diary')).toHaveAttribute('aria-selected','true');
+  await expect(page.locator('#j-panel-diary canvas')).toHaveCount(2);
+  await expect(page.locator('#j-panel-diary [data-diary-face="B"] canvas')).toHaveAttribute('aria-label','표지');
+  await expect(page.locator('#j-panel-diary [data-diary-face="A"] canvas')).toHaveAttribute('aria-label','뒷면');
+  await expect(page.locator('.journal-diary-caption')).toHaveText('바다에서 한 장');
+  expect(await page.locator('#journal').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  await page.locator('#j-tab-diary').focus();await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#j-tab-found')).toBeFocused();
+  await page.evaluate('window.reopen()');await expect(page.locator('#j-tab-found')).toHaveAttribute('aria-selected','true');
+  await page.locator('#jClear').click();await expect(page.locator('#jClear')).toContainText('항해 일기의 엽서도 함께 지워져요.');
+  await page.locator('#jClear').click();await expect(page.getByRole('tab')).toHaveText(['찾은 것','사진과 그림']);
+  await expect(page.locator('#j-panel-diary')).toHaveCount(0);
+});

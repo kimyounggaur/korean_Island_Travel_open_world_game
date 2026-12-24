@@ -9,6 +9,7 @@ import type { MapHint } from '../ui/sea-map';
 import { VILLAGE_T as T } from '../ui/texts';
 import { Dwell, makeTargets, visibleHints, type HintTarget, type Point, type Sample } from './hints';
 import { BoardModels } from './models';
+import { ACTIVE_VILLAGE_ROUTE, villageRouteViewpoints } from './routes';
 import type { BoardSpot, LoopSpots } from '../ijak/spots';
 import { boardNotes, hintCards, hintName, isZone, noteState, type BoardId, type VillageContext } from './notes';
 
@@ -70,8 +71,11 @@ export class VillageController {
 
   constructor(private readonly d: Options) {
     this.boards = d.boards;
-    this.targets = makeTargets(d.layout,d.viewpoints);
-    this.state = {memory:d.journal.villageMemory,tides:d.tides,asks:d.asks,doyun:d.doyun,yeonok:d.yeonok,chain:d.chain,route:d.route??'buoy',available:new Set(this.targets.keys())};
+    // Requests, notes and first-paper placement share the approved profile.
+    // A stale override must not expose an unapproved lookout as a destination.
+    const route=d.route===ACTIVE_VILLAGE_ROUTE.profile?d.route:ACTIVE_VILLAGE_ROUTE.profile;
+    this.targets = makeTargets(d.layout,villageRouteViewpoints(d.viewpoints,route));
+    this.state = {memory:d.journal.villageMemory,tides:d.tides,asks:d.asks,doyun:d.doyun,yeonok:d.yeonok,chain:d.chain,route,available:new Set(this.targets.keys())};
     this.sites = Object.values(d.boards).filter(b => b.valid && boardNotes(b.id,this.state).length);
     this.models = new BoardModels(d.scene,this.sites);
     this.panel = new BoardPanel({

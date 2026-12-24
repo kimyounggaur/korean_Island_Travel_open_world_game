@@ -10,8 +10,15 @@ export interface VillageRoute {
   readonly photo: AskRoute;
   readonly firstPaper: 'studio' | 'lookout';
 }
-export const ACTIVE_VILLAGE_ROUTE: VillageRoute = {
+export const ACTIVE_VILLAGE_ROUTE: VillageRoute = Object.freeze({
   profile: 'buoy',
   photo: 'buoy-keunpulan',
   firstPaper: 'studio',
-};
+});
+
+/** Old observation records remain readable. An unrestricted geodata
+ * viewpoint must never become a new village walking objective merely
+ * because it shares the original lookout identifier. */
+export function villageRouteViewpoints<T extends {id:string}>(points:readonly T[],route:RouteProfile):T[] {
+  return points.filter(p=>p.id!=='soijak-lookout'||route==='lookout'&&ACTIVE_VILLAGE_ROUTE.profile==='lookout');
+}

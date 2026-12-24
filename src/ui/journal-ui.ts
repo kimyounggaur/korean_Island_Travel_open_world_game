@@ -12,7 +12,7 @@ import { NeighborCard } from './neighbor-card';
 import { esc } from './html';
 import { fmtLevel } from './tide-card';
 import { JOURNAL_T, JOURNAL_NEIGHBOR_T, JOURNAL_TABS_T as TABS } from './texts';
-import { noteIds, noteTargets, villageStampId, type NoteId, type HintId } from '../journal/record-box';
+import { noteIds, noteTargets, villageStampId, type NoteId, type HintId, type RouteProfile } from '../journal/record-box';
 import './journal-tabs.css';
 
 type Tab = typeof TABS.order[number][0];
@@ -32,7 +32,7 @@ interface JournalLoop {
   peopleHtml?(): string;
   notebookHtml?(): string;
   peopleClick?(button: HTMLButtonElement): void;
-  noteText(id: NoteId): string;
+  noteText(id: NoteId, historicalRoute?: RouteProfile): string;
   hintName?(id: HintId): string;
 }
 
@@ -100,6 +100,7 @@ export class JournalUi {
   private clearing = false;
   private reading: ReadingReturn | null = null;
   private readingDirty = false;
+  private diaryRender = 0;
 
   constructor(
     private readonly journal: Journal,
@@ -195,6 +196,7 @@ export class JournalUi {
       panel.hidden = panel.dataset.jPanel !== tab;
     }
     this.revealSelected();
+    if (tab==='diary') this.paintDiary();
     if (focus) {
       if (tab === 'boat') this.boat?.reveal(this.body, false);
       const sheet = this.body.closest?.<HTMLElement>('.sheet');
@@ -343,6 +345,7 @@ export class JournalUi {
       const hasBoat = this.loop?.sailing?.craftAvailable || craft.deeds.length ||
         Object.values(craft.facts).some(fact => fact.length) || !this.journal.seamanshipWritable;
       b.textContent = JT.clearArmed + (hasBoat ? JT.clearBoatNote : '') +
+        (this.journal.soijakMemory.cards.length ? TABS.diary.clear : '') +
         (this.loop?.board||this.loop?.asks||this.loop?.book||this.loop?.chain||this.loop?.tunes?VILLAGE_COPY.journal_ui.text05:JT.keepPins);
       b.classList.add('warn');
       b.scrollIntoView?.({ block: 'nearest', behavior: 'auto' });
@@ -360,6 +363,7 @@ export class JournalUi {
     this.cancelClearTimer();
     this.armed = false;
     this.clearing = true;
+    this.diaryRender++;
     b.disabled = true;
     b.textContent = JT.clearing;
     this.body.setAttribute('aria-busy', 'true');
@@ -394,17 +398,19 @@ export class JournalUi {
     const memory=this.journal.villageMemory;
     const showPeople=this.loop?.asks || (this.loop?.chain && memory.chain.state!=='hidden') ||
       (this.loop?.tunes && memory.tunes.heard.length);
-    const content: Pages = {found:this.foundHtml(),photos:this.photosHtml(),boat:this.boat?.render(this.body),
+    const content: Pages = {diary:this.diaryHtml(),found:this.foundHtml(),photos:this.photosHtml(),boat:this.boat?.render(this.body),
       people:showPeople?this.loop?.peopleHtml?.():undefined,
       notebook:this.loop?.book?this.loop.notebookHtml?.():undefined};
     this.tabs = TABS.order.map(([id]) => id).filter(id => !!content[id]);
-    if (!this.tabs.includes(this.selected)) this.selected = this.tabs[0];
+    if (!this.tabs.includes(this.selected)) this.selected = this.tabs.includes('found')?'found':this.tabs[0];
     let h = this.loop?.tabs ? this.tabsHtml(content)
       : (this.boat?.shortcut() ?? '') + this.tabs.map(id => content[id]).join('');
     if (this.loop?.sailing?.craftAvailable && !this.boat) h += `<p role="status">${JT.boatFailed}</p>`;
     if (!this.boat || !this.journal.seamanshipTemporary) h += `<p class="small" style="margin-top:16px">${JT.storage}</p>`;
     h += `<button class="btn" id="jClear" type="button" style="width:100%;margin-top:8px">${JT.clear}</button>`;
+    this.diaryRender++;
     this.body.innerHTML = h;
+    if (!this.loop?.tabs || this.selected==='diary') this.paintDiary();
     if (!sheet) return;
     this.revealSelected();
     if (focused) {
@@ -445,7 +451,10 @@ export class JournalUi {
       const title = this.loop.hintName?.(hint) ?? stamp?.title.replace(TABS.stampPrefix, '');
       if (!title) continue;
       visited.add(hint);
-      const note = this.loop.noteText(id).trim();
+      // A route migration must not turn an old lookout visit into a buoy visit.
+      const historicalRoute = (id===1 || id===6)
+        ? (hint==='buoy-keunpulan'?'buoy':'lookout') : undefined;
+      const note = this.loop.noteText(id,historicalRoute).trim();
       const sentence = note.match(/^[^.!?。！？]+[.!?。！？]/u)?.[0] ?? note;
       rows += `<li data-visited-hint="${esc(hint)}"><strong>${esc(title)}</strong>${esc(sentence)}</li>`;
     }
@@ -463,6 +472,44 @@ export class JournalUi {
       : `<p>${JT.stampsEmpty}</p>`;
     if (rows) h += `<h3>${TABS.visited}</h3><ul class="journal-visits">${rows}</ul>`;
     return h;
+  }
+
+  private diaryHtml(): string {
+    const cards=this.journal.soijakMemory.cards;
+    if (!cards.length) return '';
+    const copy=TABS.diary;
+    return `<h3 tabindex="-1">${esc(copy.title)}</h3><div class="journal-diary">${[...cards].reverse().map(card=>{
+      const faces=[card.cover,card.cover==='A'?'B':'A'] as const;
+      return `<article data-diary-card="${esc(card.id)}"><div class="journal-diary-faces">${faces.map((key,index)=>{
+        const label=index?copy.reverse:copy.cover;
+        return `<figure><figcaption>${esc(label)}</figcaption><div class="journal-diary-art" data-diary-face="${key}">${esc(copy.loading)}</div></figure>`;
+      }).join('')}</div>${card.caption?`<p class="journal-diary-caption">${esc(card.caption)}</p>`:''}</article>`;
+    }).join('')}</div>`;
+  }
+
+  /** The original card is rendered on demand. No duplicate photos or diary
+   * records are stored, and a late image cannot repaint an old generation. */
+  private paintDiary():void {
+    const cards=this.journal.soijakMemory.cards;
+    if (!cards.length || !this.body.querySelectorAll) return;
+    const nodes=[...this.body.querySelectorAll<HTMLElement>('[data-diary-face]')];
+    if (!nodes.length) return;
+    const token=++this.diaryRender, photos=this.journal.photos;
+    void import('../soijak/postcard').then(({renderFace})=>{
+      if (token!==this.diaryRender || this.journal.isClearing) return;
+      for (const node of nodes) {
+        if (node.querySelector('canvas')) continue;
+        const id=node.closest<HTMLElement>('[data-diary-card]')?.dataset.diaryCard, key=node.dataset.diaryFace;
+        const card=cards.find(c=>c.id===id);
+        if (!card || (key!=='A'&&key!=='B')) continue;
+        void renderFace(card,key,photos,{width:480,bookmark:key===card.cover}).then(canvas=>{
+          if (token!==this.diaryRender || this.journal.isClearing || !this.body.contains(node)) return;
+          canvas.setAttribute('role','img');
+          canvas.setAttribute('aria-label',key===card.cover?TABS.diary.cover:TABS.diary.reverse);
+          node.replaceChildren(canvas);
+        }).catch(()=>{ if(token===this.diaryRender&&this.body.contains(node))node.textContent=TABS.diary.failed; });
+      }
+    }).catch(()=>{if(token===this.diaryRender)for(const node of nodes)if(this.body.contains(node))node.textContent=TABS.diary.failed;});
   }
 
   private photosHtml(): string {

@@ -2,6 +2,8 @@
 #look-scan[hidden],#village-look-line[hidden],#village-look-dim[hidden]{display:none!important}
 #look-scan[aria-pressed=true]{background:var(--sand);color:#3b2a0b;border-color:transparent}
 #acts:has(#look-scan:not([hidden])){grid-template-columns:auto auto;align-items:end;column-gap:6px}
+/* When both feature buttons are present, reserve the left upper cell for form. */
+#acts:has(#look-scan:not([hidden])):has(#form:not([hidden])) #form{grid-column:1;grid-row:1}
 #acts:has(#look-scan:not([hidden])) #viewb{grid-column:2;grid-row:1}
 #acts:has(#look-scan:not([hidden])) #look-scan{grid-column:1;grid-row:2}
 #acts:has(#look-scan:not([hidden])) #shot{grid-column:2;grid-row:2}

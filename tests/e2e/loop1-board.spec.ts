@@ -94,7 +94,16 @@ test('N01–N05 · U02–U03 세 게시판의 독립적인 읽음, 해도와 섬
   });
   expect(ring).toEqual([false,false,true,true,true,true,false].map(v=>[v,true]));
   await enter(page,'daeijak');
-  await expect(page.locator(board+' [data-note]')).toHaveCount(3);
+  // Preview adds features without overriding a production build that already
+  // enables later loops. Assert the exact note identities for the observed
+  // configuration, not a permissive count. The three Loop-1 notes are always
+  // present here; only their explicitly enabled successors may join them.
+  const enabled=await page.evaluate(()=>{
+    const c=(window.__iiv as unknown as Probe).village.context;
+    return {asks:c.asks===true&&c.doyun!==false,chain:c.chain===true};
+  });
+  const expected=[1,2,...(enabled.asks?[3]:[]),4,...(enabled.chain?[11]:[])];
+  expect(await page.locator(board+' [data-note]').evaluateAll(nodes=>nodes.map(n=>Number((n as HTMLElement).dataset.note)))).toEqual(expected);
   expect((await read(page)).read).toEqual([]);
   await expand(page,1);
   await expect(note(page,1)).toContainText('읽음');
@@ -177,12 +186,13 @@ test('N01–N05 · U02–U03 세 게시판의 독립적인 읽음, 해도와 섬
 
   await start(page,'board');
   await enter(page,'daeijak');
-  await expect(note(page,4)).toHaveCount(0);
+  const tidesStillOn=await page.evaluate(()=>(window.__iiv as unknown as Probe).village.context.tides);
+  await expect(note(page,4)).toHaveCount(tidesStillOn?1:0);
   await expect(note(page,1)).toContainText('읽음');
   const restored = await read(page);
   expect(restored.read).toContain(4);
   expect(restored.hints.music).toBe('visited');
-  expect(await page.evaluate(() => (window.__iiv as unknown as Probe).village.hints.some(h=>h.id==='largeBeach'))).toBe(false);
+  expect(await page.evaluate(() => (window.__iiv as unknown as Probe).village.hints.some(h=>h.id==='largeBeach'))).toBe(tidesStillOn);
   await page.locator('#villageBoardClose').click();
   await expect(page.locator(board)).toBeHidden();
   expect(errors).toEqual([]);

@@ -89,7 +89,7 @@ function stem(parent:THREE.Object3D,h:number,r:number,lod:PlantDetail,mat:THREE.
   const s=mesh(parent,new THREE.CylinderGeometry(r*.58,r,h,[8,5,3][lod],1,true),mat,'Stem');
   s.position.set(lean*.5,h*.5,0);s.rotation.z=-Math.atan2(lean,h);return s;
 }
-type MatKey='leaf'|'stem'|'petal'|'center'|'soil'|'blotch';
+type MatKey='leaf'|'stem'|'petal'|'center'|'soil'|'blotch'|'seed';
 interface Materials {get(key:MatKey):THREE.MeshStandardMaterial;}
 function matFor(sp:PlantSpecies,opts:PlantOptions):Materials {
   const info=PLANT_INFO[sp];
@@ -102,6 +102,7 @@ function matFor(sp:PlantSpecies,opts:PlantOptions):Materials {
         else if(key==='stem')m=new THREE.MeshStandardMaterial({color:info.leafColor,roughness:.94});
         else if(key==='petal')m=new THREE.MeshStandardMaterial({color:plantColor(sp,opts.color),roughness:.75,side:THREE.DoubleSide});
         else if(key==='center')m=new THREE.MeshStandardMaterial({color:info.center,roughness:.92});
+        else if(key==='seed')m=new THREE.MeshStandardMaterial({color:STARTING_SHAPES[sp].seedColor,roughness:.95});
         else if(key==='soil')m=new THREE.MeshStandardMaterial({color:opts.watered?'#634633':'#9A694C',roughness:.95});
         else m=new THREE.MeshStandardMaterial({color:'#624567',roughness:.83,side:THREE.DoubleSide});
         cache[key]=m;
@@ -194,6 +195,23 @@ function addOffshoot(parent:THREE.Group,info:SpeciesInfo,mat:Materials,h:number,
   const top=new THREE.Group();top.position.y=len;g.add(top);smallBud(top,len*.15,lod,mat.get('leaf'));wind(g,.5,theta);
 }
 
+/** Deliberately stylised game representations, not a seed identification guide.
+ * Each cultivar uses a different start shape and first-leaf proportion, rather
+ * than recoloring an identical seed/cotyledon across all 12 species. */
+const STARTING_SHAPES:Record<PlantSpecies,{seed:[number,number,number];seedColor:string;leafCount:number;leafLength:number;leafWidth:number;rise:number}>={
+  tulip:{seed:[1.55,2.0,1.22],seedColor:'#ae7856',leafCount:1,leafLength:1.17,leafWidth:.21,rise:1.0},
+  narcissus:{seed:[1.2,1.8,1.2],seedColor:'#c1a078',leafCount:2,leafLength:1.10,leafWidth:.095,rise:.72},
+  daisy:{seed:[.48,1.12,.47],seedColor:'#b0967b',leafCount:2,leafLength:.69,leafWidth:.26,rise:.22},
+  rugosa:{seed:[.83,1.04,.76],seedColor:'#986139',leafCount:2,leafLength:.83,leafWidth:.30,rise:.30},
+  hydrangea:{seed:[.65,.57,.5],seedColor:'#a88462',leafCount:2,leafLength:.87,leafWidth:.39,rise:.22},
+  sunflower:{seed:[.67,1.61,.48],seedColor:'#504738',leafCount:2,leafLength:.96,leafWidth:.35,rise:.19},
+  cosmos:{seed:[.43,1.47,.35],seedColor:'#5d5040',leafCount:2,leafLength:.94,leafWidth:.14,rise:.26},
+  mum:{seed:[.54,.88,.40],seedColor:'#c1a388',leafCount:2,leafLength:.79,leafWidth:.32,rise:.20},
+  gujeolcho:{seed:[.45,1.28,.41],seedColor:'#ac9877',leafCount:2,leafLength:.71,leafWidth:.24,rise:.28},
+  camellia:{seed:[1.35,1.19,1.3],seedColor:'#694338',leafCount:2,leafLength:.81,leafWidth:.26,rise:.37},
+  hellebore:{seed:[.81,1.10,.63],seedColor:'#443e32',leafCount:2,leafLength:.73,leafWidth:.32,rise:.40},
+  pansy:{seed:[.78,.89,.74],seedColor:'#a16b4e',leafCount:2,leafLength:.65,leafWidth:.42,rise:.25},
+};
 /** Deterministic growth model. Root is fixed at soil and miniatures retain the cultivar silhouette. */
 export function createPlantModel(species:PlantSpecies,opts:PlantOptions={}):THREE.Group {
   if(!PLANT_SPECIES.includes(species))throw new Error('Unknown plant species');
@@ -206,13 +224,18 @@ export function createPlantModel(species:PlantSpecies,opts:PlantOptions={}):THRE
   const h=info.height*variation*[0,.018,.16,.53,.82,1,1][stage];
   const earth=mesh(group,lod===2?new THREE.OctahedronGeometry(.014):new THREE.SphereGeometry(.025,lod===0?8:5,4),mat.get('soil'),'RootMound');earth.scale.set(1.45,.22,1.2);earth.position.y=0;earth.visible=stage===1;
   if(stage===1){
-    const seed=mesh(group,new THREE.OctahedronGeometry(.0045),mat.get('center'),'Seed');seed.position.y=.006;
+    const starting=STARTING_SHAPES[species],r=.006;
+    const seed=mesh(group,lod===0?new THREE.SphereGeometry(r,8,5):new THREE.OctahedronGeometry(r),mat.get('seed'),'Seed');
+    seed.scale.set(...starting.seed);seed.position.y=r*starting.seed[1]*.65;seed.rotation.z=species==='tulip'||species==='narcissus'?.05:.38;
   }else{
     const shoot=new THREE.Group();shoot.name='LivingStem';group.add(shoot);wind(shoot,.35,theta);
     if(stage===2){
       stem(shoot,h,info.height*.008,lod,mat.get('stem'));
-      const cotyledons:THREE.BufferGeometry[]=[];
-      for(let j=0;j<2;j++){const l=blade(h*.8,h*.29,.3,lod);l.rotateY(j*Math.PI);l.translate(0,h*.65,0);cotyledons.push(l);}
+      const cotyledons:THREE.BufferGeometry[]=[],starting=STARTING_SHAPES[species];
+      for(let j=0;j<starting.leafCount;j++){
+        const l=blade(h*starting.leafLength,h*starting.leafWidth,starting.rise,lod);
+        l.rotateY(j*Math.PI);l.translate(0,h*(species==='tulip'||species==='narcissus'?.22:.65),0);cotyledons.push(l);
+      }
       mesh(shoot,mergeParts(cotyledons),mat.get('leaf'),'Cotyledon');
     }else{
       const r=info.height*(species==='sunflower'?.017:.009);

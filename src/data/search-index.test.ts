@@ -228,7 +228,7 @@ describe('덕적군도 통합 선상판 검색', () => {
   const build = () => buildSearchIndex(registry,chart,islands,null,[],null,[],[],{enabled:true,archipelago});
   it('설계서의 일곱 장과 모든 예시 키워드를 조작 안내로만 찾는다', () => {
     const rows = build();
-    expect(rows.filter(r => r.section?.startsWith('arch-'))).toHaveLength(7);
+    expect(rows.filter(r => r.section?.startsWith('arch-'))).toHaveLength(8);
     const examples = [
       ['arch-meok','먹도','검은 섬','먹빛','윤곽'],
       ['arch-shore','소야도','물결','물때','도감'],

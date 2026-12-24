@@ -46,3 +46,12 @@
 }
 #journal .journal-visits strong { display: block; color: var(--ink); }
 #journal #jClear.warn { line-height: 1.6; white-space: normal; text-align: left; }
+
+#journal .journal-diary { display: grid; gap: 12px; }
+#journal .journal-diary article { padding: 12px; border: 1px solid var(--line); border-radius: 12px; min-width: 0; }
+#journal .journal-diary-faces { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(154px, 100%), 1fr)); gap: 8px; }
+#journal .journal-diary figure { margin: 0; min-width: 0; }
+#journal .journal-diary figcaption { margin: 0 0 4px; font-size: calc(13px * var(--rt, 1)); }
+#journal .journal-diary-art { aspect-ratio: 4 / 3; display: grid; place-items: center; text-align: center; background: #123f49; overflow-wrap: anywhere; }
+#journal .journal-diary-art canvas { width: 100%; height: auto; display: block; }
+#journal .journal-diary-caption { white-space: pre-wrap; overflow-wrap: anywhere; margin: 10px 0 0; }

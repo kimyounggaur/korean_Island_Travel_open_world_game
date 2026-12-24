@@ -1,4 +1,4 @@
-import { MEOK_COAST_GLSL } from './meok-coast';
+import { MEOK_COAST_GLSL, MEOK_RELIEF_GLSL } from './meok-coast';
 /**
  * 월드 좌표를 공유하는 갯벌·수면과 원경 하늘. 외부 텍스처 없이 같은 지형과 물때를 따른다.
  * uLin은 사진용 sRGB 렌더 타깃에서만 1이다. 화면과 같은 색을 얻기 위해 그때만 선형화한다.
@@ -41,6 +41,7 @@ varying vec3 vW,vN;
 ${NOISE}
 ${OUTF}
 ${MEOK_COAST_GLSL}
+${MEOK_RELIEF_GLSL}
 void main(){
   vec3 N=normalize(vN), V=normalize(cameraPosition-vW);
   float h=vW.y, ab=h-uWater, fd=length(cameraPosition-vW);
@@ -70,10 +71,10 @@ void main(){
   // color only, never the terrain used for the navigation/ink silhouette.
   float mk=meokCoast(vW.xz);
   if(mk>.001){
-    float layer=.5+.5*sin(h*2.3+p.y*.12+bank*4.);
-    float fissure=smoothstep(.60,.96,nz(vec2(p.x*.14,h*.39)+bank));
-    vec3 darkRock=mix(vec3(.09,.13,.15),vec3(.27,.30,.29),mottle*.66+layer*.34);
-    darkRock*=1.-.40*fissure;
+    vec3 darkRock=meokRelief(vW,p,px,bank,cliff,mottle);
+    // Small normal variation only, preserving the actual vertex normals used by terrain geometry.
+    float relief=(nz(p*.43+vec2(h*.35))-0.5)*(1.-smoothstep(.4,2.3,px));
+    N=normalize(N+vec3(relief*.14,0.,-relief*.18)*mk*cliff);
     float bare=mix(.78,.35,smoothstep(8.,22.,h))+.22*cliff;
     c=mix(c,darkRock,mk*clamp(bare,0.,1.)*smoothstep(-4.,1.,h));
   }

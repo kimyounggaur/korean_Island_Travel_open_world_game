@@ -267,4 +267,13 @@ export const MUNGAP_LIFE_T = {
   soundPlaying: "소리 재생을 시작했어요.",
   soundSilent: "무음 설정 또는 기기에서 재생할 수 없어요. 화면 체험은 그대로 할 수 있어요.",
   soundStopped: "소리를 멈췄어요.",
+  gardenWall: "정원 장식벽",
+  gardenEave: "작은 정원 처마",
+  wallPlate: "벽걸이 도자기 접시",
+  hangingChime: "처마 도자기 풍경",
+  anchorLabel: "장식 고정 지점",
+  anchorChoose: "장식벽·처마 선택",
+  anchorRequired: "전용 정원 장식벽 또는 처마를 먼저 놓고 연결할 지점을 선택하세요. 한 지점에 장식 하나만 놓을 수 있습니다.",
+  anchorMovesWithParent: "장식은 고정 지점과 함께 움직입니다. 이동하려면 장식벽·처마를 선택하세요.",
+  anchorRestore: "보관한 장식의 고정 지점을 먼저 복원하세요.",
 } as const;

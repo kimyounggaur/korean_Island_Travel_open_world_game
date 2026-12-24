@@ -23,7 +23,7 @@ test('마을 이야기와 항해 놀이가 같은 저장소와 항해록에서 �
   });
   await page.keyboard.press('j');
   const tabs=page.getByRole('tab');
-  await expect(tabs).toHaveText(['찾은 것','사람들','바다 수첩','사진과 그림','내 배']);
+  await expect(tabs).toHaveText(['찾은 것','사진과 그림','사람들','바다 수첩','내 배']);
   await page.locator('[data-j-tab="boat"]').click();
   await expect(page.locator('#jBoat')).toBeVisible();
   await page.locator('[data-j-tab="people"]').click();

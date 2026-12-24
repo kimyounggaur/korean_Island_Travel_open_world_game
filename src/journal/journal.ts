@@ -57,14 +57,28 @@ export class Journal {
   /** 항해록을 열어 보지 않은 새 기록 수(배지) */
   unseen = 0;
   private unseenFound = false;
+  private unseenPhotos = false;
   private unseenNotebook = false;
-  get firstUnseenTab(): 'found' | 'photos' | 'notebook' {
-    return this.unseen > 0 && !this.unseenFound ? (this.unseenNotebook ? 'notebook' : 'photos') : 'found';
+  private readonly unseenDiary = new Set<string>();
+  get firstUnseenTab(): 'diary' | 'found' | 'photos' | 'notebook' {
+    if (this.unseenDiary.size) return 'diary';
+    if (this.unseenFound) return 'found';
+    if (this.unseenPhotos) return 'photos';
+    return this.unseenNotebook ? 'notebook' : 'found';
+  }
+  private resetUnseen():void {
+    this.unseen = 0; this.unseenFound = false; this.unseenPhotos = false;
+    this.unseenNotebook = false; this.unseenDiary.clear();
+  }
+  private removeDeletedDiaryEntries(next:SoijakMemory):void {
+    for (const id of this.unseenDiary) if (!next.cards.some(card=>card.id===id)) {
+      this.unseenDiary.delete(id); this.unseen=Math.max(0,this.unseen-1);
+    }
   }
   /** A coalesced notebook notification gets one badge, without displacing an unread photo or stamp. */
   noteNotebookEvidence(): void {
     if(this.clearing)return;
-    if(this.unseen===0)this.unseenNotebook=true;
+    this.unseenNotebook=true;
     this.unseen++;this.emit();
   }
   private village = emptyVillage();
@@ -389,6 +403,7 @@ export class Journal {
       if(newGeneration||dj.memory.generation!==this.djMemory.generation||dj.memory.version>=this.djMemory.version){
         this.djMemory=dj.memory; this.djWritable=dj.writable && this.memoryWritable;
       }
+      this.removeDeletedDiaryEntries(so.memory);
       this.soijak = so.memory;
       this.soijakCanWrite = so.writable;
       if (newGeneration) this.life++;
@@ -396,7 +411,7 @@ export class Journal {
       this.reconcilePhotos(saved.photos);
       this.stamps.load(saved.stamps);
       this.quiz = saved.quiz;
-      if (newGeneration) { this.unseen = 0; this.unseenFound = false; this.unseenNotebook=false; }
+      if (newGeneration) this.resetUnseen();
       this.emit();
       await this.normalizeIjak();
       await this.repairSoijak();
@@ -533,6 +548,7 @@ export class Journal {
           if (this.soijak.generation!==result.memory.generation) {
             this.resetForGeneration(result.memory.generation);
           }
+          this.removeDeletedDiaryEntries(result.memory);
           this.soijak = result.memory;
           this.emit();
           void this.refreshIjak();
@@ -543,6 +559,16 @@ export class Journal {
           if(view) {
             view.displayTag=p.tag;
             const raw=this.photoRecords.find(record=>record.id===view.id);if(raw)raw.displayTag=p.tag;
+          }
+        }
+        this.removeDeletedDiaryEntries(result.memory);
+        // Only the successfully saved, user-authored card content is new diary
+        // material. Placements, photo repairs and automated replies are not.
+        for (const card of desired.cards) {
+          const before=baseline.cards.find(x=>x.id===card.id);
+          const saved=result.memory.cards.find(x=>x.id===card.id);
+          if (saved && card.revision!==before?.revision && !this.unseenDiary.has(card.id)) {
+            this.unseenDiary.add(card.id); this.unseen++;
           }
         }
         this.soijak = result.memory;
@@ -712,7 +738,7 @@ export class Journal {
         const view=availablePhotos(this).find(p=>p.id===saved.photo!.id && p.displayTag===saved.photo!.displayTag);
         if(!view) return {status:'cancelled'};
         this.unseen++;
-        this.unseenNotebook=false;
+        this.unseenPhotos=true;
         this.emit(); this.announce();
         return {status:'added',replaced:!!saved.replaced,pairCompleted:!!saved.pairCompleted,photo:view};
       } catch {
@@ -739,9 +765,7 @@ export class Journal {
 
   markSeen(): void {
     if (this.unseen === 0) return;
-    this.unseen = 0;
-    this.unseenFound = false;
-    this.unseenNotebook=false;
+    this.resetUnseen();
     this.emit();
   }
 
@@ -755,9 +779,7 @@ export class Journal {
     this.album = [];
     this.photoRecords=[];
     this.quiz = null;
-    this.unseen = 0;
-    this.unseenFound = false;
-    this.unseenNotebook=false;
+    this.resetUnseen();
     this.village = emptyVillage(this.memory.generation);
     this.craft=emptySeamanship(this.memory.generation,true);
     this.craftTemporary=false;

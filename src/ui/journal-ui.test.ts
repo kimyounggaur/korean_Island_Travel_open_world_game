@@ -5,6 +5,9 @@ import { MemoryStore } from '../journal/store';
 import { esc, hoursText, isNeighborPair, JournalUi, JT } from './journal-ui';
 import * as NeighborData from '../data/neighbors';
 import { JOURNAL_NEIGHBOR_T } from './texts';
+import { saveCard, deleteCard, placeCard } from '../soijak/cards';
+import { blankDraft } from '../soijak/postcard';
+import { noteText } from '../village/notes';
 
 describe('항해록 화면 글자', () => {
   it('시각 차이: 시간과 분으로(분이 60이 되면 올림)', () => {
@@ -170,7 +173,7 @@ describe('두 물때, 한 자리 통합 항해록', () => {
     for(const vp of ['a','b']) for(const slot of ['low','high'] as const)
       await journal.addPhoto({vp,slot,blob:new Blob([vp]),clock:'12:00',level:slot==='low'?-3:2,t:1});
     ui.open({spotId:'a'});
-    expect([...body.innerHTML.matchAll(/data-j-tab="([^"]+)"/g)].map(m=>m[1])).toEqual(['found','people','notebook','photos']);
+    expect([...body.innerHTML.matchAll(/data-j-tab="([^"]+)"/g)].map(m=>m[1])).toEqual(['found','photos','people','notebook']);
     expect(body.innerHTML.match(/id="quiz"/g)).toHaveLength(1);
     expect(body.innerHTML.indexOf('id="quiz"')).toBeLessThan(body.innerHTML.indexOf('data-spot-id="b"'));
     ui.open({spotId:'b'});
@@ -178,5 +181,65 @@ describe('두 물때, 한 자리 통합 항해록', () => {
     ui.configureLoop({...options,asks:false,book:false});
     ui.open();
     expect([...body.innerHTML.matchAll(/data-j-tab="([^"]+)"/g)].map(m=>m[1])).toEqual(['found','photos']);
+  });
+});
+
+
+describe('항해 일기와 과거 쪽지 기록',()=>{
+  it('실제로 저장된 엽서만 표시하고 사용자 글을 안전하게 보이며 새 일기가 먼저 열린다',async()=>{
+    const store=new MemoryStore(),journal=new Journal(store,new StampBook(),()=>{});
+    await journal.init();
+    const body={innerHTML:'',addEventListener:vi.fn(),closest:()=>null};
+    const ui=new JournalUi(journal,()=>[],body as unknown as HTMLElement,()=>{});
+    await ui.configureLoop({tabs:true,board:false,tides:false,noteText:()=>''});
+    const tabs=()=>[...body.innerHTML.matchAll(/data-j-tab="([^"]+)"/g)].map(m=>m[1]);
+    ui.open();expect(tabs()).toEqual(['found','photos']);
+    const draft={...blankDraft(),cover:'B' as const,caption:'<바다>\n여행'};
+    expect(await journal.updateSoijak(journal.soijakMemory,m=>{if(!saveCard(m,draft,null,m.generation))return false;})).toBe(true);
+    expect(journal.firstUnseenTab).toBe('diary');expect(journal.unseen).toBe(1);
+    const card=journal.soijakMemory.cards[0];
+    // Placement is not another diary entry and a no-op save does not produce one.
+    expect(await journal.updateSoijak(journal.soijakMemory,m=>{if(!saveCard(m,draft,card,m.generation))return false;})).toBe(true);
+    expect(await journal.updateSoijak(journal.soijakMemory,m=>{if(!placeCard(m,'rack',{cardId:card.id,face:'cover'}))return false;})).toBe(true);
+    expect(journal.unseen).toBe(1);
+    ui.open();expect(tabs()).toEqual(['diary','found','photos']);
+    expect(body.innerHTML).toContain('data-j-tab="diary" aria-controls="j-panel-diary" aria-selected="true"');
+    expect(body.innerHTML.match(/data-diary-face="[AB]"/g)).toEqual(['data-diary-face="B"','data-diary-face="A"']);
+    expect(body.innerHTML).toContain('&lt;바다&gt;\n여행');
+    expect(body.innerHTML).not.toContain('<바다>');
+    expect(journal.unseen).toBe(0);
+    ui.open();expect(body.innerHTML).toContain('data-j-tab="found" aria-controls="j-panel-found" aria-selected="true"');
+    const loaded=new Journal(store,new StampBook(),()=>{});await loaded.init();
+    expect(loaded.soijakMemory.cards).toEqual([card]);
+    expect(loaded.firstUnseenTab).toBe('found');
+    expect(await journal.updateSoijak(journal.soijakMemory,m=>{if(!deleteCard(m,card.id))return false;})).toBe(true);
+    ui.render();expect(tabs()).toEqual(['found','photos']);
+    expect(await journal.clearAll()).toBe(true);expect(journal.firstUnseenTab).toBe('found');
+  });
+  it('새 일기·도장·사진·수첩 우선순위와 읽기 전 엽서 삭제를 처리한다',async()=>{
+    const journal=new Journal(new MemoryStore(),new StampBook(),()=>{});await journal.init();
+    journal.noteNotebookEvidence();expect(journal.firstUnseenTab).toBe('notebook');
+    await journal.addPhoto({slot:'free',vp:'',blob:new Blob(['x']),clock:'12:00',level:0,t:1});
+    expect(journal.firstUnseenTab).toBe('photos');
+    journal.stamps.add({id:'stamp',title:'바다',clock:'12:00',level:0});
+    expect(journal.firstUnseenTab).toBe('found');
+    expect(await journal.updateSoijak(journal.soijakMemory,m=>{if(!saveCard(m,blankDraft(),null,m.generation))return false;})).toBe(true);
+    expect(journal.firstUnseenTab).toBe('diary');expect(journal.unseen).toBe(4);
+    const card=journal.soijakMemory.cards[0];
+    expect(await journal.updateSoijak(journal.soijakMemory,m=>{if(!deleteCard(m,card.id))return false;})).toBe(true);
+    expect(journal.firstUnseenTab).toBe('found');expect(journal.unseen).toBe(3);
+    journal.markSeen();expect(journal.unseen).toBe(0);
+  });
+  it('과거 전망대 방문에는 부표를 안내하는 새 문장이 아닌 당시 문장을 사용한다',async()=>{
+    const journal=new Journal(new MemoryStore(),new StampBook(),()=>{});await journal.init();
+    const body={innerHTML:'',addEventListener:vi.fn(),closest:()=>null};
+    const ui=new JournalUi(journal,()=>[],body as unknown as HTMLElement,()=>{});
+    await ui.configureLoop({tabs:true,board:true,tides:true,noteText:(id,route)=>noteText(id,route??'buoy')});
+    await journal.updateVillage({type:'readNote',id:1,target:'soijak-lookout'});
+    await journal.updateVillage({type:'visitHint',id:'soijak-lookout',stamp:{title:'쪽지 따라 전망대',clock:'12:00',level:1}});
+    ui.render();expect(body.innerHTML).toContain('data-visited-hint="soijak-lookout"');
+    const old=noteText(1,'lookout').match(/^[^.!?。！？]+[.!?。！？]/u)?.[0]??noteText(1,'lookout');
+    const active=noteText(1,'buoy').match(/^[^.!?。！？]+[.!?。！？]/u)?.[0]??noteText(1,'buoy');
+    expect(body.innerHTML).toContain(esc(old));expect(body.innerHTML).not.toContain(esc(active));
   });
 });

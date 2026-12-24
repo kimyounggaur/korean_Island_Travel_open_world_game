@@ -8,6 +8,7 @@ import { BoatDecoration, makeDecorationFlagTexture } from './boat-decoration';
 import { BUILTIN_ITEMS, CABIN_SLOTS, type Cabin, type CabinReference, type CabinSlot, type Appearance } from '../deokjeok/wardrobe';
 import type { FlagDesign, FlagRecord } from '../deokjeok/flag';
 import type { LinkResult } from '../deokjeok/links';
+import { CABIN_START, CABIN_FURNITURE, cabinHeading, canStandInCabin, stepCabin, type CabinDirection } from '../deokjeok/cabin-walk';
 
 type Resolve=(ref:CabinReference)=>LinkResult|undefined;
 type FlagLookup=(id:string)=>FlagRecord|null|undefined;
@@ -114,8 +115,8 @@ export function mountBoatPreview(container:HTMLElement,appearance:Appearance,fla
 }
 const POSITION:Record<CabinSlot,readonly [number,number,number]> = {
   wallA:[-1.03,1.55,-.84],wallB:[.92,1.65,-.84],
-  shelfL:[-.93,.94,.36],shelfR:[.93,.94,.36],
-  desk:[-.48,.72,.05],radio:[.72,.72,.05],
+  shelfL:[CABIN_FURNITURE.shelfL.x,.90,CABIN_FURNITURE.shelfL.z],shelfR:[CABIN_FURNITURE.shelfR.x,.90,CABIN_FURNITURE.shelfR.z],
+  desk:[.67,.68,CABIN_FURNITURE.desk.z],radio:[1.17,.68,CABIN_FURNITURE.desk.z],
 };
 const ARTS:Record<string,number>={beachPrint:0x77afb6,ijakSketchHigh:0x6193a6,ijakSketchLow:0xc9ac72,woodFrame:0xd9e7d6,boatCard:0x84afbd,autumnFrame:0xb28b5a};
 function imageMapForArtwork(key:string):THREE.Texture|null{
@@ -139,6 +140,10 @@ export function mountCabinPreview(container:HTMLElement,cabin:Cabin,resolve?:Res
   const shell=preview.group, furnishings=new THREE.Group();shell.add(furnishings);
   const baseResources:Owned[]=[], dyn:Owned[]=[];
   let revision=0,disposed=false,yaw=0,pitch=0,travelDisplay=travel;
+  let position={...CABIN_START},walking=false,moving=false,frame=0,avatarLoaded=false;
+  const avatar=new THREE.Group(),fallback=new THREE.Group();avatar.name='DJ_CabinTraveler';avatar.add(fallback);avatar.visible=false;shell.add(avatar);
+  let avatarModel:THREE.Group|undefined,mixer:THREE.AnimationMixer|undefined;
+  let idle:THREE.AnimationAction|undefined,walk:THREE.AnimationAction|undefined;
   const own=<T extends Owned>(x:T,group=baseResources):T=>{group.push(x);return x;};
   const box=(parent:THREE.Object3D,w:number,h:number,d:number,color:number,x:number,y:number,z:number,owned=baseResources)=>{
     const mesh=new THREE.Mesh(own(new THREE.BoxGeometry(w,h,d),owned),own(material(color),owned));
@@ -154,17 +159,97 @@ export function mountCabinPreview(container:HTMLElement,cabin:Cabin,resolve?:Res
     box(shell,.12,2.1,2.45,0xe7d7ba,-1.69,1.06,.12);
     box(shell,.09,1.01,2.45,0xc2c3ab,1.69,.51,.12);
     for(let x=-1.5;x<1.6;x+=.27)box(shell,.01,.003,2.30,0x6f5949,x,0,.12);
-    box(shell,3.2,.11,.40,0xb88c60,0,.84,.37);
-    box(shell,2.0,.12,.66,0xaa784d,0,.61,.13);
-    for(const s of [-1,1])box(shell,.15,.61,.48,0xa77850,s*.9,.30,.11);
+    for(const shelf of [CABIN_FURNITURE.shelfL,CABIN_FURNITURE.shelfR]){
+      box(shell,shelf.w,.11,shelf.d,0xb88c60,shelf.x,.845,shelf.z);
+      box(shell,.065,.84,shelf.d,0x94704f,shelf.x-shelf.w*.43,.42,shelf.z);
+      box(shell,.065,.84,shelf.d,0x94704f,shelf.x+shelf.w*.43,.42,shelf.z);
+    }
+    const desk=CABIN_FURNITURE.desk;
+    box(shell,desk.w,.12,desk.d,0xaa784d,desk.x,.61,desk.z);
+    for(const sign of [-1,1])box(shell,.12,.61,.48,0xa77850,desk.x+sign*desk.w*.40,.30,desk.z);
+    // Always-available local avatar fallback; the original traveler model replaces
+    // this only after a successful load. No extra external assets.
+    const figure=(geo:THREE.BufferGeometry,color:number,x:number,y:number,z:number)=>{
+      const mesh=new THREE.Mesh(own(geo),own(material(color)));mesh.position.set(x,y,z);fallback.add(mesh);
+    };
+    figure(new THREE.CapsuleGeometry(.16,.30,5,12),0xb97b46,0,.62,0);
+    figure(new THREE.SphereGeometry(.14,14,10),0xd6b08a,0,1.01,0);
+    figure(new THREE.CylinderGeometry(.143,.16,.09,14),0x3a5b56,0,1.14,0);
+    for(const side of [-1,1]){
+      figure(new THREE.CapsuleGeometry(.055,.30,4,8),0x385758,side*.08,.24,0);
+      figure(new THREE.CapsuleGeometry(.038,.22,4,8),0x98623c,side*.18,.65,0);
+      figure(new THREE.BoxGeometry(.12,.07,.20),0x463e37,side*.08,.04,.04);
+    }
     box(shell,.95,.60,.012,0x73a8b7,0,1.73,-.92);
     box(shell,.045,.65,.03,0xf3e2bd,0,1.73,-.90);
     box(shell,1.02,.045,.03,0xf3e2bd,0,1.73-.31,-.90);
   }
   const render=()=>{
     const a=(yaw+22)*Math.PI/180,b=(pitch+22)*Math.PI/180;
-    const r=5.3;preview.camera.position.set(r*Math.sin(a)*Math.cos(b),1+r*Math.sin(b),r*Math.cos(a)*Math.cos(b));
-    preview.camera.lookAt(0,.9,.02);preview.render();
+    const r=walking?4.25:5.3,cx=walking?position.x*.38:0,cz=walking?position.z*.38:.02;
+    preview.camera.position.set(cx+r*Math.sin(a)*Math.cos(b),1+r*Math.sin(b),cz+r*Math.cos(a)*Math.cos(b));
+    preview.camera.lookAt(cx,walking?.75:.9,cz);preview.render();
+  };
+  const disposeAvatar=(root:THREE.Object3D)=>{
+    const resources=new Set<Owned>();
+    root.traverse(node=>{
+      const mesh=node as THREE.Mesh;if(!mesh.isMesh)return;
+      resources.add(mesh.geometry);
+      if((mesh as THREE.SkinnedMesh).isSkinnedMesh)resources.add((mesh as THREE.SkinnedMesh).skeleton);
+      for(const mat of Array.isArray(mesh.material)?mesh.material:[mesh.material]){
+        resources.add(mat);for(const v of Object.values(mat))if(v instanceof THREE.Texture)resources.add(v);
+      }
+    });
+    for(const d of resources)d.dispose();
+  };
+  const loadAvatar=()=>{
+    if(avatarLoaded||!preview.renderer)return;avatarLoaded=true;
+    void new GLTFLoader().loadAsync(import.meta.env.BASE_URL+'models/traveler.glb').then(gltf=>{
+      if(disposed){disposeAvatar(gltf.scene);return;}
+      avatarModel=gltf.scene;avatarModel.scale.setScalar(.64);
+      for(let i=0;i<3;i++){const lod=avatarModel.getObjectByName('LOD'+i);if(lod)lod.visible=i===0;}
+      avatar.add(avatarModel);fallback.visible=false;
+      mixer=new THREE.AnimationMixer(avatarModel);
+      const idleClip=gltf.animations.find(c=>c.name==='Idle'),walkClip=gltf.animations.find(c=>c.name==='Walk');
+      if(idleClip)idle=mixer.clipAction(idleClip);
+      if(walkClip)walk=mixer.clipAction(walkClip);
+      (moving?walk:idle)?.play();mixer.update(0);render();
+    }).catch(()=>{ /* the simple in-room traveler remains available */ });
+  };
+  const stopMove=()=>{
+    if(frame)cancelAnimationFrame(frame);frame=0;moving=false;
+    walk?.stop();idle?.reset().play();mixer?.update(0);
+    avatar.position.set(position.x,.006,position.z);
+  };
+  const setWalking=(active:boolean)=>{
+    if(disposed||!preview.renderer)return false;
+    if(walking===active)return walking;
+    stopMove();walking=active;avatar.visible=active;
+    if(active){
+      position={...CABIN_START};avatar.rotation.y=0;avatar.position.set(position.x,.006,position.z);loadAvatar();
+    }
+    render();return walking;
+  };
+  const step=(direction:CabinDirection,reducedMotion=false):'moved'|'blocked'|'busy'|'inactive'=>{
+    if(disposed||!walking||!preview.renderer)return 'inactive';
+    if(moving)return 'busy';
+    const next=stepCabin(position,direction,!!travelDisplay,!!travelDisplay?.createExhibit);
+    if(next===position)return 'blocked';
+    const start=position;
+    avatar.rotation.y=cabinHeading(direction);
+    if(reducedMotion){position=next;avatar.position.set(next.x,.006,next.z);render();return 'moved';}
+    moving=true;idle?.stop();walk?.reset().play();
+    const begin=performance.now();let previous=begin;
+    const animate=(now:number)=>{
+      if(disposed||!walking)return;
+      const t=Math.min(1,Math.max(0,(now-begin)/180));
+      position={x:THREE.MathUtils.lerp(start.x,next.x,t),z:THREE.MathUtils.lerp(start.z,next.z,t)};
+      avatar.position.set(position.x,.006,position.z);
+      mixer?.update(Math.min(.05,(now-previous)/1000));previous=now;
+      if(t<1){render();frame=requestAnimationFrame(animate);}
+      else{stopMove();render();}
+    };
+    frame=requestAnimationFrame(animate);return 'moved';
   };
   const picture=(g:THREE.Group,texture:THREE.Texture|null,width=.69,height=.51,wall=true)=>{
     if(texture)own(texture,dyn);
@@ -198,7 +283,7 @@ export function mountCabinPreview(container:HTMLElement,cabin:Cabin,resolve?:Res
     if(travelDisplay){
       // Independent rear cabinet, below the window and away from the desk.
       // No original six slots are used or changed by these objects.
-      const cupboard=new THREE.Group();cupboard.position.set(0,0,-.73);cupboard.name='DJ_TravelFourDrawers';furnishings.add(cupboard);
+      const cupboard=new THREE.Group();cupboard.position.set(CABIN_FURNITURE.cupboard.x,0,CABIN_FURNITURE.cupboard.z);cupboard.name='DJ_TravelFourDrawers';furnishings.add(cupboard);
       box(cupboard,1.20,.32,.32,0x583d2d,0,.16,0,dyn);
       box(cupboard,1.23,.025,.34,0x8d6347,0,.32,0,dyn);
       for(let i=0;i<4;i++){
@@ -209,7 +294,7 @@ export function mountCabinPreview(container:HTMLElement,cabin:Cabin,resolve?:Res
         grip.rotation.z=[-.35,.25,-.5,0][i];
       }
       if(travelDisplay.createExhibit){
-        const display=new THREE.Group();display.position.set(.38,0,-.40);display.name='DJ_TravelExhibit';furnishings.add(display);
+        const display=new THREE.Group();display.position.set(CABIN_FURNITURE.exhibit.x,0,CABIN_FURNITURE.exhibit.z);display.name='DJ_TravelExhibit';furnishings.add(display);
         box(display,.23,.42,.24,0x856144,0,.21,0,dyn);
         box(display,.27,.028,.28,0xb28c62,0,.426,0,dyn);
         const item=travelDisplay.createExhibit();item.position.y=.44;display.add(item);
@@ -286,8 +371,16 @@ export function mountCabinPreview(container:HTMLElement,cabin:Cabin,resolve?:Res
   }
   rebuild(cabin);
   return {
-    update(next:Cabin,nextTravel:TravelCabinDisplay|undefined=travelDisplay){travelDisplay=nextTravel;if(!disposed)rebuild(next);},
+    update(next:Cabin,nextTravel:TravelCabinDisplay|undefined=travelDisplay){
+      travelDisplay=nextTravel;if(disposed)return;
+      if(walking){stopMove();if(!canStandInCabin(position,!!travelDisplay,!!travelDisplay?.createExhibit)){position={...CABIN_START};avatar.position.set(position.x,.006,position.z);}}
+      rebuild(next);
+    },
+    canWalk:()=>!!preview.renderer&&!disposed,
+    isWalking:()=>walking,
+    setWalking,step,
     view(y:number,p:number){yaw=THREE.MathUtils.clamp(y,-30,30);pitch=THREE.MathUtils.clamp(p,-12,12);render();},
-    dispose(){disposed=true;revision++;for(const d of [...dyn,...baseResources])d.dispose();preview.dispose();}
+    dispose(){if(disposed)return;disposed=true;revision++;stopMove();mixer?.stopAllAction();if(avatarModel){mixer?.uncacheRoot(avatarModel);disposeAvatar(avatarModel);}
+      for(const d of [...dyn,...baseResources])d.dispose();preview.dispose();}
   };
 }

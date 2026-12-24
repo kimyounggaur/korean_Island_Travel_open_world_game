@@ -9,6 +9,7 @@ import { hidesBaseMark, potPatternStrokes, type PotTravelPattern } from '../mung
 import { defaultPotteryDesign, createPotteryModel, potterySoilHeight, adjustRoundPottery, addPotteryMark, validatePotDesign, potteryDragDelta, potteryAllowsSurface, POTTERY_FORMS, POTTERY_FORM_NAMES, POTTERY_MOTIFS, type PotteryDesign, type PotteryForm, type PotteryGlaze, type Profile } from '../mungap/pottery';
 import { createPlantModel, PLANT_SPECIES, PLANT_INFO, type PlantSpecies } from '../mungap/plants';
 import { MungapPreview, type MungapVisualMemory } from '../render/mungap-scene';
+import { createWorkshopEquipment, type WorkshopEquipment, type WorkshopEquipmentMode } from '../render/mungap-workshop';
 import { equal, type ArchipelagoRead,type ArchipelagoMemory,type ArchipelagoOperation,type ArchipelagoResult,type Motifs } from '../archipelago/memory';
 import { inkRef,shoreRef,potRef,replyRef,motifsForTarget,patternForTarget,patternForGift,patternForMotifs } from '../archipelago/references';
 import { displayReference } from '../soya/book';
@@ -209,12 +210,15 @@ class PotPreview {
   private observer: ResizeObserver | null = null;
   private readonly stage = new THREE.Group();
   private model: THREE.Group | null = null;
+  private base: THREE.Mesh | null = null;
+  private equipment: WorkshopEquipment | null = null;
+  private equipmentMode: WorkshopEquipmentMode = 'display';
   private lost = false;
   private front = 0;
   private readonly onContextLost = (e: Event): void => { e.preventDefault(); this.lost = true; };
   private readonly onContextRestored = (): void => { this.lost = false; this.render(); };
-  constructor(private readonly container: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'low-power'});
+  constructor(private readonly container: HTMLElement, renderer: THREE.WebGLRenderer) {
+    this.renderer = renderer;
     try {
       const el = this.renderer.domElement;
       el.addEventListener('webglcontextlost', this.onContextLost);
@@ -227,7 +231,7 @@ class PotPreview {
       const key=new THREE.DirectionalLight('#fff2d5',2.0);key.position.set(2,3,2);this.scene.add(key);
       const fill=new THREE.DirectionalLight('#c5e0e6',.8);fill.position.set(-2,1,-1);this.scene.add(fill);
       const base=new THREE.Mesh(new THREE.CylinderGeometry(.24,.27,.018,64),new THREE.MeshStandardMaterial({color:'#9b8060',roughness:.98})); base.position.y=-.014;
-      this.stage.add(base);this.scene.add(this.stage);
+      this.base=base;this.stage.add(base);this.scene.add(this.stage);
       el.setAttribute('role','img');el.setAttribute('aria-label',T.potAlt);
       this.container.replaceChildren(el);
       if (typeof ResizeObserver !== 'undefined') { this.observer=new ResizeObserver(()=>this.render());this.observer.observe(this.container); }
@@ -236,7 +240,20 @@ class PotPreview {
       throw err;
     }
   }
-  update(design:PotteryDesign, stage:number, watered:boolean, rotation:number, hasBud=true, pattern?:PotTravelPattern|null, savedPlant?:MungapPlant):void {
+  private setEquipment(mode: WorkshopEquipmentMode):void {
+    if(this.equipmentMode===mode)return;
+    if(this.equipment){this.stage.remove(this.equipment.root);disposeModel(this.equipment.root);this.equipment=null;}
+    this.equipmentMode=mode;
+    if(this.base)this.base.visible=mode==='display';
+    if(mode!=='display'){this.equipment=createWorkshopEquipment(mode);this.stage.add(this.equipment.root);}
+    if(mode==='kiln'){this.camera.position.set(.58,.57,1.38);this.camera.lookAt(-.04,.2,0);}
+    else if(mode==='wheel'||mode==='slab'){this.camera.position.set(.69,.52,1.02);this.camera.lookAt(0,.055,0);}
+    else {this.camera.position.set(.49,.32,.62);this.camera.lookAt(0,.15,0);}
+  }
+  update(design:PotteryDesign, stage:number, watered:boolean, rotation:number, hasBud=true, pattern?:PotTravelPattern|null, savedPlant?:MungapPlant,equipmentMode:WorkshopEquipmentMode='display',firingProgress=0):void {
+    this.setEquipment(equipmentMode);
+    if(this.equipment?.turntable)this.equipment.turntable.rotation.y=rotation;
+    this.equipment?.setFiringProgress?.(firingProgress);
     if(this.model){this.stage.remove(this.model);disposeModel(this.model);}
     this.model=createPotteryModel(design,{lod:0,soil:stage>0,watered,pattern});
     if(stage>0){const plant=createPlantModel(savedPlant?.species??'rugosa',{stage:stage as 1|2|3|4|5|6,color:savedPlant?.color??'pink',seed:savedPlant?.seed??17,lod:0,miniatureWidth:.24,watered});plant.position.y=potterySoilHeight(design);const bud=plant.getObjectByName('OffsetBud');if(bud)bud.visible=hasBud;this.model.add(plant);}
@@ -244,14 +261,15 @@ class PotPreview {
     this.front=potPatternStrokes(pattern).length?Math.atan2(.62,-.49):0;
     this.model.rotation.y=rotation+this.front;this.stage.add(this.model);this.render();
   }
-  setRotation(rotation:number):void { if (this.model) { this.model.rotation.y = rotation+this.front; this.render(); } }
+  setRotation(rotation:number):void { if (this.model) { this.model.rotation.y = rotation+this.front;if(this.equipment?.turntable)this.equipment.turntable.rotation.y=rotation;this.render(); } }
+  setFiringProgress(progress:number):void {if(this.equipment?.setFiringProgress){this.equipment.setFiringProgress(progress);this.render();}}
   render():void { if(this.lost)return;const w=this.container.clientWidth,h=this.container.clientHeight;if(w<1||h<1)return;this.renderer.setSize(w,h,false);this.camera.aspect=w/h;this.camera.updateProjectionMatrix();this.renderer.render(this.scene,this.camera); }
   dispose():void {
     this.observer?.disconnect();this.observer=null;
     const el=this.renderer.domElement;
     el.removeEventListener('webglcontextlost',this.onContextLost);
     el.removeEventListener('webglcontextrestored',this.onContextRestored);
-    disposeModel(this.stage);this.renderer.dispose();this.renderer.forceContextLoss();el.remove();
+    disposeModel(this.stage);this.scene.clear();this.renderer.renderLists.dispose();el.remove();
   }
 }
 
@@ -328,6 +346,9 @@ export class MungapPanel {
   private pause=false;
   private rotation=0;
   private pending:MungapOperation|null=null;
+  // Both interactive views take turns using one WebGL context. Releasing
+  // and recreating contexts during a panel transition can crash low-end GPUs.
+  private previewRenderer:THREE.WebGLRenderer|null=null;
   private potPreview:PotPreview|null=null;
   private villagePreview:MungapPreview|null=null;
   private fallbackPot=false;
@@ -483,6 +504,7 @@ export class MungapPanel {
         if(this.kilnLast!==null)this.kilnMs=Math.min(2500,this.kilnMs+Math.min(100,time-this.kilnLast));
         this.kilnLast=time;
         const bar=this.controls.querySelector('progress');if(bar)bar.value=this.kilnMs;
+        this.potPreview?.setFiringProgress(this.kilnMs/2500);
         if(this.kilnMs>=2500){this.fired=true;this.navigate('craft-finish');return;}
       }else return;
       this.craftRaf=requestAnimationFrame(tick);
@@ -638,7 +660,13 @@ export class MungapPanel {
     one('flower',DJ_ARCH_T.mungapPanel16,DJ_ARCH_T.mungapPanel14,DJ_ARCH_T.mungapPanel17,flowers);
     this.controls.append(group);
   }
-  private disposePreviews():void {this.potPreview?.dispose();this.potPreview=null;this.villagePreview?.dispose();this.villagePreview=null;this.preview.replaceChildren();}
+  private rendererForPreview():THREE.WebGLRenderer {
+    return this.previewRenderer??=new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'low-power'});
+  }
+  private disposePreviews():void {
+    this.potPreview?.dispose();this.potPreview=null;this.villagePreview?.dispose();this.villagePreview=null;
+    this.previewRenderer?.dispose();this.previewRenderer?.forceContextLoss();this.previewRenderer=null;this.preview.replaceChildren();
+  }
   private viewVillage():boolean{return this.step==='village'||this.step==='confirm'||(this.step==='closeConfirm'&&this.closeBack==='village');}
   private updatePreview():void {
     if(this.step==='loading'||!this.memory){this.disposePreviews();this.preview.hidden=true;this.tools.replaceChildren();this.caption.textContent='';return;}
@@ -646,7 +674,7 @@ export class MungapPanel {
     this.preview.classList.toggle('mg-shape-edit',this.step==='craft-body'||this.step==='craft-mouth');
     if(this.viewVillage()) {
       this.potPreview?.dispose();this.potPreview=null;
-      if(!this.villagePreview&&!this.fallbackVillage){this.preview.replaceChildren();try{this.villagePreview=new MungapPreview(this.preview,{ground:this.options.previewGround,water:this.options.getWater?.(),walkable:this.options.walkableVillage});}catch{this.fallbackVillage=true;}}
+      if(!this.villagePreview&&!this.fallbackVillage){this.preview.replaceChildren();try{this.villagePreview=new MungapPreview(this.preview,{ground:this.options.previewGround,water:this.options.getWater?.(),walkable:this.options.walkableVillage,renderer:this.rendererForPreview()});}catch{this.fallbackVillage=true;}}
       const mode=this.step==='confirm'?'proposal':this.villageMode;
       if(this.villagePreview){try{this.villagePreview.update(this.visualMemory(),mode,this.selectedSlot,this.giftSource);}catch{this.villagePreview.dispose();this.villagePreview=null;this.fallbackVillage=true;}}
       if(!this.villagePreview)this.preview.replaceChildren(villageIllustration(this.memory,mode==='proposal'?'gift':mode,this.selectedSlot));
@@ -668,8 +696,9 @@ export class MungapPanel {
     const watered=visualPlant?visualPlant.watered:editingCraft||inventoryView?false:this.watered;
     const hasBud=visualPlant?!!visualPlant.availableBudId:!showExisting;
     const pattern=editingCraft?null:inventoryView&&chosen&&this.archRead?patternForTarget(this.archRead,potRef(this.memory,chosen)):this.dirty?this.draftPattern():this.existingPattern();
-    if(!this.potPreview&&!this.fallbackPot){try{this.potPreview=new PotPreview(this.preview);}catch{this.fallbackPot=true;}}
-    if(this.potPreview){try{this.potPreview.update(design,stage,watered,this.rotation,hasBud,pattern,visualPlant);}catch{this.potPreview.dispose();this.potPreview=null;this.fallbackPot=true;}}
+    if(!this.potPreview&&!this.fallbackPot){try{this.potPreview=new PotPreview(this.preview,this.rendererForPreview());}catch{this.fallbackPot=true;}}
+    const equipmentMode:WorkshopEquipmentMode=this.step==='craft-fire'?'kiln':this.step==='craft-wheel'?(design.form==='square'||design.form==='wall'?'slab':'wheel'):'display';
+    if(this.potPreview){try{this.potPreview.update(design,stage,watered,this.rotation,hasBud,pattern,visualPlant,equipmentMode,this.kilnMs/2500);}catch{this.potPreview.dispose();this.potPreview=null;this.fallbackPot=true;}}
     if(!this.potPreview)this.preview.replaceChildren(potIllustration(design,stage,watered,hasBud,pattern,visualPlant?.species,visualPlant?.color));
     this.tools.replaceChildren();if(this.potPreview){
       if(this.options.archipelago)this.tools.append(button('rotate-left',DJ_ARCH_T.mungapPanel18,()=>{this.rotation-=Math.PI/12;this.potPreview?.setRotation(this.rotation);},'mg-btn mg-small'));

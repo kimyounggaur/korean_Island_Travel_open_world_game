@@ -4,6 +4,7 @@ import { DEFAULT_FLAG, FLAG_COLORS, flagSvg, type FlagDesign } from '../deokjeok
 import { APPEARANCE_OPTIONS, BUILTIN_ITEMS, CABIN_SLOTS, compatibleCabinReference, defaultCabin, normalizeBoatName, placeCabin, swapCabin, type Appearance, type Cabin, type CabinReference, type CabinSlot } from '../deokjeok/wardrobe';
 import { SEASON_DETAILS, concertOffer } from '../deokjeok/concert';
 import type { LinkResult } from '../deokjeok/links';
+import { cabinWalkControls } from './cabin-walk-controls';
 import { mountBoatPreview, mountCabinPreview } from '../render/deokjeok-preview';
 import './deokjeok.css';
 
@@ -152,6 +153,7 @@ export class DeokjeokPanel {
       e.stopPropagation();
       if(e.key==='Escape'&&!e.isComposing){e.preventDefault();if(!this.confirmBox.hidden){this.dismissConfirm();return;} this.close();}
     });
+    this.dialog.addEventListener('keyup',e=>e.stopPropagation());
     this.dialog.addEventListener('close',()=>{if(this.mode&&!this.dialog.open)this.finishClose(true);});
     document.body.append(this.context,this.reply,this.performance,this.dialog);
   }
@@ -446,6 +448,7 @@ export class DeokjeokPanel {
   private renderCabin():void {
     const m=this.memory!,c=this.cabin!;
     this.preview.append(el('h3','',DEOKJEOK_COPY.deokjeok_panel_163));this.showCabin(c);
+    if(this.model?.kind==='cabin')this.preview.append(cabinWalkControls(this.model.handle,()=>!!this.opts.lowMotion));
     const room=el('div','dj-room');room.style.setProperty('--room-rotation',this.roomAngle+'deg');
     for(const slot of CABIN_SLOTS){
       const b=pressed(btn('',()=>{this.selectedSlot=slot;this.render();},'dj-room-slot'),slot===this.selectedSlot);

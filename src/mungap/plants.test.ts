@@ -13,6 +13,16 @@ describe('MG5 plant appearance data',()=>{
       p.traverse(o=>{if((o as THREE.Mesh).isMesh){const m=o as THREE.Mesh;m.geometry.dispose();for(const material of Array.isArray(m.material)?m.material:[m.material])material.dispose();}});
     }
   });
+  it('uses dedicated stylised dormant shapes and first-leaf proportions for each cultivar',()=>{
+    const shapes=PLANT_SPECIES.map(species=>{
+      const seed=createPlantModel(species,{stage:1}).getObjectByName('Seed')!;
+      return seed.scale.toArray().join(',');
+    });
+    expect(new Set(shapes).size).toBe(12);
+    const tulip=createPlantModel('tulip',{stage:2}).getObjectByName('Cotyledon') as THREE.Mesh;
+    const pansy=createPlantModel('pansy',{stage:2}).getObjectByName('Cotyledon') as THREE.Mesh;
+    expect((tulip.geometry.index?.count??tulip.geometry.attributes.position.count)*2).toBe(pansy.geometry.index?.count??pansy.geometry.attributes.position.count);
+  });
   it('keeps rugosa within near/mid/far design triangle budgets',()=>{
     const pots=[0,1,2].map(lod=>createPlantModel('rugosa',{stage:6,lod:lod as 0|1|2}));
     expect(triangles(pots[0])).toBeLessThanOrEqual(1800);expect(triangles(pots[1])).toBeLessThanOrEqual(480);expect(triangles(pots[2])).toBeLessThanOrEqual(72);

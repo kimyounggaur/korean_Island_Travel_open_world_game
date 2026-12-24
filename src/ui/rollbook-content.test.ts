@@ -173,7 +173,10 @@ describe('덕적군도 선상 통합 롤북', () => {
     expect(cards.find(c => c.id === 'mungap-first-pot')?.body).toContain('배로 직접 항해');
     expect(cards.find(c => c.id === 'mungap-first-pot')?.body).not.toContain('[문갑도 선상 체험]');
     expect(getRollbookSections({archipelago: {...options, enabled: false}})).toEqual(getRollbookSections());
-    expect(integrated.every(s => s.cards.length === 1)).toBe(true);
+    expect(integrated.every(s => s.cards.length === (s.id==='arch-crossings'?2:1))).toBe(true);
+    const east=cards.find(c=>c.id==='arch-east-tide')!;
+    expect(east.body).toContain('갓섬·간뎃섬·물푸레섬');
+    expect(east.body).toContain('세 구간 모두 보행 미개방');
     for (const c of integrated.flatMap(s => s.cards)) {
       expect(c.caption).toContain('참고 삽화');
       expect(c.alt).toContain('참고 그림');

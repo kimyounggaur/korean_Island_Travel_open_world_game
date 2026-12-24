@@ -495,6 +495,7 @@ export interface ArchipelagoRollbookOptions {
   readonly tidalWalk?: boolean;
   readonly mappedDowu?: boolean;
   readonly mappedSoya?: boolean;
+  readonly mappedSoyaLinked?: boolean;
   readonly mappedMungap?: boolean;
   readonly mappedBridge?: boolean;
 }
@@ -526,7 +527,7 @@ export function archipelagoRollbookSections(flags: ArchipelagoRollbookOptions): 
           ? '해도에서 소야도 선상 물결 지점을 확인하고 일반 탐사선을 안전한 수심에서 중립에 놓아 멈춰요. [물결선 뜨기]가 열리면 고정 시점으로 물결 도감을 살펴보고 [이 선 남기기]로 저장하세요. [이전 그림과 비교]에서 같은 구도와 판본의 두 물때를 겹쳐 봐요. 비교할 내 기록이 없다면 이 장의 예시 그림을 보세요. 예시는 내 기록이나 소재가 되지 않습니다. '
           : '소야도의 선상 물결 관측 기능은 현재 열려 있지 않습니다. 그림 속 비교 예시의 원리만 살펴보세요. ')
           + (flags.mappedBridge ? '공개지도 기반 모형에서는 진리도우선착장에서 교량을 건너 소야로 일부까지 걸을 수 있어요. ' : '')
-          + (flags.mappedSoya ? '소야 나룻개 방면의 지도 기반 모형 잔교에도 게임 물때에 맞춰 직접 접안하고 사다리로 내려 게임용 고가 연결보도와 짧은 산책로를 왕복할 수 있어요. 연결보도는 실제 시설 측량이 아니며 여객선 운항·현실 접안 허가를 뜻하지 않습니다. ' : flags.mappedBridge ? '소야도 직접 접안은 아직 닫혀 있습니다. ' : '')
+          + (flags.mappedSoyaLinked ? '소야 나룻개 방면에서 게임용 잔교와 고가 보도를 지나 교량까지 왕복할 수 있어요. 이 건조 연결로는 게임 지형에서 검증한 창작 경로입니다. ' : flags.mappedSoya ? '소야 나룻개 방면의 지도 기반 모형 잔교에도 게임 물때에 맞춰 직접 접안하고 사다리로 내려 게임용 고가 연결보도와 짧은 산책로를 왕복할 수 있어요. 연결보도는 실제 시설 측량이 아니며 여객선 운항·현실 접안 허가를 뜻하지 않습니다. ' : flags.mappedBridge ? '소야도 직접 접안은 아직 닫혀 있습니다. ' : '')
           + (flags.landSoya ? '소야도의 창작 체험 잔교에서 배를 묶고 사다리로 올라가면 검증된 게임 동선을 따라 그림도감·캠핑·별빛 관측 장소를 이용할 수 있어요. 같은 잔교로 돌아와 배에 올라타세요. ' : '')
           + '서쪽 선상 물결은 소야도 동쪽 바닷길의 통행 가능 여부를 알려 주지 않습니다. 게임 속 조위는 실제 물때표가 아닙니다.',
         image: 'soijak-tides.webp',
@@ -598,13 +599,22 @@ export function archipelagoRollbookSections(flags: ArchipelagoRollbookOptions): 
           : flags.mappedBridge ? '지도 기반 모형 교량의 실제 통과 높이 자료가 없어 선박은 넓은 바다로 우회해야 합니다. ' : '덕적소야교 아래 수로 통과는 현재 열려 있지 않습니다. 넓은 바다로 우회하고 다리는 풍경 보기만 하세요. ')
           + (flags.bridgeWalk
             ? '게임 창작 연결교의 보행로는 양쪽 개방 표시와 귀환 길을 따로 확인하세요. '
-            : flags.mappedBridge ? '진리도우에서 지도 기반 교량과 소야로 일부를 걸어 왕복할 수 있습니다. 지도 데이터 © OpenStreetMap 기여자 (ODbL). ' : '교량 보행로는 현재 열려 있지 않습니다. ')
+            : flags.mappedBridge ? ((flags.mappedSoyaLinked ? '진리도우와 소야 모형 잔교 사이를 교량과 게임용 건조 연결로로 왕복할 수 있습니다. ' : '진리도우에서 지도 기반 교량과 소야로 일부를 걸어 왕복할 수 있습니다. ') + '지도 데이터 © OpenStreetMap 기여자 (ODbL). ') : '교량 보행로는 현재 열려 있지 않습니다. ')
           + (flags.tidalWalk
             ? '소야도 곁섬을 모티프로 한 게임 물길은 열린 길과 돌아올 수 있는 시간을 확인할 때만 진입합니다. 실제 갓섬·간뎃섬·물푸레섬 통행을 안내하지 않습니다. '
             : '갓섬·간뎃섬·물푸레섬 바닷길은 현재 열려 있지 않습니다. 열린 선상 수역에서 풍경만 바라보세요. ')
           + '그림은 다른 섬의 바닷길 원리 설명입니다. 게임의 다리와 물때는 실제 장소의 시설, 출입 허용, 통행 안전을 보장하지 않습니다.',
         image: 'mokseom-road.webp',
         alt: '물이 낮아지면 이어지는 목섬 모래길을 그린 기존 원리 설명 참고 그림',
+      }, {
+        id: 'arch-east-tide', title: '소야도 동쪽의 세 곁섬',
+        caption: '참고 삽화 · 실제 바닷길 사진이나 지도 아님',
+        body: '인천시 섬 관광 자료에서 소개하는 소야도 동쪽 바닷길의 곁섬은 갓섬·간뎃섬·물푸레섬입니다. '
+          + '구간별 지면 높이, 횡단 폭, 돌아오는 길의 침수 시간, 출입 조건을 확인할 원자료가 확보되지 않았습니다. '
+          + '공개지도 기반 모드에서는 세 구간 모두 보행 미개방 상태이며, 낮은 게임 조위에서도 진입을 허용하지 않습니다. '
+          + '별도의 창작 곁섬 물길과 서쪽 선상 물결 관측은 실제 동쪽 바닷길의 안전 판단에 사용할 수 없습니다.',
+        image: 'mokseom-road.webp',
+        alt: '다른 섬의 바닷길 원리 참고 그림',
       }],
     },
   ];

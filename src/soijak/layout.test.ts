@@ -10,6 +10,7 @@ import { PROTOTYPE_MODEL, level } from '../tide';
 import { stepWalk, WALK } from '../play/walk';
 import { isDryPoint, routeGrade, segmentLength } from '../ijak/layout';
 import { buildSoijakLayout } from './layout';
+import { ACTIVE_VILLAGE_ROUTE, villageRouteViewpoints } from '../village/routes';
 
 const meta = JSON.parse(readFileSync('public/terrain/ijak.json', 'utf8')) as HeightfieldMeta;
 const raw = readFileSync('public/terrain/ijak.u16');
@@ -92,6 +93,10 @@ describe('S-1 소이작도 실측 게임 좌표와 보행면', () => {
     expect(layout.promenade).toBeNull();
     expect(layout.promenadeReason).toBe('deck-hull-overlap-risk');
     expect(layout.zones.lookout).toBeUndefined();
+    // 실제 지형의 옛 관측점 ID만으로 마을 쪽지에 걷기 목적지가 생기면 안 된다.
+    expect(gp.viewpoints?.some(p=>p.id==='soijak-lookout')).toBe(true);
+    expect(villageRouteViewpoints(gp.viewpoints??[],'lookout').some(p=>p.id==='soijak-lookout')).toBe(false);
+    expect(villageRouteViewpoints(gp.viewpoints??[],ACTIVE_VILLAGE_ROUTE.profile).some(p=>p.id===ACTIVE_VILLAGE_ROUTE.photo)).toBe(true);
     expect(layout.routes.some(r => r.id === 'promenade' || r.to === 'lookout' || r.to === 'junction')).toBe(false);
     const disabled = buildSoijakLayout(site, surface, high, blocked, harbor.walkGate, harbor.heightAt, false)!;
     expect(disabled.promenadeReason).toBe('disabled');

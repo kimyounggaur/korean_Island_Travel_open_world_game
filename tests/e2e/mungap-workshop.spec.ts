@@ -32,6 +32,9 @@ async function make(page:Page,form:string):Promise<void>{
 }
 test('문갑도 공방에서 꽃병과 화분을 만들고 꽃 선택 및 카페 선물 보관',async({page})=>{
   await startWorkshop(page);
+  // A device with WebGL should reuse its canvas across pot/village views;
+  // the accessible illustration remains supported when WebGL is unavailable.
+  const canvas=await page.locator('#mungapPanel .mg-preview canvas').elementHandle({timeout:1000}).catch(()=>null);
   await make(page,'vase');
   await expect.poll(async()=> (await memory(page)).pots[0]?.design.form).toBe('vase');
   await make(page,'round');
@@ -46,6 +49,8 @@ test('문갑도 공방에서 꽃병과 화분을 만들고 꽃 선택 및 카페
   await expect.poll(async()=> (await memory(page)).plants[0]?.watered).toBe(true);
   expect((await memory(page)).plants[0]?.species).toBe('cosmos');
   await action(page,'back').click();await action(page,'village').click();
+  if(canvas&&await page.locator('#mungapPanel .mg-preview canvas').count())
+    expect(await canvas.evaluate(el=>el===document.querySelector('#mungapPanel .mg-preview canvas'))).toBe(true);
   for(const slot of ['fork','bench','cafe','seat','light','birdhouse'])await expect(action(page,'slot-'+slot)).toBeVisible();
   await action(page,'slot-cafe').click();await action(page,'choose-slot').click();await action(page,'send').click();
   await expect.poll(async()=> (await memory(page)).gifts[0]?.slot).toBe('cafe');
