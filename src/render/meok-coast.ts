@@ -78,14 +78,17 @@ vec3 meokRelief(vec3 w,vec2 p,float px,float bank,float cliff,float mottle){
   // Fractured plates, thin tilted strata, and water-rounded rock surfaces.
   float plate=nz(vec2(p.x*.29,w.y*.54)+bank*1.8);
   float seams=smoothstep(.73,.98,abs(sin(p.x*.52+p.y*.24+w.y*.68+plate*2.)));
+  float stratum=w.y*.62+p.y*.055+p.x*.03+bank*.44;
   float strata=.5+.5*sin(w.y*2.2+p.y*.20+bank*4.);
+  float fissure=pow(1.-abs(sin(p.x*.23+p.y*.16+w.y*.08+bank*1.8)),14.)*detail;
+  strata=mix(strata,.5+.5*sin(stratum*3.1),.35*detail);
   float pebbles=nz(vec2(p.x*.47,p.y*.62)+w.y*.3);
   vec3 slate=mix(vec3(.095,.125,.14),vec3(.28,.31,.30),plate);
   vec3 bands=mix(vec3(.13,.16,.18),vec3(.39,.39,.33),strata*.72+mottle*.28);
   vec3 roundRock=mix(vec3(.15,.19,.20),vec3(.33,.35,.32),pebbles);
   float types=nz(p*.055);
   vec3 rock=mix(mix(slate,bands,smoothstep(.25,.47,types)),roundRock,smoothstep(.59,.76,types));
-  rock*=1.-.31*seams*detail;
+  rock*=1.-.31*seams*detail-.18*fissure;
   float cave=meokArch(w,cliff,bank);
   float bounceLight=.27+.13*strata; // reflected dim daylight inside the painted arch
   return mix(rock,mix(vec3(.025,.040,.044),rock*bounceLight,.4),cave*.96);
@@ -98,14 +101,26 @@ export class MeokBirds {
   private readonly pose=new THREE.Object3D();
   constructor(){
     const geo=new THREE.BufferGeometry();
-    geo.setAttribute('position',new THREE.Float32BufferAttribute([
-      0,0,-.25, -.78,.08,.13, -.42,0,.35,
-      0,0,-.25, -.42,0,.35, 0,-.04,.14,
-      0,0,-.25, .42,0,.35, .78,.08,.13,
-      0,0,-.25, 0,-.04,.14, .42,0,.35,
-    ],3));
+    const positions:number[]=[],colors:number[]=[];
+    const tri=(a:number[],b:number[],c:number[],tone:number)=>{
+      positions.push(...a,...b,...c);
+      const color=new THREE.Color(tone);
+      for(let i=0;i<3;i++)colors.push(color.r,color.g,color.b);
+    };
+    // A small gliding silhouette (body, tail and tapered feather tips).
+    const bodyFront=[0,.015,-.43],bodyMid=[0,.10,-.02],bodyTail=[0,.015,.36];
+    const pale=0xeeeee5,tip=0x465354,beak=0xbb9865,wing=0xbec7c4;
+    for(const side of [-1,1]){
+      const root=[side*.11,0,.12],elbow=[side*.44,.04,-.01],wrist=[side*.70,.08,.07],end=[side*1.02,.06,.30],sweep=[side*.48,.02,.26];
+      tri(bodyFront,root,bodyMid,pale);tri(bodyMid,root,bodyTail,pale);
+      tri(root,elbow,sweep,pale);tri(elbow,wrist,sweep,wing);tri(wrist,end,sweep,tip);
+      tri(bodyTail,[side*.14,0,.46],[0,0,.38],pale);
+      tri(bodyFront,[side*.04,-.005,-.36],[0,0,-.51],beak);
+    }
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+    geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
     geo.computeVertexNormals();
-    const mat=new THREE.MeshBasicMaterial({color:0xe6e8df,side:THREE.DoubleSide});
+    const mat=new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide});
     this.mesh=new THREE.InstancedMesh(geo,mat,5);
     this.mesh.name='meok-seabirds';
     this.mesh.frustumCulled=false;

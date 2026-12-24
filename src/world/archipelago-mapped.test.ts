@@ -3,7 +3,7 @@ import {describe,it,expect} from 'vitest';
 import {Heightfield,decodeU16,type HeightfieldMeta} from './heightfield';
 import {surfaceHeight} from '../render/coastal-grid';
 import {buildPierSites,pierPoint,pierBoatCollision,PIER,type XZ} from './pier-plan';
-import {mappedBridge,mappedWalks,mappedGate,MAP_PIERS,MAP_BRIDGE_CENTER,MAPPED_REV,MAP_BRIDGE_ID,verifiedSoyaLink} from './archipelago-mapped';
+import {mappedBridge,mappedWalks,mappedGate,mappedSoyaPractice,safeRoad,MAP_PIERS,MAP_BRIDGE_CENTER,MAPPED_REV,MAP_BRIDGE_ID,verifiedSoyaLink} from './archipelago-mapped';
 import {BRIDGE_HULLS} from './deokjeok-bridge';
 import {walkSupport} from './pier-surface';
 import {sweptBoat} from '../play/berthing';
@@ -30,6 +30,20 @@ describe('public map reconstruction on unchanged regional terrain',()=>{
   expect(mappedBridge({...ctx,ground:()=>0})).toBeNull();
   expect(walks.map(w=>w.site.id)).toEqual(['dj-map-dowu','dj-map-soya','dj-map-mungap']);
   expect(mappedGate(walks,link,0,0,1,0)).toBe('wall');
+ });
+ it('extends only the dry sourced road and exposes paper practice only on reviewed ground endpoints',()=>{
+  expect(link.east.at(-1)).toEqual({x:644.71,z:125.69});
+  expect(safeRoad(link.east,ctx)).toBe(true);
+  const soya=walks.find(v=>v.site.id==='dj-map-soya')!,end=soya.road.at(-1)!;
+  const p={mode:'walk',pl:end,mooring:{berth:{pierId:soya.site.id}},walkSupport:{kind:'ground' as const,y:g(end.x,end.z)},lv:4.03};
+  expect(mappedSoyaPractice(walks,p,link)).toBe(true);
+  expect(mappedSoyaPractice(walks,{...p,mode:'boat'},link)).toBe(false);
+  expect(mappedSoyaPractice(walks,{...p,walkSupport:{kind:'deck',pierId:soya.site.id,y:p.walkSupport.y}},link)).toBe(false);
+  expect(mappedSoyaPractice(walks,{...p,lv:p.walkSupport.y},link)).toBe(false);
+  expect(mappedSoyaPractice(walks,{...p,pl:{x:end.x+3,z:end.z}},link)).toBe(false);
+  expect(mappedSoyaPractice([],p,link)).toBe(false);
+  const east=link.east.at(-1)!;
+  expect(mappedSoyaPractice(walks,{...p,mooring:{berth:{pierId:'dj-map-dowu'}},pl:east,walkSupport:{kind:'ground',y:g(east.x,east.z)}},link)).toBe(true);
  });
  it('Soya keeps the failed ordinary ramp closed, validates both berths, and forbids entry through the elevated side or below it',()=>{
   const w=walks.find(v=>v.site.id==='dj-map-soya')!,site=w.site,access=site.access!;

@@ -116,6 +116,12 @@ export function mappedBridge(ctx:BridgeReviewContext):MappedBridge|null{
   const west=[...djPierRoad,...deokRoad.slice(1,a+1)].map(point);
   const east=soyaRoad.slice(b,b+4).map(point);
   if(!safeRoad(west,ctx)||!safeRoad(east,ctx))continue;
+  // Extend along the same sourced road only while all of each widened
+  // prefix remains dry with acceptable grade. Never jump unsafe sections.
+  for(const q of soyaRoad.slice(b+4).map(point)){
+   if(!safeRoad([...east,q],ctx))break;
+   east.push(q);
+  }
   const bridge=buildCandidate(ctx,line);
   if(bridge)return {bridge,path:line,west,east};
  }
@@ -212,6 +218,16 @@ function nearRoad(p:XZ,line:readonly XZ[],radius:number):boolean{return line.sli
 export function mappedWalkable(walks:readonly MappedWalk[],link:MappedBridge|null,x:number,z:number):boolean{
  const p={x,z};
  return walks.some(w=>pierRoute(w.site,x,z)||nearRoad(p,w.road,.55))||!!link&&(promenadeSurface(link.bridge.deck,x,z)!==null||nearRoad(p,link.west,.55)||nearRoad(p,link.east,.55));
+}
+/** The end of the reviewed Soya connector is a place to open paper
+ * activities, not a new landing, campsite, observatory or route. */
+export function mappedSoyaPractice(walks:readonly MappedWalk[],p:{mode:string;mooring:{berth:{pierId:string}}|null;walkSupport:Support;pl:XZ;lv:number},link?:MappedBridge|null):boolean{
+ if(p.mode!=='walk'||p.walkSupport.kind!=='ground'||p.walkSupport.y-p.lv<=.1)return false;
+ const last=link?.east.at(-1);
+ if(link?.bridge.walkOpen&&last&&p.mooring?.berth.pierId==='dj-map-dowu'&&walks.some(w=>w.site.id==='dj-map-dowu')&&Math.hypot(p.pl.x-last.x,p.pl.z-last.z)<=2&&nearRoad(p.pl,link.east,.55))return true;
+ const w=walks.find(v=>v.site.id==='dj-map-soya'&&v.site.access?.walkOpen);
+ const end=w?.road.at(-1);
+ return !!w&&!!end&&p.mooring?.berth.pierId===w.site.id&&Math.hypot(p.pl.x-end.x,p.pl.z-end.z)<=2&&mappedWalkable([w],null,p.pl.x,p.pl.z);
 }
 export function mappedGate(walks:readonly MappedWalk[],link:MappedBridge|null,x0:number,z0:number,x1:number,z1:number){return guardedTrainingWalk((x,z)=>mappedWalkable(walks,link,x,z),x0,z0,x1,z1);}
 export function mappedWalks(sites:readonly PierSite[],link:MappedBridge|null,ctx:BridgeReviewContext,lowWater:number):MappedWalk[]{

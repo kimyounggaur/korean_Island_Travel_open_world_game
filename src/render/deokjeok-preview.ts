@@ -7,6 +7,7 @@ import { BoatFormPose } from './model-library';
 import { BoatDecoration, makeDecorationFlagTexture } from './boat-decoration';
 import { BUILTIN_ITEMS, CABIN_SLOTS, type Cabin, type CabinReference, type CabinSlot, type Appearance } from '../deokjeok/wardrobe';
 import type { FlagDesign, FlagRecord } from '../deokjeok/flag';
+import { renderFace } from '../soijak/postcard';
 import type { LinkResult } from '../deokjeok/links';
 import { CABIN_START, CABIN_FURNITURE, cabinHeading, canStandInCabin, stepCabin, type CabinDirection } from '../deokjeok/cabin-walk';
 
@@ -261,6 +262,17 @@ export function mountCabinPreview(container:HTMLElement,cabin:Cabin,resolve?:Res
   };
   const linkPhoto=(ref:CabinReference,g:THREE.Group,slot:CabinSlot,source:LinkResult,seq:number)=>{
     const m=picture(g,imageMapForArtwork('beachPrint'),slot==='desk'?.57:.72,slot==='desk'?.42:.54,slot==='wallA');
+    if(source.status==='ready'&&source.postcard){
+      const {card,face,photo}=source.postcard;
+      const url=photo?URL.createObjectURL(photo.blob):null;
+      void renderFace(card,face,photo&&url?[{...photo,url}]:[],{width:480}).then(canvas=>{
+        const latest=resolve?.(ref)?.postcard;
+        if(disposed||revision!==seq||!latest||latest.card.revision!==card.revision||latest.face!==face||latest.photo?.id!==photo?.id)return;
+        const t=own(new THREE.CanvasTexture(canvas),dyn);t.colorSpace=THREE.SRGBColorSpace;
+        const target=m.material as THREE.MeshStandardMaterial;target.map=t;target.needsUpdate=true;render();
+      }).catch(()=>{}).finally(()=>{if(url)URL.revokeObjectURL(url);});
+      return;
+    }
     const blob=source.photo?.blob??source.artwork;
     if(!blob||source.status!=='ready')return;
     // Uses source Blob only in transient view; after async completion trust the

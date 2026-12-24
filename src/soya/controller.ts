@@ -27,7 +27,7 @@ export interface SoyaDeps {
   layout:SoyaLayout|null; ecology:SoyaEcology|null; book:SoyaBook;
   ground(x:number,z:number):number; playing():boolean; blocked():boolean;
   syncLocks():void; toast(s:string):void; motionReduced():boolean; map():void;
-  modelRef():string; photo?():void; tidalStatus?():TidalWalkWindow;
+  modelRef():string; photo?():void; tidalStatus?():TidalWalkWindow; mappedPractice?():boolean;
 }
 const D={x:601,z:86};
 const YAW=-Math.PI/2+.09, PITCH=-11*Math.PI/180;
@@ -97,6 +97,7 @@ export class SoyaController {
  private zoom=1; private yaw=0; private pitch=0; private targetKey=''; private stableTargetTime=0; private stableId=''; private uiElapsed=0;
  private observationFrame:HTMLElement|null=null; private targetList:HTMLElement|null=null; private targetMarkers:HTMLElement|null=null; private liveWater:HTMLElement|null=null;
  private draftExpected:SoyaMemory|null=null; private draft:SoyaSampleInput|null=null; private draftRef:Ref|null=null; private request=0; private busy=false;
+ private mappedPanel=false;
  private disposed=false; private away=0; private returning=false; private departed=false; private visitCount=0;
  private keyListener=(e:KeyboardEvent)=>this.keydown(e);
  private readonly unsubscribe:()=>void;
@@ -122,6 +123,7 @@ export class SoyaController {
  get hasField(){return !!this.d.layout&&!!this.d.ecology;}
  private safeRead(){return !this.d.blocked()&&this.d.playing()&&!!this.p&&!this.p.warnOn&&!this.p.missedOpen&&(this.p.mode==='walk'||Math.abs(this.p.boat.v)<=.1);}
  private fieldReady(){return this.safeRead()&&this.hasField&&!!this.p&&this.p.mode==='walk'&&this.p.walkSupport.kind==='ground'&&this.p.walkSupport.y-this.p.lv>.10;}
+ private mappedPracticeReady(){return !this.hasField&&this.safeRead()&&this.d.mappedPractice?.()===true;}
  private near(point:{x:number;z:number}|undefined,r:number){return !!point&&!!this.p&&Math.hypot(this.p.pl.x-point.x,this.p.pl.z-point.z)<=r;}
  act(kind:ActKind|null,before:Berth|null,after:string|null):void{
   if(kind==='board'&&before?.pierId==='soya-test-pier'){this.departed=true;this.away=0;this.returning=false;this.cancel();}
@@ -133,13 +135,16 @@ export class SoyaController {
   const blocked=this.d.blocked()||p.warnOn||p.missedOpen||!this.d.playing();
   this.d.ecology?.tick({dt:Math.max(0,dt),tide:t.tide,player:p.mode==='walk'?{x:p.pl.x,z:p.pl.z,speed:blocked||this.isOpen?0:t.actualSpeed,running:!blocked&&!this.isOpen&&t.running,quiet:!t.physicalInput||this.isOpen}:null,active:this.hasField});
   if(this.departed&&p.mode==='boat'&&!this.returning){const away=Math.hypot(p.boat.x-518,p.boat.z-111)>=65&&t.actualSpeed>.1&&t.physicalInput&&!blocked;if(away)this.away+=dt;else this.away=0;if(this.away>=2)this.returning=true;}
-  if(this.isOpen&&(blocked||(this.mode==='observe'&&(!this.fieldReady()||!this.near(D,2.8))))){this.cancel();}
+  if(this.isOpen&&(blocked||(this.mappedPanel&&!this.mappedPracticeReady())||(this.mode==='observe'&&(!this.fieldReady()||!this.near(D,2.8))))){this.cancel();}
   const dry=!blocked&&this.fieldReady()&&p.evalAct()===null;
   if(dry&&this.near(D,this.ready?2.8:2.2)&&t.actualSpeed<=.1){this.enterTime+=dt;if(this.enterTime>=.35)this.ready=true;}else if(!this.isOpen){this.enterTime=0;this.ready=false;}
   this.nearbyTalk=!!this.d.layout&&dry&&this.near(this.d.layout.points.L,this.nearbyTalk?2.8:2.2);
   if(!this.isOpen){const actions:{label:string;run:()=>void}[]=[];
    if(this.ready)actions.push({label:SOYA_T_TEXT.controller_043,run:()=>this.openObserve()});
    if(this.nearbyTalk)actions.push({label:this.bookSummary.board?(this.visitCount>1?SOYA_T_TEXT.controller_044:SOYA_T_TEXT.controller_045):SOYA_T_TEXT.controller_046,run:()=>this.openTalk()});
+   if(this.mappedPracticeReady()&&t.actualSpeed<=.1){
+    actions.push({label:T.mappedBook,run:()=>this.openMappedBook()},{label:T.mappedStars,run:()=>this.openMappedStars()},{label:T.mappedCamp,run:()=>this.openMappedCamp()});
+   }
    const extra=this.d.layout?.gameOnlyExtensions===true;
    if(extra&&dry&&this.near(this.d.layout?.points.C,.48)&&t.actualSpeed<=.1)actions.push({label:T.openCamp,run:()=>this.openCamp()});
    if(extra&&dry&&this.near(this.d.layout?.points.S,1.2)&&t.actualSpeed<=.1)actions.push({label:T.openStars,run:()=>this.openStars()});
@@ -156,7 +161,7 @@ export class SoyaController {
   this.d.syncLocks();
  }
  cancel(){
-  if(!this.mode)return;this.request++;this.busy=false;this.mode=null;this.draft=null;this.draftExpected=null;this.draftRef=null;this.observationFrame=null;this.targetList=null;this.targetMarkers=null;this.liveWater=null;this.targetKey='';this.stableId='';this.stableTargetTime=0;
+  if(!this.mode)return;this.request++;this.busy=false;this.mode=null;this.mappedPanel=false;this.draft=null;this.draftExpected=null;this.draftRef=null;this.observationFrame=null;this.targetList=null;this.targetMarkers=null;this.liveWater=null;this.targetKey='';this.stableId='';this.stableTargetTime=0;
   if(this.dialog.open)this.dialog.close();this.content.replaceChildren();this.d.syncLocks();if(this.previousFocus?.isConnected)this.previousFocus.focus({preventScroll:true});this.previousFocus=null;
  }
  reset(){this.cancel();this.d.ecology?.reset();this.enterTime=0;this.ready=false;this.nearbyTalk=false;this.away=0;this.departed=false;this.returning=false;this.visitCount=0;this.context.hidden=true;}
@@ -263,6 +268,13 @@ export class SoyaController {
   const line=(value:number,dash:boolean)=>svgNode('line',{x1:20,y1:mapY(value),x2:940,y2:mapY(value),stroke:dash?'#8E5D45':'#183E44','stroke-width':4,'stroke-dasharray':dash?'12 9':'none'});svg.append(line(height,true),line(high,false));const ground=spot==='F'?4.762:2.778;const xx=20+dist*920/160;svg.append(svgNode('line',{x1:xx,y1:mapY(ground),x2:xx,y2:220,stroke:'#98765B','stroke-width':2,'stroke-dasharray':'4 4'}),svgNode('circle',{cx:xx,cy:mapY(ground),r:7,fill:'#B46B3B'}));row.append(svg,el('p','sy-muted',`${spot}${SOYA_T_TEXT.controller_162}${ground.toFixed(2)}${SOYA_T_TEXT.controller_163}${ground-height>=.10?SOYA_T_TEXT.controller_165:ground-height<=-.05?SOYA_T_TEXT.controller_166:SOYA_T_TEXT.controller_167}${SOYA_T_TEXT.controller_164}${ground-high>=.10?SOYA_T_TEXT.controller_165:ground-high<=-.05?SOYA_T_TEXT.controller_166:SOYA_T_TEXT.controller_167}`));return row;
  }
  private async storePair(a:Ref,b:Ref){if(this.busy)return;this.busy=true;const n=++this.request;try{const r=await this.d.book.setPair(a,b);if(n===this.request&&this.isOpen)this.notice.textContent=r.status==='updated'?(r.persisted?SOYA_T_TEXT.controller_168:SOYA_T_TEXT.controller_169):SOYA_T_TEXT.controller_170;}finally{if(n===this.request)this.busy=false;}}
+ private openMappedBook(){if(!this.mappedPracticeReady())return;this.mappedPanel=true;this.openBook();}
+ private openMappedStars(){if(!this.mappedPracticeReady())return;this.mappedPanel=true;this.openStars();}
+ private openMappedCamp(){
+  if(!this.mappedPracticeReady())return;
+  this.mappedPanel=true;this.start('camp',T.mappedCampTitle);
+  this.content.append(createCampPanel({initial:this.d.book.memory.camp,ground:()=>6,rehearsal:true,apply:async()=>false,close:()=>this.cancel()}));
+ }
  private openCamp(){
   const point=this.d.layout?.points.C;
   if(!point||!this.d.layout?.gameOnlyExtensions||!this.fieldReady()||!this.near(point,.48))return;

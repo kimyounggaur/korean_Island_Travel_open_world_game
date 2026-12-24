@@ -265,3 +265,17 @@ it('통합판 육상 도움말은 검증된 게임 창작 동선이 열릴 때�
     expect(closed.some(e=>e.section===section&&e.text.includes(phrase))).toBe(false);
   }
 });
+
+
+describe('선미도 개발판 롤북',()=>{
+  it('선미도 안내 다섯 장을 활성 조건에서만 색인하며 개인 기록으로 만들지 않는다',()=>{
+    const base={enabled:true,meok:true,shore:true};
+    const on=buildSearchIndex(registry,chart,islands,null,[],null,[],[],{enabled:true,archipelago:{...base,seonmi:true}});
+    const off=buildSearchIndex(registry,chart,islands,null,[],null,[],[],{enabled:true,archipelago:{...base,seonmi:false}});
+    expect(on.filter(r=>r.section==='seonmi-theater')).toHaveLength(5);
+    expect(off.filter(r=>r.section==='seonmi-theater')).toHaveLength(0);
+    for(const keyword of ['선미도','등대','망원경','그림자극','모카','열두 박','오르골','별 그림','두리'])
+      expect(searchEntries(on,keyword,'rollbook')).toContainEqual(expect.objectContaining({kind:'rollbook',section:'seonmi-theater'}));
+    expect(on.filter(r=>r.kind==='journal')).toHaveLength(0);
+  });
+});

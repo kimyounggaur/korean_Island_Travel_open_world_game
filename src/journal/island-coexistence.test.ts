@@ -9,6 +9,23 @@ import { activeFlag } from '../deokjeok/memory';
 import { examplePage } from '../soya/book';
 
 describe('island memories share the journal without overwriting each other', () => {
+  it('validates cross-island postcard owner revision transactionally and reads it across regions',async()=>{
+    const store=new MemoryStore(),author=new Journal(store,new StampBook(),()=>{});
+    await author.init();const card=blankCard('s1');
+    expect(await author.updateSoijak(author.soijakMemory,draft=>{draft.cards.push(card);draft.nextCard++;})).toBe(true);
+    const reader=new Journal(store,new StampBook(),()=>{},false,false);await reader.init();
+    expect(reader.soijakWritable).toBe(false);
+    expect(reader.soijakSourceMemory?.cards[0]).toEqual(card);
+    const cabin=reader.deokjeokMemory.cabin,ref={kind:'soijak',cardId:card.id,revision:card.revision,face:'cover',generation:0,angle:0} as const;
+    const write=await store.saveDeokjeok(reader.deokjeokMemory,{type:'cabin',cabin:{...cabin,wallA:ref}});
+    expect(write.ok).toBe(true);
+    expect((await store.load()).deokjeok).toMatchObject({cabin:{wallA:ref}});
+    expect(await author.updateSoijak(author.soijakMemory,draft=>{draft.cards[0].revision++;draft.cards[0].caption='변경';})).toBe(true);
+    const stale=await store.saveDeokjeok(write.memory,{type:'cabin',cabin:{...write.memory.cabin,wallA:null,desk:{...ref,face:'B'}}});
+    expect(stale).toMatchObject({ok:false,reason:'missing'});
+    const remove=await store.saveDeokjeok(write.memory,{type:'cabin',cabin:{...write.memory.cabin,wallA:null}});
+    expect(remove.ok).toBe(true);
+  });
   it('keeps each island through alternating writes and rejects stale writes after a shared reset', async () => {
     const store = new MemoryStore();
     const journal = new Journal(store, new StampBook(), () => {});

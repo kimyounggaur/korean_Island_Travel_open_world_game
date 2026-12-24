@@ -11,6 +11,8 @@ describe('Meokdo visual coast',()=>{
     expect(meokCoastFactor(MEOK_COAST.x,MEOK_COAST.z)).toBe(1);
     for(const [x,z] of [[450,595],[380,1090],[620,112],[-499,1188],[-1022,-378]])expect(meokCoastFactor(x,z)).toBe(0);
     expect(TERRAIN_FRAG).toContain('darkRock');
+    expect(TERRAIN_FRAG).toContain('stratum');
+    expect(TERRAIN_FRAG).toContain('fissure');
     expect(WATER_FRAG).toContain('meokCoast(vW.xz)');
   });
   it('plans a deterministic decorative arch from the original heightfield with no geometry edits',()=>{
@@ -36,6 +38,8 @@ describe('Meokdo visual coast',()=>{
   it('creates one bounded cosmetic instanced flock, hides it at distance and disposes it',()=>{
     const birds=new MeokBirds();
     expect(birds.mesh.count).toBe(5);
+    expect(birds.mesh.geometry.getAttribute('position').count).toBe(42);
+    expect(birds.mesh.geometry.getAttribute('color').count).toBe(42);
     birds.update(20,4,{x:450,z:595});
     expect(birds.mesh.visible).toBe(true);
     birds.update(21,4,{x:-1000,z:-1100});

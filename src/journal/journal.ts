@@ -22,6 +22,7 @@ import { SOIJAK_JOURNAL_T } from '../ui/texts';
 
 import { SoyaBook } from '../soya/memory';
 import type { ArchipelagoRead,ArchipelagoMemory,ArchipelagoOperation,ArchipelagoResult } from '../archipelago/memory';
+import type { SeonmiRead,SeonmiStamp,SeonmiOperation,SeonmiResult } from '../seonmi/model';
 
 /** 사진은 모두 합쳐 이 장수까지 저장한다 */
 export { MAX_PHOTOS } from './store';
@@ -313,6 +314,36 @@ export class Journal {
     await this.writeChain;
     return soya&&!this.clearing&&!this.temporary;
   }
+  async loadSeonmi():Promise<SeonmiRead>{
+    await this.writeChain;
+    const life=this.life;
+    if(this.clearing)throw new StaleJournalError(JOURNAL_T.staleGeneration);
+    const read=await this.store.loadSeonmi();
+    if(life!==this.life||this.clearing)throw new StaleJournalError(JOURNAL_T.staleGeneration);
+    if(read.memory.generation!==this.memory.generation)void this.refreshIjak();
+    return {...read,writable:read.writable&&!this.temporary,persisted:read.persisted&&!this.temporary};
+  }
+  saveSeonmi(expected:SeonmiStamp,operation:SeonmiOperation):Promise<SeonmiResult>{
+    const baseline=structuredClone(expected),request=structuredClone(operation),life=this.life;
+    this.mutation++;
+    const task=this.writeChain.then(async():Promise<SeonmiResult>=>{
+      if(life!==this.life||this.clearing){
+        const current=await this.store.loadSeonmi();
+        return {...current,ok:false,changed:false,reason:'conflict'};
+      }
+      if(this.temporary){
+        const current=await this.store.loadSeonmi();
+        return {...current,writable:false,persisted:false,ok:false,changed:false,reason:'saveFailed'};
+      }
+      const result=await this.store.saveSeonmi(baseline,request);
+      if(life!==this.life||this.clearing)return {...result,ok:false,changed:false,reason:'conflict'};
+      if(result.memory.generation!==this.memory.generation){void this.refreshIjak();return {...result,ok:false,changed:false,reason:'conflict'};}
+      if(result.ok&&result.changed){this.emit();this.announce();}
+      return result;
+    });
+    this.writeChain=task.then(()=>{},()=>{});
+    return task;
+  }
   /** A single durable snapshot of all source owners, without loading photographs. */
   async loadArchipelago():Promise<ArchipelagoRead>{
     await this.writeChain;
@@ -380,6 +411,8 @@ export class Journal {
     return task;
   }
   get soijakMemory(): SoijakMemory { return cloneSoijak(this.soijak); }
+  /** Read an owner source across regions even if its editor is not mounted. */
+  get soijakSourceMemory(): SoijakMemory | undefined { return this.soijakCanWrite ? this.soijakMemory : undefined; }
   get soijakExhibited(): boolean { return !!this.soijak.placements.rack; }
   get soijakWritable(): boolean { return this.soijakEnabled && this.soijakCanWrite; }
   get soijakReadonly(): boolean { return !this.soijakWritable; }

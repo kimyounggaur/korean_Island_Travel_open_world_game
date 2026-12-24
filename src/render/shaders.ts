@@ -83,6 +83,8 @@ void main(){
   float mk=meokCoast(vW.xz);
   if(mk>.001){
     vec3 darkRock=meokRelief(vW,p,px,bank,cliff,mottle);
+    float wash=(1.-smoothstep(.1,1.8,abs(ab)))*smoothstep(.28,.72,bank);
+    darkRock=mix(darkRock,vec3(.13,.18,.15),wash*.35);
     // Small normal variation only, preserving the actual vertex normals used by terrain geometry.
     float relief=(nz(p*.43+vec2(h*.35))-0.5)*(1.-smoothstep(.4,2.3,px));
     N=normalize(N+vec3(relief*.14,0.,-relief*.18)*mk*cliff);

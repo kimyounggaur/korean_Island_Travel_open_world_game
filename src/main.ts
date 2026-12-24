@@ -1,7 +1,8 @@
+import {SM_SCOPE_T} from './ui/texts';
 import { createMappedRoad } from './render/archipelago-mapped-road';
 import { createMappedLandArt, planMappedLandDecor, type MappedLandArt } from './render/mapped-land-assets';
 import { DJ_MAP_T, UNDERSEA_T } from './ui/texts';
-import { MAP_PIERS, mappedBridge, mappedWalks, mappedGate, mappedWalkable, MAP_BRIDGE_ID, type MappedBridge, type MappedWalk } from './world/archipelago-mapped';
+import { MAP_PIERS, mappedBridge, mappedWalks, mappedSoyaPractice, mappedGate, mappedWalkable, MAP_BRIDGE_ID, type MappedBridge, type MappedWalk } from './world/archipelago-mapped';
 import { DJ_LAND_T } from './ui/texts';
 import { DJ_ARCH_T } from './ui/texts';
 import { VILLAGE_COPY } from "./ui/texts";
@@ -34,7 +35,7 @@ import { planPier, planTrees } from './world/props-plan';
 import { Actors, type BoatVisualState, type MarkerSpec } from './render/actors';
 import { loadModels, type ModelId } from './render/model-library';
 import { coastalPlan, pierModelsSkipped } from './world/coastal-plan';
-import { PIER, buildPierSites, pierLocal, pierPoint, rampY, type PierSite, type Berth } from './world/pier-plan';
+import { PIER, buildPierSites, pierLocal, pierPoint, rampY, pierBoatCollision, harborHullBlocked, type PierSite, type Berth } from './world/pier-plan';
 import { HARBOR, makeHarbor } from './world/harbor';
 import { harborModelsSkipped, planHarbor } from './world/harbor-plan';
 import { CoastalBatches } from './render/coastal-batches';
@@ -144,7 +145,12 @@ import type { DeokjeokBicycle } from './deokjeok/bicycle';
 import type { SoyaController,SoyaCameraPose } from './soya/controller';
 import type { SoyaScene } from './soya/scene';
 import type { SoyaEcology } from './soya/ecology';
-import { CanvasTexture, SRGBColorSpace, type Texture } from 'three';
+import { CanvasTexture, SRGBColorSpace, Vector3, type Texture } from 'three';
+import {SEONMI_START, SEONMI_SITE, SeonmiStopGate, seonmiDistance} from './seonmi/navigation';
+import {SeonmiVisitTracker, type SeonmiMemory} from './seonmi/model';
+import type {SeonmiLight} from './render/seonmi-light';
+import type {SeonmiScope} from './ui/seonmi-scope';
+import type {SeonmiPanel} from './ui/seonmi-panel';
 import { tidePhase } from './soya/shoreline';
 
 
@@ -191,6 +197,14 @@ const DJ_POT=DJ_INTEGRATED&&import.meta.env.VITE_DJ_POT_DECORATION!=='0';
 const DJ_MUSIC=DJ_INTEGRATED&&import.meta.env.VITE_DJ_DRAWER_MUSIC!=='0';
 const DJ_LAND=DJ_INTEGRATED&&import.meta.env.VITE_DJ_LAND!=='0';
 const DJ_MAP_LAND=DJ_LAND&&new URLSearchParams(location.search).get('land')==='map';
+const SM_BUILD=import.meta.env.VITE_SEONMI==='1'||(import.meta.env.DEV&&import.meta.env.VITE_SEONMI!=='0');
+const SM_ENABLED=DJ_INTEGRATED&&SM_BUILD;
+let seonmiLight:SeonmiLight|undefined, seonmiScope:SeonmiScope|undefined,seonmiTheatre:SeonmiPanel|undefined;
+let smButton:HTMLButtonElement|undefined,smMemory:SeonmiMemory|undefined,smReady=false,smPending=false,smEpoch=0,smTransition=false;
+const smGate=new SeonmiStopGate(),smTracker=new SeonmiVisitTracker();
+let smPerformance:HTMLAudioElement|undefined,smUnfold:HTMLAudioElement|undefined;
+function stopSmAudio(){for(const a of [smPerformance,smUnfold])if(a){a.pause();a.currentTime=0;}}
+function interruptSm(){seonmiScope?.close();seonmiTheatre?.interrupt();smGate.reset();smTracker.reset();smReady=false;smTransition=false;smEpoch++;stopSmAudio();}
 let mungap: MungapAboard | undefined;
 let bike:DeokjeokBicycle|undefined;
 let meokPanel:MeokPanel|undefined;
@@ -199,7 +213,7 @@ let cabin:ArchipelagoCabin|undefined;
 let discardMungapFrame = false;
 let cabinButton:HTMLButtonElement|undefined;
 let cabinStopped=0;
-function archOpen(){return !!(meokPanel?.isOpen||boatShore?.isOpen||cabin?.isOpen);}
+function archOpen(){return !!(meokPanel?.isOpen||boatShore?.isOpen||cabin?.isOpen||seonmiScope?.isOpen||seonmiTheatre?.isOpen);}
 let travelBusy = false;
 let travelSerial = 0;
 // Island activities are scoped to this region; the old world remains available by build switch.
@@ -315,12 +329,12 @@ if (MUNGAP_ONLY) {
 // 롤북은 3D 렌더러 초기화 전에도 열 수 있는 독립적인 도움말이다.
 if(DJ_BUILD&&!MUNGAP_ONLY&&!SOYA_TRIAL){
   const links=document.createElement('nav');links.className='dj-journey-links';links.setAttribute('aria-label',DJ_ARCH_T.main01);
-  for(const [title,query] of [[DJ_ARCH_T.main02,'?terrain=deokjeok&deokjeok=0'],[DJ_ARCH_T.main03,'?terrain=deokjeok&deokjeok=0&entry=meok'],...(import.meta.env.VITE_DJ_LAND!=='0'?[[DJ_MAP_T.link,'?terrain=deokjeok&deokjeok=0&land=map']]:[])]){
+  for(const [title,query] of [[DJ_ARCH_T.main02,'?terrain=deokjeok&deokjeok=0'],[DJ_ARCH_T.main03,'?terrain=deokjeok&deokjeok=0&entry=meok'],...(SM_BUILD?[[SM_SCOPE_T.text01,'?terrain=deokjeok&deokjeok=0&entry=seonmi']]:[]),...(import.meta.env.VITE_DJ_LAND!=='0'?[[DJ_MAP_T.link,'?terrain=deokjeok&deokjeok=0&land=map']]:[])]){
     const link=document.createElement('a');link.href=query;link.textContent=title;links.append(link);
   }
   if(!travelState)$('stMungap').before(links);
 }
-const archipelagoGuidance={enabled:DJ_INTEGRATED,meok:DJ_MEOK,shore:DJ_SHORE,pottery:DJ_POT,cabin:DJ_INTEGRATED,music:DJ_MUSIC,landDeokjeok:false,landSoya:false,landMungap:false,bridgeNavigation:false,bridgeWalk:false,tidalWalk:false,mappedDowu:false,mappedSoya:false,mappedSoyaLinked:false,mappedMungap:false,mappedBridge:false};
+const archipelagoGuidance={enabled:DJ_INTEGRATED,meok:DJ_MEOK,shore:DJ_SHORE,pottery:DJ_POT,cabin:DJ_INTEGRATED,music:DJ_MUSIC,landDeokjeok:false,landSoya:false,landMungap:false,bridgeNavigation:false,bridgeWalk:false,tidalWalk:false,mappedDowu:false,mappedSoya:false,mappedSoyaLinked:false,mappedMungap:false,mappedBridge:false,seonmi:false};
 const undersea = underseaFeatures(import.meta.env, location.search, MUNGAP_ONLY ? '' : region?.id ?? '');
 if(undersea.depth||undersea.look)sailing.craftAvailable=true;
 const rollbook = new Rollbook({mungap:MUNGAP_ENABLED,sailing,undersea,archipelago:archipelagoGuidance},loop);
@@ -632,7 +646,7 @@ function armAudioGesture(): void {
 function applySettings(syncComp = false): void {
   const v = settings.value;
   if (syncComp) clock.comp = v.comp;
-  audio.setEnabled(v.sound);
+  audio.setEnabled(v.sound);if(!v.sound)stopSmAudio();
   armAudioGesture();
   const calm = effectiveCalm(v, osReduceMotion);
   sea.setCalm(calm);
@@ -862,7 +876,7 @@ function goPort(id: string): void {
     isCurrent: current,
     canDepart: () => recheck(),
     onStart: () => {
-      photo?.cancelPendingJournal();
+      interruptSm();photo?.cancelPendingJournal();
       input.releaseAll();
       neutralLeverIfNeeded();
       closeSheets();
@@ -988,7 +1002,7 @@ function resetPlay(): void {
   if (!play) return;
   clearNeighborReading();
   mungap?.forceClose();
-  meokPanel?.interrupt(); boatShore?.reset(); cabin?.close();cabinStopped=0;
+  meokPanel?.interrupt(); boatShore?.reset(); cabin?.close();cabinStopped=0;interruptSm();
   resetLoop(); ijak?.reset(); deokjeok?.reset(); soijak?.reset(); soya?.reset();
   leverNotice.reset();
   input.resetRun();
@@ -1706,8 +1720,8 @@ function wireUi(): void {
   armAudioGesture();
   document.addEventListener('visibilitychange', () => {
     audio.setHidden(document.hidden);
-    if (document.hidden) { meokPanel?.interrupt();boatShore?.reset();cabin?.tick(true);closeLoop(); voyage?.pause(); mapSheet?.ui.cancelPointer(); tideVillage?.silence(); ijak?.cancel(restBusy()); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel(); mungap?.discontinuity(); }
-    else { armAudioGesture(); void journal?.refreshDeokjeok(); }
+    if (document.hidden) { interruptSm();meokPanel?.interrupt();boatShore?.reset();cabin?.tick(true);closeLoop(); voyage?.pause(); mapSheet?.ui.cancelPointer(); tideVillage?.silence(); ijak?.cancel(restBusy()); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel(); mungap?.discontinuity(); }
+    else { armAudioGesture(); void journal?.refreshDeokjeok(); if(smButton&&journal){const epoch=smEpoch;void journal.loadSeonmi().then(r=>{if(epoch===smEpoch)smMemory=r.memory;}).catch(()=>{});} }
     if (document.hidden) input.releaseAll();
     syncRun();
     if (document.hidden && neighborReading()) {
@@ -1717,7 +1731,7 @@ function wireUi(): void {
     syncHelm();
   });
   canvas.addEventListener('webglcontextlost',()=>{
-    meokPanel?.interrupt();boatShore?.reset();cabin?.tick(true);closeLoop();photo?.close();ijak?.cancel();soijak?.cancel();tideVillage?.silence();
+    interruptSm();meokPanel?.interrupt();boatShore?.reset();cabin?.tick(true);closeLoop();photo?.close();ijak?.cancel();soijak?.cancel();tideVillage?.silence();
     input.releaseAll();neutralLeverIfNeeded();syncLocks();
   });
   canvas.addEventListener('webglcontextrestored',()=>{rig.snap();suppressArrival=true;syncLocks();syncButtons();});
@@ -1877,6 +1891,23 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
     const placed=tideVillage?.state().placed;
     look?.tick(p,rawDt,observeBlocked,{phase:phase?.phase??phaseAt(p.lv,rate(model,clock.t),barCrest??-2),calm:actors.calm,night:sea.U.uLight.value<.5,placed,wind:islandWeather(clock.hourOfDay(),clock.t)==='wind',chainPoint:chain?.activePoint});
     book?.tick(p,rawDt,observeBlocked,placed);
+    if(smButton){
+      const distance=seonmiDistance(p.boat);
+      const valid=archEligible&&normal&&!p.boat.grounded&&!p.boat.push&&!p.warnOn&&!p.missedOpen&&!p.transferring&&rawDt<=.25;
+      const gate=smGate.update(distance,valid&&distance<=10&&archSafeStopped(),rawDt);
+      smReady=gate.ready;smButton.hidden=!gate.near||!archEligible;smButton.disabled=!gate.ready;
+      smButton.textContent=!normal?SM_SCOPE_T.text02:gate.ready?SM_SCOPE_T.text03:SM_SCOPE_T.text04;
+      if(smMemory&&!smPending&&journal){
+        const trip=smTracker.update({distance,dt:rawDt,speed:p.boat.v,command:manual&&moved,valid},smMemory);
+        if(trip){
+          const jr=journal,expected=smMemory,epoch=smEpoch;smPending=true;
+          void jr.saveSeonmi(expected,{id:crypto.randomUUID(),...trip}).then(r=>{
+            if(epoch!==smEpoch)return;smMemory=r.memory;
+            if(r.ok&&r.changed&&trip.action==='arrive')toaster.show(SM_SCOPE_T.text05,4);
+          }).catch(()=>{}).finally(()=>{smPending=false;});
+        }
+      }
+    }
     suppressArrival=false;
     deokjeok?.tick(p,dt,moved,manual);
     mungap?.tick(rawDt>.25?rawDt:dt,moved,manual);
@@ -2001,9 +2032,19 @@ function advancePlayFrame(dt: number,rawDt=dt,draw=true): { t: number; lv: numbe
     return null;
   }
   if (discardMungapFrame) { discardMungapFrame = false; return null; }
+  // The storage read between the observation and stage must not advance tide or drift.
+  if(smTransition){voyage?.pause();audio.setSpeedboat(0,0);return null;}
   if(archOpen()){
+    if((seonmiScope?.isOpen||seonmiTheatre?.isOpen)&&(!play||play.warnOn||play.missedOpen||document.hidden||clock.skipping))interruptSm();
     voyage?.pause(); tideVillage?.silence();audio.setSpeedboat(0,0);
     cabin?.tick(document.hidden||!!play?.warnOn||!!play?.missedOpen);
+    if(seonmiScope?.isOpen&&play){
+      seonmiScope.update(rawDt);sea.setTide(play.lv,maxOver(model,clock.t));
+      sea.setTimeOfDay(seonmiScope.previewNight?0:clock.hourOfDay(),moonBrightness(clock.t));
+      seonmiLight?.update(sea.camera,sea.U.uLight.value,seonmiScope.phase,actors.calm,play.lv);
+      if(draw){coast?.update(sea.camera.position);sea.render(0,true);}
+      return null;
+    }
     const shorePose=boatShore?.cameraPose;
     if(shorePose&&play){
       applySoyaCamera(shorePose);
@@ -2067,6 +2108,7 @@ function frame(dt: number,rawDt=dt): void {
   soijak?.render(sea.camera, dt, clock.hourOfDay(), actors.calm, sea.U.uLight.value);
   if (soyaScene && soyaEcology) soyaScene.update(soyaEcology, clock.hourOfDay(), actors.calm, dt, journal?.soyaBook.season ?? 'summer');
   // 불빛은 화면 시간(simT, 실제 초)으로 깜빡인다. 바다 시간은 압축돼 있어 쓰지 않는다.
+  seonmiLight?.update(sea.camera,sea.U.uLight.value,simT,actors.calm,lv);
   lamp?.update(sea.camera, simT, sea.U.uLight.value, actors.calm, sea.renderer.domElement.height);
   if(underseaLook){
     underseaLook.update(lookState(),dt);
@@ -2338,6 +2380,7 @@ async function init(): Promise<void> {
   archipelagoGuidance.mappedSoyaLinked=realWalks.some(w=>w.soyaLinked);
   archipelagoGuidance.mappedMungap=realWalks.some(w=>w.site.id==='dj-map-mungap');
   archipelagoGuidance.mappedBridge=!!mapLink&&!!bridgeVisual;
+  archipelagoGuidance.seonmi=SM_ENABLED&&verified;
   rollbook.updateArchipelago(archipelagoGuidance);
   let soijakLayout: SoijakLayout | null=null;
   let soijakScene: SoijakScene | null=null;
@@ -2451,7 +2494,7 @@ async function init(): Promise<void> {
   barCrest = bar?.crest ?? null;
   mapSheet = new MapSheet(
     { canvas: $<HTMLCanvasElement>('mapCv'), now: $('mapNow'), legend: $('mapLegend'), spots: $('mapSpots'), note: $('mapNote') },
-    buildMapSpec(verifiedLookout&&harborPlaces?{...harborPlaces,viewpoints:harborPlaces.viewpoints?.map(sp=>sp.id==='soijak-lookout'?{...sp,x:verifiedLookout.x,z:verifiedLookout.z}:sp)}:harborPlaces, hf.meta.sandbars ?? [], hf.size, pierSites,DJ_INTEGRATED?[...archipelagoGuideSpots(DJ_MEOK,DJ_SHORE), ...(bridgeVisual?(mapLink?[{id:MAP_BRIDGE_ID,name:DJ_MAP_T.bridgeName,x:485,z:20,guide:DJ_MAP_T.bridgeGuide}]:[{id:'dj-training-bridge',name:TRAINING_BRIDGE_LABEL,x:TRAINING_BRIDGE_PASS.x,z:TRAINING_BRIDGE_PASS.z,guide:DJ_LAND_T.bridgeGuide}]):[]), ...realWalks.filter(w=>w.site.id==='dj-map-soya'&&w.site.access?.walkOpen).map(w=>({id:'dj-map-soya-game-access',name:DJ_MAP_T.soyaAccess,x:w.road[0].x,z:w.road[0].z,guide:w.soyaLinked?DJ_MAP_T.soyaAccessGuideLinked:DJ_MAP_T.soyaAccessGuide}))]:[]),
+    buildMapSpec(verifiedLookout&&harborPlaces?{...harborPlaces,viewpoints:harborPlaces.viewpoints?.map(sp=>sp.id==='soijak-lookout'?{...sp,x:verifiedLookout.x,z:verifiedLookout.z}:sp)}:harborPlaces, hf.meta.sandbars ?? [], hf.size, pierSites,DJ_INTEGRATED?[...archipelagoGuideSpots(DJ_MEOK,DJ_SHORE), ...(SM_ENABLED&&verified?[{id:'sm-observe',name:SM_SCOPE_T.text06,...SEONMI_SITE,guide:SM_SCOPE_T.text07}]:[]), ...(bridgeVisual?(mapLink?[{id:MAP_BRIDGE_ID,name:DJ_MAP_T.bridgeName,x:485,z:20,guide:DJ_MAP_T.bridgeGuide}]:[{id:'dj-training-bridge',name:TRAINING_BRIDGE_LABEL,x:TRAINING_BRIDGE_PASS.x,z:TRAINING_BRIDGE_PASS.z,guide:DJ_LAND_T.bridgeGuide}]):[]), ...realWalks.filter(w=>w.site.id==='dj-map-soya'&&w.site.access?.walkOpen).map(w=>({id:'dj-map-soya-game-access',name:DJ_MAP_T.soyaAccess,x:w.road[0].x,z:w.road[0].z,guide:w.soyaLinked?DJ_MAP_T.soyaAccessGuideLinked:DJ_MAP_T.soyaAccessGuide}))]:[]),
     hAt,
   );
   mapSheet.setPinRegion(terrainName);
@@ -3055,6 +3098,7 @@ async function init(): Promise<void> {
       soya = new SoyaController({
         layout: soyaLayout, ecology: soyaEcology ?? null, book: jr.soyaBook, ground: surfaceAt,
         playing: ()=>started,
+        mappedPractice:()=>!!play&&mappedSoyaPractice(realWalks,play,mapLink),
         blocked: ()=>!started || !!play?.warnOn || !!play?.missedOpen || clock.skipping || document.hidden ||
           !!photo?.isOpen || !!photo?.fullAsking || rollbook.isOpen || search.isOpen || !!deokjeok?.isOpen || !!mungap?.isOpen || !!document.querySelector('.sheet.open'),
         syncLocks: ()=>{syncLocks();syncButtons();},
@@ -3129,6 +3173,11 @@ async function init(): Promise<void> {
   if(DJ_INTEGRATED){
     const checked=archipelagoStart(djEntry,startPose,p=>minMungapHullDepth(p,level(model,clock.t),playH,worldLimit)>=.95,travelState?.pose);
     startPose=checked.pose;if(checked.introDenied)pendingNotice=DJ_ARCH_T.main07;
+    if(SM_ENABLED&&verified&&!travelState&&!DJ_MAP_LAND&&entryParams.getAll('entry').length===1&&entryParams.get('entry')==='seonmi'){
+      const water=level(model,clock.t),pose=SEONMI_START;
+      if(minMungapHullDepth(pose,water,playH,worldLimit)>=.95&&!pierBoatCollision(pierSites,pose)&&!harborHullBlocked(pose,pose,water,(x0,z0,x1,z1,lv)=>harbor.boatPathBlocked(x0,z0,x1,z1,lv)))startPose={...pose};
+      else pendingNotice=SM_SCOPE_T.text08;
+    }
     if(mapLand&&djEntry.kind==='free'&&!travelState){
       const site=realWalks.find(w=>w.site.id==='dj-map-dowu')?.site;
       if(site)for(const berth of site.berths.filter(b=>b.enabled)){
@@ -3170,6 +3219,30 @@ async function init(): Promise<void> {
           snapshot:()=>archSafeStopped()?{surface:surfaceAt,water:play!.lv,gameMinute:minute(),phase:tidePhase(play!.rt,level(model,clock.t-1/60)+level(model,clock.t+1/60)-2*play!.lv),terrainRev,modelRef:modelFingerprint()}:null,
           onLock:archSync,persistent:()=>jr.ijakPersistent,liveCamera:true});
       }catch(e){console.warn(DJ_ARCH_T.main11,e);}
+    }
+    if(SM_ENABLED&&verified){
+      try{
+        const [{SeonmiLight},{SeonmiScope},{SeonmiPanel}]=await Promise.all([import('./render/seonmi-light'),import('./ui/seonmi-scope'),import('./ui/seonmi-panel')]);
+        smMemory=(await jr.loadSeonmi()).memory;
+        seonmiLight=new SeonmiLight(surfaceAt);sea.scene.add(seonmiLight.group);
+        smPerformance=new Audio(import.meta.env.BASE_URL+'audio/seonmi/performance.mp3');smPerformance.preload='none';smPerformance.volume=.5;
+        smUnfold=new Audio(import.meta.env.BASE_URL+'audio/seonmi/unfold.mp3');smUnfold.preload='none';smUnfold.volume=.35;
+        const canOpen=()=>smReady&&!!play&&seonmiDistance(play.boat)<=10&&archSafeStopped();
+        seonmiTheatre=new SeonmiPanel({journal:jr,canOpen,onChange:archSync,
+          onClose:()=>{stopSmAudio();const epoch=smEpoch;void jr.loadSeonmi().then(r=>{if(epoch===smEpoch){smMemory=r.memory;smTracker.prepare(r.memory);}}).catch(()=>{});},
+          reducedMotion:()=>actors.calm,muted:()=>!settings.value.sound||document.hidden,
+          playPerformance:(offsetMs:number)=>{if(!smPerformance||!settings.value.sound||document.hidden)return;smPerformance.currentTime=Math.max(0,offsetMs/1000);void smPerformance.play().catch(()=>{});},
+          stopPerformance:stopSmAudio,
+          playUnfold:()=>{if(!smUnfold||!settings.value.sound||document.hidden)return;smUnfold.currentTime=0;void smUnfold.play().catch(()=>{});}});
+        seonmiScope=new SeonmiScope({camera:sea.camera,ground:surfaceAt,target:seonmiLight.target,
+          eye:()=>new Vector3(play!.boat.x,play!.lv+3,play!.boat.z),water:()=>play!.lv,now:()=>simT,canOpen,lock:archSync,
+          restore:()=>{sea.setTimeOfDay(clock.hourOfDay(),moonBrightness(clock.t));rig.snap();},
+          stage:()=>{if(canOpen()&&seonmiTheatre){smTransition=true;void seonmiTheatre.open().finally(()=>{smTransition=false;discardMungapFrame=true;});}},
+          observe:async()=>{const r=await jr.loadSeonmi();const result=await jr.saveSeonmi(r.memory,{id:crypto.randomUUID(),action:'observe'});smMemory=result.memory;return result.ok;},
+          reducedMotion:()=>actors.calm});
+        smButton=document.createElement('button');smButton.id='smObserve';smButton.type='button';smButton.className='btn';smButton.hidden=true;smButton.disabled=true;
+        smButton.textContent=SM_SCOPE_T.text03;smButton.addEventListener('click',()=>{if(canOpen()&&play){play.boat.v=0;seonmiScope?.open();}});$('acts').prepend(smButton);
+      }catch(e){seonmiLight?.dispose();seonmiLight=undefined;seonmiScope?.dispose();seonmiScope=undefined;seonmiTheatre?.dispose();seonmiTheatre=undefined;smButton?.remove();smButton=undefined;console.warn(SM_SCOPE_T.text09,e);}
     }
     if(!verified)pendingNotice=DJ_ARCH_T.main12;
   }

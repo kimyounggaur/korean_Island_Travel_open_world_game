@@ -2,7 +2,7 @@ import { SOYA_LAND_T as T } from '../ui/texts';
 import { CampEditor, CAMP_DEFAULT, CAMP_NAMES, CAMP_FLOOR_SIZES, type CampGround, type CampId, type CampCheck } from './life';
 import type { CampMemory } from './book';
 import './life.css';
-type Options={initial:CampMemory;ground:CampGround;apply:(memory:CampMemory)=>Promise<boolean>;close:()=>void};
+type Options={rehearsal?:boolean;initial:CampMemory;ground:CampGround;apply:(memory:CampMemory)=>Promise<boolean>;close:()=>void};
 const make=<T extends keyof HTMLElementTagNameMap>(tag:T,cls='',text=''):HTMLElementTagNameMap[T]=>{const e=document.createElement(tag);e.className=cls;e.textContent=text;return e;};
 const svg=(name:string,attrs:Record<string,string|number>)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',name);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,String(v));return e;};
 export function createCampPanel(o:Options):HTMLElement{
@@ -25,20 +25,56 @@ export function createCampPanel(o:Options):HTMLElement{
   controls.append(add,remove,...moves,...turns);
   const common=make('div','sy-life-options');
   const defaults=button(T.campDefaults,()=>attempt(edit.defaults())),undo=button(T.campUndo,()=>{if(edit.undo()){status.textContent=T.campPrevious;render();}});
-  const cancel=button(T.campCancel,o.close),save=button(T.campSave,async()=>{
+  const cancel=button(T.campCancel,o.close),save=button(o.rehearsal?T.mappedCampDone:T.campSave,async()=>{
+    if(o.rehearsal){o.close();return;}
     const candidate=edit.confirm();if(!candidate)return;busy=true;render();status.textContent=T.campSaving;
     try{if(await o.apply(candidate)){o.close();return;}status.textContent=T.campSaveConflict;}
     catch{status.textContent=T.campSaveError;}finally{busy=false;render();}
   });
   common.append(defaults,undo,cancel,save);
-  root.append(make('h3','',T.campHeading),make('p','sy-muted',T.campInstruction),preview,chooser,details,controls,common,status);
+  root.append(make('h3','',o.rehearsal?T.mappedCampHeading:T.campHeading),make('p','sy-muted',o.rehearsal?T.mappedCampInstruction:T.campInstruction),preview,chooser,details,controls,common,status);
+  // Pointer motion selects and moves a draft item; only pointer-up mutates the
+  // editor transaction. Accessible directional controls remain available.
+  let drag:{id:number;item:CampId;x:number;y:number}|null=null;
+  const toLocal=(e:PointerEvent)=>{
+    const own=preview as SVGSVGElement,m=own.getScreenCTM();
+    return m?new DOMPoint(e.clientX,e.clientY).matrixTransform(m.inverse()):null;
+  };
+  const endDrag=(e:PointerEvent,commit:boolean)=>{
+    if(!drag||drag.id!==e.pointerId)return;
+    const start=drag;drag=null;const p=toLocal(e);
+    if(preview.hasPointerCapture(e.pointerId))preview.releasePointerCapture(e.pointerId);
+    if(commit&&!busy&&p){
+      const dx=Math.round((p.x-start.x)*4),dy=Math.round((p.y-start.y)*4);
+      if(dx||dy){attempt(edit.move(start.item,dx,dy));return;}
+    }
+    render();
+  };
+  preview.addEventListener('pointerdown',event=>{
+    const e=event as PointerEvent;if(busy||drag||e.button!==0||!e.isPrimary)return;
+    const group=e.target instanceof Element?e.target.closest('[data-camp-id]'):null;
+    const id=group?.getAttribute('data-camp-id') as CampId|null,p=toLocal(e);
+    if(!id||!p||!edit.items.some(i=>i.id===id&&i.kind==='floor'))return;
+    e.preventDefault();selected=id;drag={id:e.pointerId,item:id,x:p.x,y:p.y};
+    preview.setPointerCapture(e.pointerId);render();
+  });
+  preview.addEventListener('pointermove',event=>{
+    const e=event as PointerEvent;if(busy||!drag||drag.id!==e.pointerId)return;
+    const p=toLocal(e),item=edit.items.find(i=>i.id===drag!.item);
+    if(!p||item?.kind!=='floor')return;
+    const g=preview.querySelector(`[data-camp-id="${drag.item}"]`);
+    if(g)g.setAttribute('transform',`translate(${(item.u4+Math.round((p.x-drag.x)*4))/4} ${(item.v4+Math.round((p.y-drag.y)*4))/4}) rotate(${item.turn*15})`);
+  });
+  preview.addEventListener('pointerup',e=>endDrag(e as PointerEvent,true));
+  preview.addEventListener('pointercancel',e=>endDrag(e as PointerEvent,false));
+  preview.addEventListener('lostpointercapture',e=>endDrag(e as PointerEvent,false));
   if(edit.items.length!==o.initial.items.length)status.textContent=T.campInventory;
   function render(){
     preview.replaceChildren(svg('circle',{cx:0,cy:0,r:4,fill:'#dce6c7',stroke:'#526e5e','stroke-width':'.06'}),svg('rect',{x:-4,y:-.8,width:8,height:1.6,fill:'#f9e6b8','fill-opacity':'.85'}),svg('path',{d:'M -4 0 H 4',stroke:'#9b8757','stroke-width':'.05','stroke-dasharray':'.25 .16'}));
     for (const p of edit.items){
       if(p.kind!=='floor')continue;
       const [w,d]=CAMP_FLOOR_SIZES[p.id],color={tent:'#75956c',chair:'#6daba9',mat:'#d8a765',table:'#a07858'}[p.id];
-      const g=svg('g',{transform:`translate(${p.u4/4} ${p.v4/4}) rotate(${p.turn*15})`});
+      const g=svg('g',{'data-camp-id':p.id,transform:`translate(${p.u4/4} ${p.v4/4}) rotate(${p.turn*15})`});
       g.append(svg('rect',{x:-w/2,y:-d/2,width:w,height:d,rx:'.10',fill:color,stroke:p.id===selected?'#173f43':'#fff5da','stroke-width':p.id===selected?'.13':'.05'}));
       const label=svg('text',{'text-anchor':'middle',x:0,y:0,'dominant-baseline':'middle','font-size':'.32',fill:'#152f30'});label.textContent=CAMP_NAMES[p.id];g.append(label);preview.append(g);
     }

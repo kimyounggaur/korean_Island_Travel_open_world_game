@@ -6,6 +6,7 @@ import type { PhotoRecord } from '../journal/store';
 import * as THREE from 'three';
 import { BoatDecoration, decorationPose } from '../render/boat-decoration';
 import { DEFAULT_FLAG } from './flag';
+import { blankCard,emptySoijak } from '../soijak/memory';
 
 describe('D6 cosmetic contract Q31–36',()=>{
   it('validates appearance independently and preserves other choices',()=>{
@@ -110,6 +111,21 @@ describe('D11 read-only linking contracts Q61–66',()=>{
     expect(resolveCabinLink(ref,saved,0).status).toBe('ready');
     expect(resolveCabinLink({...ref,revision:2},saved,0).status).toBe('changed');
     expect(saved).toEqual(copy);
+  });
+  it('resolves native Soijak card faces and owner photo without copying card data, checks stale and missing revisions',()=>{
+    const card=blankCard('s1');card.revision=3;card.cover='B';
+    card.B.source={kind:'slot',vp:'soijak-lookout',slot:'high'};
+    const original={...photo('p1',1,'high'),vp:'soijak-lookout'},next={...original,id:'p2',seq:2};
+    const saved={photos:[original,next],ijak:defaultIjak(),soijak:{...emptySoijak(),cards:[card]}};
+    const ref={kind:'soijak',cardId:card.id,revision:3,face:'cover',generation:0,angle:0} as const;
+    expect(availableCabinLinks(saved,0).filter(c=>c.ref.kind==='soijak')).toHaveLength(3);
+    expect(resolveCabinLink(ref,saved,0)).toMatchObject({status:'ready',postcard:{card,face:'B',photo:next}});
+    expect(resolveCabinLink({...ref,revision:2},saved,0).status).toBe('changed');
+    expect(resolveCabinLink({...ref,generation:1},saved,0).status).toBe('missing');
+    expect(resolveCabinLink(ref,{...saved,soijak:emptySoijak()},0).status).toBe('missing');
+    expect(resolveCabinLink(ref,{...saved,soijak:{schema:999}},0).status).toBe('unsupported');
+    expect(resolveCabinLink(ref,{...saved,photos:[]},0)).toMatchObject({status:'ready',postcard:{face:'B',photo:undefined}});
+    expect(saved.soijak.cards[0]).toEqual(card);
   });
   it('keeps optional owner sources unavailable until valid adapters are supplied (8 combinations)',()=>{
     const s={kind:'soijak',cardId:'s1',revision:1,face:'cover',generation:0,angle:0} as const;

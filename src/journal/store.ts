@@ -25,6 +25,8 @@ import { invalidCabinLinks } from '../deokjeok/links';
 import { ARCHIPELAGO_MEMORY_KEY, ARCHIPELAGO_CHANNEL, applyArchipelago, decodeArchipelago, equal as archEqual,
   reconcileMungap, selectExisting, type ArchipelagoRead, type ArchipelagoMemory, type ArchipelagoOperation, type ArchipelagoResult } from '../archipelago/memory';
 import { reconcileReferences } from '../archipelago/references';
+import { SEONMI_MEMORY_KEY, decodeSeonmi, applySeonmi, type SeonmiRead, type SeonmiStamp, type SeonmiOperation, type SeonmiResult } from '../seonmi/model';
+import { sourceChoices } from '../seonmi/links';
 
 export type PhotoSlot = 'low' | 'high' | 'free';
 
@@ -85,6 +87,8 @@ export interface JournalStore {
   writePhotoAtomic(input: PhotoWriteInput, plan: PhotoPlan, tag: string): Promise<StorePhotoResult>;
   loadSoya(): Promise<DecodedSoya>;
   saveSoya(expected: SoyaMemory, mutation: SoyaMutation): Promise<StoreSoyaResult>;
+  loadSeonmi(): Promise<SeonmiRead>;
+  saveSeonmi(expected:SeonmiStamp,operation:SeonmiOperation):Promise<SeonmiResult>;
   loadArchipelago(): Promise<ArchipelagoRead>;
   saveArchipelago(expected:ArchipelagoMemory,operation:ArchipelagoOperation):Promise<ArchipelagoResult>;
   clear(): Promise<IjakMemory>;
@@ -124,7 +128,7 @@ export interface StoreSoijakResult { ok: boolean; memory: SoijakMemory; writable
 export interface StoreSoyaResult extends SoyaChangeResult { writable: boolean }
 export interface StoreIjakResult { ok: boolean; memory: IjakMemory; writable: boolean }
 export interface StoreDeokjeokResult { ok:boolean; memory:DeokjeokMemory; writable:boolean; changed?:boolean; reason?:DeokjeokReason }
-function updateDeokjeokRecord(raw:unknown, ijak:unknown, photos:PhotoRecord[], expected:DeokjeokMemory, action:DeokjeokAction):StoreDeokjeokResult {
+function updateDeokjeokRecord(raw:unknown, ijak:unknown, soijak:unknown, photos:PhotoRecord[], expected:DeokjeokMemory, action:DeokjeokAction):StoreDeokjeokResult {
   const common=decodeIjak(ijak),generation=common.memory.generation;
   const decoded=decodeDeokjeok(raw,generation),memory=decoded.memory,writable=decoded.writable && common.writable;
   if(!writable)return {ok:false,memory,writable,reason:'readonly'};
@@ -133,7 +137,7 @@ function updateDeokjeokRecord(raw:unknown, ijak:unknown, photos:PhotoRecord[], e
   // The source owner must validate new references, in the same transaction.
   // Existing lost sources remain removable instead of preventing unrelated changes.
   if(action.type==='cabin'){
-    const invalid=invalidCabinLinks(result.memory.cabin,{photos,ijak},generation);
+    const invalid=invalidCabinLinks(result.memory.cabin,{photos,ijak,soijak},generation);
     if(invalid.some(key=>!sameDeokjeokValue(result.memory.cabin[key as keyof typeof memory.cabin], memory.cabin[key as keyof typeof memory.cabin])))return {ok:false,memory,writable,reason:'missing'};
   }
   // No Seungbong owner records in this baseline: never synthesize a new stitch.
@@ -416,6 +420,7 @@ export class MemoryStore implements JournalStore {
   private soijak: unknown;
   private soya: unknown;
   private archipelago: unknown;
+  private seonmi: unknown;
 
   async load(): Promise<Saved> {
     return structuredClone({
@@ -470,7 +475,7 @@ export class MemoryStore implements JournalStore {
     return { ok: true, memory: next, writable };
   }
   async saveDeokjeok(expected:DeokjeokMemory,action:DeokjeokAction):Promise<StoreDeokjeokResult>{
-    const result=updateDeokjeokRecord(this.deokjeok,this.ijak,[...this.photos.values()],expected,action);
+    const result=updateDeokjeokRecord(this.deokjeok,this.ijak,this.soijak,[...this.photos.values()],expected,action);
     if(result.ok&&result.changed){
       const a=this.archipelago===undefined?undefined:legacyArchipelagoChange(this.archipelago,this.archipelagoRead(false),'deokjeok',result.memory);
       if(a)this.archipelago=a;
@@ -529,6 +534,16 @@ export class MemoryStore implements JournalStore {
     }
     return { ...change, writable: decoded.writable };
   }
+  private seonmiRead():SeonmiRead{
+    const shared=decodeIjak(this.ijak),read=decodeSeonmi(this.seonmi,shared.memory.generation,false);
+    return {...read,writable:read.writable&&shared.writable,sources:sourceChoices(this.ijak,this.soijak,this.soya,this.mungap,[...this.photos.values()])};
+  }
+  async loadSeonmi():Promise<SeonmiRead>{return this.seonmiRead();}
+  async saveSeonmi(expected:SeonmiStamp,operation:SeonmiOperation):Promise<SeonmiResult>{
+    const result=applySeonmi(this.seonmiRead(),expected,operation);
+    if(result.ok&&result.changed)this.seonmi=structuredClone(result.memory);
+    return result;
+  }
   private archipelagoRead(project=true):ArchipelagoRead{return readArchipelago(this.archipelago,this.ijak,this.deokjeok,this.soya,this.mungap,false,project)}
   async loadArchipelago():Promise<ArchipelagoRead>{return this.archipelagoRead()}
   async saveArchipelago(expected:ArchipelagoMemory,operation:ArchipelagoOperation):Promise<ArchipelagoResult>{
@@ -546,6 +561,7 @@ export class MemoryStore implements JournalStore {
     const next = nextDeletion(this.ijak, this.village, this.seamanship);
     this.deokjeok=undefined;
     this.archipelago=undefined;
+    this.seonmi=undefined;
     this.soya = undefined;
     this.stamps.clear();
     this.photos.clear();
@@ -754,11 +770,12 @@ class IdbStore implements JournalStore {
   async saveDeokjeok(expected:DeokjeokMemory,action:DeokjeokAction):Promise<StoreDeokjeokResult>{
     const tx=this.db.transaction([S_META,S_PHOTOS],'readwrite'),done=txDone(tx),meta=tx.objectStore(S_META);
     try {
-      const [raw,ijak,photos]=await Promise.all([
+      const [raw,ijak,soijak,photos]=await Promise.all([
         asPromise(meta.get(DEOKJEOK_MEMORY_KEY)),asPromise(meta.get(IJAK_MEMORY_KEY)),
+        action.type==='cabin'?asPromise(meta.get(SOIJAK_MEMORY_KEY)):Promise.resolve(undefined),
         action.type==='cabin'?asPromise(tx.objectStore(S_PHOTOS).getAll() as IDBRequest<PhotoRecord[]>):Promise.resolve([] as PhotoRecord[]),
       ]);
-      const result=updateDeokjeokRecord(raw,ijak,photos,expected,action);
+      const result=updateDeokjeokRecord(raw,ijak,soijak,photos,expected,action);
       let arch:ArchipelagoMemory|undefined;
       if(result.ok&&result.changed){
         const a=await asPromise(meta.get(ARCHIPELAGO_MEMORY_KEY));
@@ -898,6 +915,26 @@ class IdbStore implements JournalStore {
       await done.catch(()=>{});
       throw e;
     }
+  }
+  private async readSeonmiMeta(meta:IDBObjectStore,photoStore:IDBObjectStore):Promise<SeonmiRead>{
+    const [raw,ijak,soijak,soya,mungap,photos]=await Promise.all([asPromise(meta.get(SEONMI_MEMORY_KEY)),asPromise(meta.get(IJAK_MEMORY_KEY)),
+      asPromise(meta.get(SOIJAK_MEMORY_KEY)),asPromise(meta.get(SOYA_MEMORY_KEY)),asPromise(meta.get(MUNGAP_MEMORY_KEY)),asPromise(photoStore.getAll() as IDBRequest<PhotoRecord[]>)]);
+    const shared=decodeIjak(ijak),read=decodeSeonmi(raw,shared.memory.generation,true);
+    return {...read,writable:read.writable&&shared.writable,sources:sourceChoices(ijak,soijak,soya,mungap,photos)};
+  }
+  async loadSeonmi():Promise<SeonmiRead>{
+    const tx=this.db.transaction([S_META,S_PHOTOS],'readonly'),done=txDone(tx);
+    try{const current=await this.readSeonmiMeta(tx.objectStore(S_META),tx.objectStore(S_PHOTOS));await done;return current;}
+    catch(e){await done.catch(()=>{});throw e;}
+  }
+  async saveSeonmi(expected:SeonmiStamp,operation:SeonmiOperation):Promise<SeonmiResult>{
+    const tx=this.db.transaction([S_META,S_PHOTOS],'readwrite'),done=txDone(tx),meta=tx.objectStore(S_META);
+    try{
+      const current=await this.readSeonmiMeta(meta,tx.objectStore(S_PHOTOS)),result=applySeonmi(current,expected,operation);
+      if(result.ok&&result.changed)meta.put(result.memory);
+      await done;
+      return result;
+    }catch(e){try{tx.abort();}catch{/* already complete */}await done.catch(()=>{});throw e;}
   }
   async loadArchipelago():Promise<ArchipelagoRead>{
     const tx=this.db.transaction(S_META,'readonly'),done=txDone(tx);

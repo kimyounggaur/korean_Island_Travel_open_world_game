@@ -499,6 +499,7 @@ export interface ArchipelagoRollbookOptions {
   readonly mappedSoyaLinked?: boolean;
   readonly mappedMungap?: boolean;
   readonly mappedBridge?: boolean;
+  readonly seonmi?: boolean;
 }
 
 /** 개인 항해 자료를 읽지 않는, 게임 원리·조작만 담은 일곱 장. 삽화는 기존 참고 그림을 재사용한다. */
@@ -618,6 +619,17 @@ export function archipelagoRollbookSections(flags: ArchipelagoRollbookOptions): 
         alt: '다른 섬의 바닷길 원리 참고 그림',
       }],
     },
+    ...(flags.seonmi?[{
+      id:'seonmi-theater',title:'선미도 · 별과 그림자극',
+      summary:'선상 관측·망원경·종이 인형·열두 박·별 그림·두리의 선물을 살펴보는 창작 체험입니다.',
+      cards:[
+        {id:'seonmi-stop',title:'배에서 선미도 바라보기',caption:'기존 선상 관측 참고 삽화',image:'dj-observe.webp' as const,alt:'바다에 떠서 섬의 풍경을 살펴보는 관측 예시',body:'해도의 선미도 선상 관측 자리에서 일반 탐사선을 안전한 수심에 중립으로 완전히 멈춰요. [선미도 · 배에서 보기]로 능선 위 등대를 관찰해요. 밤 견본은 현재 항해 시간이나 발견 기록을 바꾸지 않아요. 섬에는 내리지 않습니다.'},
+        {id:'seonmi-shadow',title:'모카를 크게, 작게',caption:'기존 선실 참고 삽화',image:'dj-cabin.webp' as const,alt:'선실 활동의 참고 그림',body:'나루의 상자를 열고 종이 인형 모카와 등불 사이의 거리를 조정해 그림자극을 꾸며요. 그림자의 위치와 크기를 확인하면서 편집합니다.'},
+        {id:'seonmi-bars',title:'세 마디로 연극 만들기',caption:'기존 음악 활동 참고 삽화',image:'ijak-music.webp' as const,alt:'소리와 박을 살펴보는 참고 그림',body:'네 박씩 세 마디, 모두 열두 박에 배와 모카, 별이 나타날 순간을 배치하고 재생해요. 작품을 보관하거나 새 작품을 만들 수 있어요. 오르골을 소재로 한 창작 공연 소리를 들으며, 무음에서도 진행을 따라갈 수 있습니다.'},
+        {id:'seonmi-return',title:'두리가 다녀갔어요',caption:'기존 귀항 참고 삽화',image:'dj-return.webp' as const,alt:'항구로 돌아가는 작은 배의 참고 그림',body:'작품을 보관한 뒤 실제로 출항하고 선상 관측 자리에 돌아와요. 돌아온 상자에서 두리의 답례를 확인해요. 새로 고침이나 해도 선택은 항해가 아닙니다.'},
+        {id:'seonmi-sky',title:'천장에 별을 달아요',caption:'기존 관측 참고 삽화',image:'island-observatory.webp' as const,alt:'풍경을 관측하는 참고 그림',body:'별 그림에서 점을 잇고 완성한 별 그림을 선실 천장에 배치해 보세요. 게임용 별자리 개념 설명이며 실제 항해 방향을 안내하지 않습니다.'},
+      ],
+    }]:[]),
   ];
 }
 
