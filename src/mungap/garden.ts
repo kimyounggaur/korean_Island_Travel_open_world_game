@@ -1,3 +1,4 @@
+import { MUNGAP_LIFE_T as LIFE_T } from '../data/mungap-life-copy';
 /**
  * MG-9: 게임 안 개인 정원 배치를 검증하는 독립 편집 모델.
  * 위치는 전부 게임 좌표이며, 지형·장식·통행 검증이 성공한 경우에만
@@ -32,6 +33,10 @@ type PlacementBase = {
   /** 실제 충돌 외곽이 예약 영역보다 좁으면 한 변의 여유를 cm로 기록. */
   insetCm?: number;
   color?: string;
+  /** 사용자 소유 도안은 배치/보관 모두 같은 ID로 보존한다. */
+  variant?: string;
+  revision?: number;
+  stored?: true;
 };
 export type GardenGridPlacement = PlacementBase & {
   mode: 'grid'; c: number; r: number; w: number; d: number;
@@ -347,4 +352,78 @@ export class GardenEditHistory {
     this.redoStates = [];
     return this.snapshot();
   }
+}
+
+/** 게임용 정원 도안 목록: 크기와 접점은 편집기의 기본값이며 실제 지형에서 검증한다. */
+export type GardenCategory = 'fence'|'floor'|'rest'|'light'|'decor'|'nature'|'tool'|'pottery';
+export const GARDEN_CATEGORIES:Record<GardenCategory,string>={fence:LIFE_T.copy001,floor:LIFE_T.copy002,rest:LIFE_T.copy003,light:LIFE_T.copy004,decor:LIFE_T.copy005,nature:LIFE_T.copy006,tool:LIFE_T.copy007,pottery:LIFE_T.copy008};
+export interface GardenCatalogItem {
+  kind:string;label:string;category:GardenCategory;w:number;d:number;mark:string;
+  variants:readonly {id:string;label:string}[];small?:boolean;surface?:'ground'|'table';
+}
+const wood=[{id:'wood',label:LIFE_T.copy009},{id:'white',label:LIFE_T.copy010},{id:'stone',label:LIFE_T.copy011}] as const;
+const clay=[{id:'earth',label:LIFE_T.copy012},{id:'honey',label:LIFE_T.copy013},{id:'teal',label:LIFE_T.copy014},{id:'milk',label:LIFE_T.copy015}] as const;
+export const GARDEN_CATALOG:readonly GardenCatalogItem[]=[
+ {kind:'fence',label:LIFE_T.copy016,category:'fence',w:2,d:1,mark:'▥',variants:wood},
+ {kind:'floor',label:LIFE_T.copy002,category:'floor',w:2,d:2,mark:'▦',variants:[{id:'grass',label:LIFE_T.copy017},{id:'gravel',label:LIFE_T.copy018},{id:'stone',label:LIFE_T.copy019},{id:'wood',label:LIFE_T.copy020}]},
+ {kind:'bench',label:LIFE_T.copy021,category:'rest',w:4,d:2,mark:'━',variants:wood},
+ {kind:'rocker',label:LIFE_T.copy022,category:'rest',w:2,d:2,mark:'▱',variants:wood},
+ {kind:'hammock',label:LIFE_T.copy023,category:'rest',w:4,d:2,mark:'⌣',variants:wood},
+ {kind:'table',label:LIFE_T.copy024,category:'rest',w:3,d:3,mark:'▣',variants:wood},
+ {kind:'lantern',label:LIFE_T.copy025,category:'light',w:1,d:1,mark:'✧',variants:clay,small:true},
+ {kind:'stringlight',label:LIFE_T.copy026,category:'light',w:3,d:1,mark:'⋰',variants:wood},
+ {kind:'windmill',label:LIFE_T.copy027,category:'decor',w:1,d:1,mark:'✺',variants:wood,small:true},
+ {kind:'birdhouse',label:LIFE_T.copy028,category:'decor',w:1,d:1,mark:'⌂',variants:wood,small:true},
+ {kind:'mailbox',label:LIFE_T.copy029,category:'decor',w:1,d:1,mark:'▤',variants:wood,small:true},
+ {kind:'cart',label:LIFE_T.copy030,category:'decor',w:2,d:1,mark:'▰',variants:wood},
+ {kind:'flowerbed',label:LIFE_T.copy031,category:'nature',w:4,d:2,mark:'❀',variants:[{id:'pink',label:LIFE_T.copy032},{id:'white',label:LIFE_T.copy033},{id:'mixed',label:LIFE_T.copy034}]},
+ {kind:'flower-tree',label:LIFE_T.copy035,category:'nature',w:2,d:2,mark:'✿',variants:wood},
+ {kind:'shrub',label:LIFE_T.copy036,category:'nature',w:1,d:1,mark:'♣',variants:wood,small:true},
+ {kind:'rock',label:LIFE_T.copy037,category:'nature',w:1,d:1,mark:'◆',variants:wood,small:true},
+ {kind:'pond',label:LIFE_T.copy038,category:'nature',w:3,d:2,mark:'≈',variants:wood},
+ {kind:'shovel',label:LIFE_T.copy039,category:'tool',w:1,d:1,mark:'♠',variants:wood,small:true},
+ {kind:'rake',label:LIFE_T.copy040,category:'tool',w:1,d:1,mark:'≋',variants:wood,small:true},
+ {kind:'wateringcan',label:LIFE_T.copy041,category:'tool',w:1,d:1,mark:'◒',variants:clay,small:true},
+ {kind:'wheelbarrow',label:LIFE_T.copy042,category:'tool',w:2,d:1,mark:'▱',variants:wood},
+ {kind:'pot',label:LIFE_T.copy043,category:'pottery',w:1,d:1,mark:'❀',variants:clay,small:true,surface:'table'},
+ {kind:'vase',label:LIFE_T.copy044,category:'pottery',w:1,d:1,mark:'♧',variants:clay,small:true,surface:'table'},
+ {kind:'onggi',label:LIFE_T.copy045,category:'pottery',w:1,d:1,mark:'◕',variants:clay,small:true},
+ {kind:'plate',label:LIFE_T.copy046,category:'pottery',w:1,d:1,mark:'◉',variants:clay,small:true,surface:'table'},
+ {kind:'chime',label:LIFE_T.copy047,category:'pottery',w:1,d:1,mark:'♢',variants:clay,small:true},
+];
+export const catalogGardenItem = (kind:string):GardenCatalogItem|undefined=>GARDEN_CATALOG.find(a=>a.kind===kind);
+export type SavedGardenItem = GardenPlacement & {variant:string;revision:number};
+export function isSavedGardenItem(value:unknown):value is SavedGardenItem {
+  if(!value||typeof value!=='object')return false;
+  const p=value as SavedGardenItem,catalog=catalogGardenItem(p.kind);
+  if(typeof p.id!=='string'||!/^[-a-z0-9:]{1,100}$/i.test(p.id)||!catalog||!catalog.variants.some(v=>v.id===p.variant)||
+    !Number.isSafeInteger(p.revision)||p.revision<1||p.revision>=Number.MAX_SAFE_INTEGER||
+    (p.stored!==undefined&&p.stored!==true)||(p.color!==undefined&&(typeof p.color!=='string'||p.color.length>32)))return false;
+  if(p.rotation===undefined||p.insetCm!==undefined&&typeof p.insetCm!=='number')return false;
+  if(p.surface==='table'&&!catalog.surface||p.surface==='wall'||p.surface==='hook')return false;
+  if(p.mode==='grid'&&!((p.w===catalog.w&&p.d===catalog.d)||(p.w===catalog.d&&p.d===catalog.w)))return false;
+  if(p.mode==='free'&&(!catalog.small||p.widthCm!==catalog.w*50||p.depthCm!==catalog.d*50))return false;
+  return !!gardenFootprint(p,false)&&!!gardenFootprint(p,true);
+}
+export function activeGardenItems(memory:{placements:readonly unknown[]}):SavedGardenItem[]{
+ return memory.placements.filter(isSavedGardenItem).filter(p=>!p.stored);
+}
+export function storedGardenItems(memory:{placements:readonly unknown[]}):SavedGardenItem[]{
+ return memory.placements.filter(isSavedGardenItem).filter(p=>p.stored);
+}
+/** Pure persisted shape check only; the editor must additionally call validateGarden with loaded terrain. */
+export function validateSavedGarden(items:readonly SavedGardenItem[]):boolean {
+ if(items.length>G.maxActivePlacements||!items.every(isSavedGardenItem)||new Set(items.map(p=>p.id)).size!==items.length)return false;
+ const active=items.filter(p=>!p.stored);
+ return validateGarden(active,{ground:()=>6,waterGround:()=>6,highWater:4.03}).ok;
+}
+
+/** Current player-center test, matching the editor's obstacle-radius check. Does not block floors or table-top items. */
+export function gardenBlocksPoint(memory:{placements:readonly unknown[]},x:number,z:number,radius=G.personRadius):boolean{
+ if(!finite(x)||!finite(z)||!finite(radius)||radius<0)return true;
+ if(x<G.minX-radius||x>G.maxX+radius||z<G.minZ-radius||z>G.maxZ+radius)return false;
+ return activeGardenItems(memory).filter(p=>isGround(p)&&!isFloor(p)).some(p=>{
+   const box=gardenFootprint(p);
+   return !!box&&distanceToRect({x,z},box)<radius-EPS;
+ });
 }

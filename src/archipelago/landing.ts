@@ -6,7 +6,7 @@ import { isNoLanding, distToSegment, type Places } from '../world/places';
 import { PIER, pierLocal, pierPoint, type PierSite, type HeightAt, type XZ, type HarborPathBlocked } from '../world/pier-plan';
 import { sweptBoat } from '../play/berthing';
 import { MUNGAP_POINTS, MUNGAP_TEST_PIER } from '../mungap/layout';
-import { inspectMungapRoutes, type MungapRoute, type MungapRouteNode } from '../mungap/routes';
+import { inspectMungapRoutes, reachableMungapRoutes, MUNGAP_ROUTES, type MungapRoute, type MungapRouteNode } from '../mungap/routes';
 import { deokjeokBlocked, type DeokjeokLayout } from '../deokjeok/layout';
 import type { WalkGate } from '../play/session';
 
@@ -58,11 +58,38 @@ export function deokjeokTrainingWalkable(layout:DeokjeokLayout,site:PierSite,x:n
       Object.values(layout.zones).some(p=>p&&Math.hypot(x-p.x,z-p.z)<=Math.max(.3,p.radius-PIER.PERSON_R))));
 }
 export interface MungapTrainingLayout {readonly nodes:ReadonlySet<MungapRouteNode>;readonly routes:readonly MungapRoute[];
-  readonly reports:ReturnType<typeof inspectMungapRoutes>; readonly pierId:string}
-const GAME_PATH_LIMITS={longitudinal:.12,cross:.225} as const;
-/** A moderately sloping dry walking route in a fictional game village.
- * Retain the original comfort report (.08 cross) beside this game-only
- * acceptance (.225 ~= 12.7°); never upgrade official port or route review. */
+  readonly reports:ReturnType<typeof inspectMungapRoutes>; readonly walkReports:ReturnType<typeof inspectMungapRoutes>;
+  readonly walkSurface:HeightAt; readonly pierId:string}
+/** A raised game-only route. Grade is calculated on the same height function
+ * as the visible boards. Raw terrain and boat navigation remain untouched.
+ * Node rises are local model values, not a real accessibility survey.
+ * Near junctions 2.4m blending keeps adjacent centre lines continuous. */
+export function mungapComfortSurface(ground:HeightAt):HeightAt {
+  const uplift:Record<MungapRouteNode,number>={I:.30,F:.51,B:.22,N:.71,P:.33,O:.66,G:.53,A:.48};
+  const nodeY=(k:MungapRouteNode)=>ground(MUNGAP_POINTS[k].x,MUNGAP_POINTS[k].z)+uplift[k];
+  const segments=MUNGAP_ROUTES.map(r=>({a:MUNGAP_POINTS[r.from],b:MUNGAP_POINTS[r.to],ya:nodeY(r.from),yb:nodeY(r.to),half:r.width/2}));
+  return (x,z)=>{
+    const base=ground(x,z);
+    if(!Number.isFinite(base)||x < -515 || x > -483 || z < 1202 || z > 1241)return base;
+    const candidates=segments.map(s=>{
+      const dx=s.b.x-s.a.x,dz=s.b.z-s.a.z,t=Math.max(0,Math.min(1,((x-s.a.x)*dx+(z-s.a.z)*dz)/(dx*dx+dz*dz)));
+      return {d:Math.hypot(x-s.a.x-t*dx,z-s.a.z-t*dz),y:s.ya+(s.yb-s.ya)*t,half:s.half};
+    });
+    const nearest=Math.min(...candidates.map(c=>c.d));
+    const edge=Math.max(...candidates.map(c=>Math.max(0,Math.min(1,(c.half+.25-c.d)/.25))));
+    // Preserve the original ramp seam, only an authored in-game transition
+    // on the last inland path; the ladder and nav height are not changed.
+    const approach=z<=1204&&Math.abs(x-MUNGAP_POINTS.I.x)<=.72?1:0;
+    const taper=Math.min(1,(z-1202)/.95);
+    if(!(Math.max(edge,approach)>0))return base;
+    let sum=0,weight=0;
+    for(const c of candidates){const w=Math.max(0,1-(c.d-nearest)/2.4)**2;sum+=w*c.y;weight+=w;}
+    return Math.max(base,base+(sum/weight-base)*Math.max(edge,approach)*taper);
+  };
+}
+/** Publish only edges which pass the strict design limits after applying the
+ * authored surface. Do not silently reinterpret an uncorrected 22.5% cross
+ * grade as accessible; raw and corrected measurements are kept separately. */
 export function buildMungapTrainingLayout(site:PierSite,ground:HeightAt,waterGround:HeightAt,highWater:number,
   blocked:(x:number,z:number)=>boolean,gate:(x0:number,z0:number,x1:number,z1:number)=>WalkGate):MungapTrainingLayout|null{
   if(site.id!==GAME_MUNGAP_PIER||!site.ramp||site.berths.length!==2||site.berths.some(b=>!b.enabled))return null;
@@ -71,17 +98,12 @@ export function buildMungapTrainingLayout(site:PierSite,ground:HeightAt,waterGro
   const p=pierPoint(site,end.s,end.t),entry=MUNGAP_POINTS.I;
   if(Math.hypot(p.x-entry.x,p.z-entry.z)>.1)return null;
   const reports=inspectMungapRoutes({ground,waterGround,highWater,blocked,walkGate:gate});
-  const nodes=new Set<MungapRouteNode>(['I']),routes:MungapRoute[]=[];
-  const candidates=reports.filter(r=>r.clear&&r.minGround>=highWater+.06&&r.maxLongitudinal<=GAME_PATH_LIMITS.longitudinal+1e-8&&r.maxCross<=GAME_PATH_LIMITS.cross+1e-8);
-  for(let changed=true;changed;){
-    changed=false;
-    for(const {route} of candidates)if(!routes.includes(route)&&(nodes.has(route.from)||nodes.has(route.to))){
-      nodes.add(route.from);nodes.add(route.to);routes.push(route);changed=true;
-    }
-  }
+  const walkSurface=mungapComfortSurface(ground);
+  const walkReports=inspectMungapRoutes({ground:walkSurface,waterGround,highWater,blocked,walkGate:gate});
+  const {nodes,routes}=reachableMungapRoutes(walkReports,true);
   // A workshop, the two flower destinations, and a return path are mandatory.
   if(!(['F','B','O'] as const).every(k=>nodes.has(k)))return null;
-  return {nodes,routes,reports,pierId:site.id};
+  return {nodes,routes,reports,walkReports,walkSurface,pierId:site.id};
 }
 export function mungapTrainingWalkable(layout:MungapTrainingLayout,site:PierSite,x:number,z:number):boolean {
   return pierRoute(site,x,z)||layout.routes.some(r=>nearPath(x,z,[MUNGAP_POINTS[r.from],MUNGAP_POINTS[r.to]],r.width/2-PIER.PERSON_R));

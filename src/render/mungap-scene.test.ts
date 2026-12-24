@@ -154,3 +154,49 @@ describe('여행 장식의 실물 및 선물 스냅샷',()=>{
     scene.dispose();
   });
 });
+
+describe('expanded fictional village scenes',()=>{
+  it('displays all six slots independently, preserves a saved vase snapshot and separate returned decorations',()=>{
+    const scene=new MungapScene(illustrativeMungapGround,true);
+    const vase=defaultPotteryDesign('vase','teal'),snapshot={design:vase,sourceRevision:2};
+    const slots=['cafe','seat','light','birdhouse'] as const;
+    const kinds=['vase','bench','lantern','birdhouse'];
+    for(let i=0;i<slots.length;i++){
+      const slot=slots[i],gift={giftId:'gift-'+slot,slot,state:'sent',snapshot:slot==='cafe'?snapshot:{design:{kind:kinds[i],variant:'white'},sourceRevision:1}};
+      const mem={gifts:[gift]};
+      scene.setMemory(mem);
+      expect(scene.group.getObjectByName('mungap-'+slot+'-gift')?.visible).toBe(true);
+      expect(scene.group.getObjectByName('mungap-'+slot+'-reply')?.visible).toBe(false);
+      for(const other of slots.filter(s=>s!==slot))expect(scene.group.getObjectByName('mungap-'+other+'-gift')?.visible).toBe(false);
+      if(slot==='cafe')expect(scene.group.getObjectByName('mungap-cafe-gift-copy')?.getObjectByName('Pottery-vase')).toBeDefined();
+      scene.setMemory({...mem,gifts:[{...gift,state:'replied'}]});
+      expect(scene.group.getObjectByName('mungap-'+slot+'-reply')?.visible).toBe(true);
+      const old=JSON.stringify(mem);scene.setMemory({...mem,hiddenSlots:[slot]});expect(scene.group.getObjectByName('mungap-'+slot+'-gift')?.visible).toBe(false);
+      expect(JSON.stringify(mem)).toBe(old);
+    }
+    scene.dispose();
+  });
+  it('renders saved garden placements but not stored ones and switches fictional season/progression without changing gift state',()=>{
+    const scene=new MungapScene(illustrativeMungapGround,true),bench={id:'bench-1',kind:'bench',variant:'white',revision:1,mode:'grid',c:1,r:1,w:4,d:2,rotation:0};
+    const mem={gifts:[],placements:[bench,{...bench,id:'stored-bench',stored:true}],season:'winter' as const,discoveredSlots:['fork','bench','cafe'] as const};
+    const before=JSON.stringify(mem);scene.setMemory(mem);
+    const group=scene.group.getObjectByName('mungap-personal-garden-saved')!;
+    expect(group.children.map(c=>c.name)).toEqual(['mungap-garden-bench-1']);
+    expect(scene.group.getObjectByName('mungap-season-winter')?.visible).toBe(true);
+    expect(scene.group.getObjectByName('mungap-season-summer')?.visible).toBe(false);
+    expect(scene.group.getObjectByName('mungap-shared-garden-complete')?.visible).toBe(true);
+    scene.setMemory({...mem,season:'spring',decorLevel:'reduced'});
+    expect(scene.group.getObjectByName('mungap-season-spring')?.visible).toBe(false);
+    expect(group.children).toHaveLength(1);expect(JSON.stringify(mem)).toBe(before);
+    scene.dispose();
+  });
+  it('has five distinct human silhouettes by day and only animal models at night, preserving nearby prompt',()=>{
+    const scene=new MungapScene(illustrativeMungapGround,true);
+    scene.tickLife(9,.1,{x:-512,z:1224.4},false);scene.tickLife(9,.1,{x:-512,z:1224.4},false);scene.tickLife(9,.1,{x:-512,z:1224.4},false);
+    expect(scene.nearbyResident?.id).toBe('bomi');
+    for(const id of ['kkotnim','dodam','bomi','yeoul','chorok','duri','moka'])expect(scene.group.getObjectByName('mungap-life-'+id)?.visible).toBe(true);
+    scene.tickLife(22,.1,null,false);
+    for(const id of ['kkotnim','dodam','bomi','yeoul','chorok'])expect(scene.group.getObjectByName('mungap-life-'+id)?.visible).toBe(false);
+    expect(scene.nearbyResident).toBeNull();scene.dispose();
+  });
+});

@@ -1,15 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import { fixedLandGiftSlot,mungapLandActivity } from './land-copy';
 describe('verified Mungap ground node activity',()=>{
-  it('separates on-site gift slots and pottery workshop, and leaves resting nodes non-mutating',()=>{
+  it('maps only explicit verified nodes to fictional village panels',()=>{
     expect(mungapLandActivity(null)).toBeNull();
-    expect(mungapLandActivity('F')?.place).toBe('fork');
-    expect(mungapLandActivity('B')?.place).toBe('bench');
-    expect(mungapLandActivity('O')?.place).toBe('workshop');
-    for(const n of ['N','P','G','A','I'] as const)expect(mungapLandActivity(n)?.place).toBeNull();
-    expect(fixedLandGiftSlot('fork')).toBe('fork');
-    expect(fixedLandGiftSlot('bench')).toBe('bench');
-    expect(fixedLandGiftSlot('aboard')).toBeNull();
-    expect(fixedLandGiftSlot('workshop')).toBeNull();
+    for(const [node,panel] of [['F','fork'],['B','bench'],['O','workshop'],['N','seeds'],['P','plaza'],['G','garden'],['A','garden']] as const)
+      expect(mungapLandActivity(node)?.place).toBe(panel);
+    expect(mungapLandActivity('I')?.place).toBeNull();
+  });
+  it('uses stable gift IDs rather than spatial side or inferred real places',()=>{
+    for(const place of ['fork','bench','cafe','seat','light','birdhouse'] as const)expect(fixedLandGiftSlot(place)).toBe(place);
+    for(const place of ['aboard','workshop','seeds','plaza','garden'] as const)expect(fixedLandGiftSlot(place)).toBeNull();
   });
 });

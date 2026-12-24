@@ -12,7 +12,7 @@ export class MungapVisitTracker {
   private arrivalArmed = false;
   private identity = '';
   /** The second origin is only supplied for the validated, fictional playable pier. */
-  constructor(private readonly integratedLanding=false){}
+  constructor(private readonly integratedLanding=false,private readonly harborPoint:{x:number;z:number}=MUNGAP_PIER_GEOMETRY.end){}
   reset(): void { this.previous = null; this.outsideSeconds = 0; this.departureArmed = false; this.arrivalArmed = false; }
   update(sample: VoyageSample, memory: MungapMemory): VoyageEvent | null {
     const identity = `${memory.generation}:${memory.epoch}`;
@@ -21,7 +21,7 @@ export class MungapVisitTracker {
       this.reset(); return null;
     }
     const radius = Math.hypot(sample.x-W.x, sample.z-W.z);
-    const harbor=MUNGAP_PIER_GEOMETRY.end;
+    const harbor=this.harborPoint;
     const harborRadius=this.integratedLanding?Math.hypot(sample.x-harbor.x,sample.z-harbor.z):Infinity;
     const harborNear=this.integratedLanding&&harborRadius<=15;
     const outside=this.integratedLanding?radius>=80&&harborRadius>=80:radius>=80&&sample.z<=938;

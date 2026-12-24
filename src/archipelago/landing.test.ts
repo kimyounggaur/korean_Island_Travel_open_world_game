@@ -35,14 +35,18 @@ describe('통합 가상 잔교',()=>{
     expect(blocked(-1078.25,-1568.5)).toBe(true);
     expect(sites.every(a=>trainingBerthsValid(a,sites,h,[-4.03,4.03],1880))).toBe(true);
     expect(dl).not.toBeNull();expect(sl).not.toBeNull();expect(ml.nodes.size).toBe(8);
-    expect(ml.reports.some(r=>!r.passes)).toBe(true); // strictly comfortable real-route checks unchanged
+    expect(ml.reports.some(r=>!r.passes)).toBe(true); // raw terrain remains unchanged
+    expect(ml.walkReports).toHaveLength(9);
+    expect(ml.walkReports.every(r=>r.passes&&r.maxLongitudinal<=.12&&r.maxCross<=.08)).toBe(true);
+    expect(ml.walkSurface(0,0)).toEqual(g(0,0));
+    expect(ml.walkSurface(-499,1202)).toBeCloseTo(g(-499,1202),6);
     expect(mungapTrainingNode(ml,MUNGAP_POINTS.O.x,MUNGAP_POINTS.O.z)).toBe('O');
     expect(gate(0,0,0,1)).toBe('wall');
     expect(buildMungapTrainingLayout(m,g,h,10,blocked,()=> 'ok')).toBeNull();
   });
   for(const [idx,site] of sites.entries()) for(const berth of site.berths) it(site.id+' '+berth.side+' 실제 물리 하선·산책·재승선',()=>{
     const play=new PlaySession({model:{z0:3,terms:[]},clock:new GameClock(0,60),heightAt:h,size:hf.size,bar:null,stamps:new StampBook(),
-      pier:{sites,terrainSurface:g},noLanding:()=>true,gate,events:{toast(){},tone(){},warn(){},missed(){}}});
+      pier:{sites,terrainSurface:idx===2?ml.walkSurface:g},noLanding:()=>true,gate,events:{toast(){},tone(){},warn(){},missed(){}}});
     play.reset(berth.boat);
     expect(play.canBeachLand()).toBe(false);
     expect(play.displayAct()).toBe('land');expect(play.doAct()).toBe('land');

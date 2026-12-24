@@ -74,7 +74,17 @@ test('physical fictional Mungap landing, on-site pottery, one flower slot and re
   await btn(page,'choose-slot').click();await btn(page,'send').click();
   await expect.poll(()=>page.evaluate(async()=> (await (window.__iiv as unknown as Probe).journal.loadArchipelago()).owners.mungap.gifts[0]?.slot)).toBe('bench');
   await btn(page,'close').click();
-  await walk(page,[MUNGAP_POINTS.I,...ramp(site).reverse(),loc(site,site.len-3),berth.foot]);
+  // Actual land position gates G/B; the garden uses loaded game height.
+  await walk(page,[MUNGAP_POINTS.O,MUNGAP_POINTS.G,MUNGAP_POINTS.A]);
+  await expect(page.locator('#mungapTools')).toBeVisible();
+  await page.keyboard.press('g');
+  await expect(page.locator('#mungapLifePanel')).toBeVisible();
+  const life=(id:string)=>page.locator('#mungapLifePanel [data-mgl-action="'+id+'"]');
+  await life('starter-beds').click();await expect(life('save-garden')).toBeEnabled();await life('save-garden').click();
+  await expect.poll(()=>page.evaluate(async()=> (await (window.__iiv as unknown as Probe).journal.loadArchipelago()).owners.mungap.placements.length)).toBe(2);
+  await life('close').click();await expect(page.locator('#mungapLifePanel')).not.toBeVisible();await btn(page,'close').click();
+  await page.keyboard.press('b');await expect(btn(page,'inventory-select')).toBeVisible();await btn(page,'close').click();
+  await walk(page,[MUNGAP_POINTS.G,MUNGAP_POINTS.O,MUNGAP_POINTS.B,MUNGAP_POINTS.I,...ramp(site).reverse(),loc(site,site.len-3),berth.foot]);
   await act(page,'boat');
 });
 test('physical fictional Deokjeok bicycle mount, pedal forward, stop and dismount',async({page},info)=>{

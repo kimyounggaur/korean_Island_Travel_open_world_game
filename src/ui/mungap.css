@@ -78,3 +78,12 @@
 #mungapPanel .mg-travel-choice { display:grid; gap:5px; }
 #mungapPanel .mg-travel-choice select { width:100%; max-width:100%; text-align:left; }
 #mungapPanel .mg-view-tools { flex-wrap:wrap; justify-content:flex-start; }
+#mungapPanel .mg-range { width:100%; min-height:44px; accent-color:#f1bc78; }
+#mungapPanel .mg-shape-edit { touch-action:none; cursor:grab; }
+#mungapPanel .mg-shape-edit:active { cursor:grabbing; }
+#mungapPanel .mg-copy-card { min-height:100px; display:grid; place-items:center; padding:10px; font-weight:700; }
+#mungapPanel .mg-note { white-space:pre-line; }
+#mungapPanel .mg-water-effect { pointer-events:none; position:absolute; inset:0; animation:mg-water-fade .9s both; }
+#mungapPanel .mg-water-effect i { position:absolute; width:4px; height:13px; border-radius:50%; left:calc(45% + var(--drop) * 2%); top:24%; background:#bbede7; box-shadow:0 0 4px #e8faf5; transform:rotate(18deg); animation:mg-drop-fall .7s calc(var(--drop) * 24ms) both; }
+@keyframes mg-water-fade { 0%,90% {opacity:1} 100% {opacity:0} }
+@keyframes mg-drop-fall { 0% {opacity:0; transform:translateY(-20px) rotate(18deg)} 15% {opacity:1} 100% {opacity:0; transform:translateY(110px) rotate(18deg)} }

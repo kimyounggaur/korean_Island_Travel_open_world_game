@@ -82,7 +82,10 @@ const defaultFactory: CtxFactory = () => {
   }
 };
 
+export type MungapClip = 'festival' | 'wind' | 'soil';
+
 export class GameAudio {
+  private mungapClip: HTMLAudioElement | null = null;
   private ctx: CtxLike | null = null;
   private master: GainLike | null = null;
   private waveG: GainLike | null = null;
@@ -309,6 +312,7 @@ export class GameAudio {
 
   /** Cancel nodes even if their scheduled start time is still in the future. */
   cancelGreeting(): void {
+    this.cancelMungapClip();
     if(this.musicalOwner==='archipelago'){this.cancelArchipelagoReturn();return;}
     this.musicalOwner = null;
     const now = this.ctx?.currentTime ?? 0;
@@ -319,6 +323,32 @@ export class GameAudio {
         voice.osc.stop(now);
       } catch { /* a node may already have ended */ }
       this.releaseGreetingVoice(voice);
+    }
+  }
+
+  /** Original recorded assets; playback is optional and never starts on its own. */
+  async playMungapClip(kind: MungapClip): Promise<boolean> {
+    if (!this.on || this.hidden || typeof Audio === 'undefined') return false;
+    this.cancelGreeting();
+    let clip: HTMLAudioElement | null = null;
+    try {
+      clip = new Audio(import.meta.env.BASE_URL + 'audio/mungap/' + kind + '.mp3');
+      clip.volume = MASTER_GAIN * (kind === 'festival' ? .8 : .65);
+      this.mungapClip = clip;
+      clip.onended = () => { if (this.mungapClip === clip) this.mungapClip = null; };
+      await clip.play();
+      return this.mungapClip === clip;
+    } catch {
+      if (clip && this.mungapClip === clip) this.cancelMungapClip();
+      return false;
+    }
+  }
+  cancelMungapClip(): void {
+    const clip = this.mungapClip;
+    this.mungapClip = null;
+    if (clip) {
+      clip.onended = null;
+      try { clip.pause(); clip.removeAttribute('src'); clip.load(); } catch { /* already stopped */ }
     }
   }
 
@@ -713,6 +743,7 @@ export class GameAudio {
   /** 화면이 가려지면 소리를 멈추고, 돌아오면 켠다 */
   setHidden(hidden: boolean): void {
     this.hidden = hidden;
+    if (hidden) this.cancelMungapClip();
     const c = this.ctx;
     if (!c) return;
     if (hidden) {

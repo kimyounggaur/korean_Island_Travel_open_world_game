@@ -1,4 +1,5 @@
 /** 문갑도의 순수 상태 전이. 한 사용자 행동의 저장/성공/화면 표시는 거래 완료 후에만 이루어진다. */
+import { isSavedGardenItem, validateSavedGarden, type SavedGardenItem } from './garden';
 import { validatePotDesign, type PotteryDesign } from './pottery';
 import { addGrowth, issueBud, isSpecies, MAX_GROWTH_MS, type MungapPlant, type PlantSpecies } from './growth';
 import { GIFT_SLOTS, isSlot, isBudSlot, REPLY_IDS, type GiftSlot, type MungapGift, type GiftSnapshot, type FurnitureDesign } from './gifts';
@@ -14,6 +15,14 @@ export type PotLocation = 'boatStand'|'storage'|'garden'|'shelf'|'workshop';
 export interface MungapPot {id:string; revision:number; location:PotLocation; plantId:string|null; design:PotteryDesign}
 export interface MungapPlacement {id:string; kind:string; [key:string]:unknown}
 export interface MungapReference { [key:string]:unknown }
+export interface GardenPhotoRef extends MungapReference {kind:'garden-photo'; id:string; tag:string}
+export function isGardenPhotoRef(v:unknown):v is GardenPhotoRef {
+  return !!v&&typeof v==='object'&&(v as GardenPhotoRef).kind==='garden-photo'&&
+    typeof (v as GardenPhotoRef).id==='string'&&/^p\d+$/.test((v as GardenPhotoRef).id)&&typeof (v as GardenPhotoRef).tag==='string'&&
+    /^[0-9a-z-]{16,128}$/i.test((v as GardenPhotoRef).tag);
+}
+export const SECRET_ANSWERS=['pine','water','three'] as const;
+export const SECRET_PATTERN='three-leaves' as const;
 interface RecordedOperation {id:string; action:string; result:string; version:number; fingerprint:string}
 export interface MungapMemory {
   key: typeof MUNGAP_MEMORY_KEY;
@@ -56,6 +65,9 @@ export type MungapOperation = {id:string} & (
   | {action:'completeFestival';season:MungapSeason}
   | {action:'hideSlot';slot:GiftSlot;hidden:boolean}
   | {action:'setDecor';level:'full'|'reduced'}
+  | {action:'setGarden';items:SavedGardenItem[]}
+  | {action:'completeSecret';answers:readonly [string,string,string]}
+  | {action:'setGardenPhoto';photo:GardenPhotoRef|null}
 );
 const FESTIVAL_PATTERNS: Readonly<Record<MungapSeason,string>> = { spring:'sprout',summer:'pink-garland',autumn:'comb-border',winter:'star-shade' };
 const record = (v:unknown):v is Record<string,unknown> => typeof v==='object'&&v!==null&&!Array.isArray(v);
@@ -94,7 +106,9 @@ function validGift(v:unknown):v is MungapGift {
   if (v.slot==='cafe') return validatePotDesign(s.design)&&s.design.form==='vase';
   return furniture(s.design)&&s.design.kind===({seat:'bench',light:'lantern',birdhouse:'birdhouse'} as const)[v.slot];
 }
-function validPlacement(v:unknown):v is MungapPlacement { return record(v)&&identifier(v.id)&&identifier(v.kind); }
+function validPlacement(v:unknown):v is MungapPlacement {
+  return record(v)&&identifier(v.id)&&identifier(v.kind)&&(v.mode===undefined||isSavedGardenItem(v));
+}
 function validOp(v:unknown):v is RecordedOperation { return record(v)&&identifier(v.id)&&identifier(v.action)&&identifier(v.result)&&positive(v.version)&&typeof v.fingerprint==='string'&&v.fingerprint.length<=16_384; }
 function underLimit(v:unknown):boolean {try { return new TextEncoder().encode(JSON.stringify(v)).byteLength<=MUNGAP_LIMITS.bytes; } catch { return false; }}
 /** 깨진 행/미래 형식은 프리뷰용 기본 상태로만 연다. 원래 행을 덮어쓰지 않으며 명시적 초기화도 막는다. */
@@ -104,6 +118,8 @@ export function decodeMungap(raw:unknown, generation:number):MungapRead {
   if (!record(raw)||raw.key!==MUNGAP_MEMORY_KEY||raw.schema!==1||raw.generation!==generation||!nonnegative(raw.epoch)||!nonnegative(raw.version)||raw.version>=Number.MAX_SAFE_INTEGER||raw.epoch>=Number.MAX_SAFE_INTEGER||typeof raw.firstWorkDone!=='boolean'||typeof raw.voyageAway!=='boolean'||!isSeason(raw.season)||!arr(raw.festivalSeen,isSeason,4)||!unique(raw.festivalSeen)||!strList(raw.patternsUnlocked)||!arr(raw.pots,validPot,MUNGAP_LIMITS.pots)||!arr(raw.plants,validPlant,MUNGAP_LIMITS.plants)||!arr(raw.gifts,validGift,GIFT_SLOTS.length)||!slotArray(raw.discoveredSlots)||!slotArray(raw.hiddenSlots)||(raw.decorLevel!=='full'&&raw.decorLevel!=='reduced')||!arr(raw.placements,validPlacement,MUNGAP_LIMITS.placements)||!arr(raw.references,record,128)||!arr(raw.recentOps,validOp,MUNGAP_LIMITS.recentOps)||!underLimit(raw)) return fallback;
   if (!unique(raw.pots.map(p=>p.id))||!unique(raw.plants.map(p=>p.id))||!unique(raw.gifts.map(g=>g.slot))||!unique(raw.gifts.map(g=>g.giftId))||!unique(raw.gifts.filter(g=>g.consumedBudId).map(g=>g.consumedBudId))||!unique(raw.plants.filter(p=>p.availableBudId).map(p=>p.availableBudId))||!unique(raw.placements.map(p=>p.id))||!unique(raw.recentOps.map(o=>o.id))||raw.pots.filter(p=>p.location==='boatStand').length>1) return fallback;
   const plants=raw.plants, pots=raw.pots, gifts=raw.gifts;
+  if (raw.references.some(r=>r.kind==='garden-photo'&&!isGardenPhotoRef(r))||
+    raw.references.filter(r=>r.kind==='garden-photo').length>1) return fallback;
   if (pots.some(p=>p.plantId&&!plants.some(q=>q.id===p.plantId))) return fallback;
   for (const plant of plants) {
     if (pots.filter(p=>p.plantId===plant.id).length!==1) return fallback;
@@ -250,6 +266,37 @@ export function applyMungapOperation(current:MungapMemory,expected:MungapMemory,
     case 'completeFestival': if(!isSeason(op.season))return rejected(current,'invalid');if(next.festivalSeen.includes(op.season))return ok(current,op.season);next.festivalSeen.push(op.season);next.patternsUnlocked.push(FESTIVAL_PATTERNS[op.season]);result=op.season;break;
     case 'hideSlot': if(!isSlot(op.slot)||typeof op.hidden!=='boolean')return rejected(current,'invalid');if(!next.discoveredSlots.includes(op.slot))return rejected(current,'ineligible');if(next.hiddenSlots.includes(op.slot)===op.hidden)return ok(current,op.slot);next.hiddenSlots=op.hidden?[...next.hiddenSlots,op.slot]:next.hiddenSlots.filter(s=>s!==op.slot);result=op.slot;break;
     case 'setDecor': if(op.level!=='full'&&op.level!=='reduced')return rejected(current,'invalid');if(next.decorLevel===op.level)return ok(current,op.level);next.decorLevel=op.level;break;
+    case 'setGarden': {
+      if(!Array.isArray(op.items)||!validateSavedGarden(op.items))return rejected(current,'invalid');
+      const previous=next.placements.filter(isSavedGardenItem), legacy=next.placements.filter(p=>!isSavedGardenItem(p));
+      if(legacy.length+op.items.length>MUNGAP_LIMITS.placements||
+        op.items.some(p=>legacy.some(old=>old.id===p.id)))return rejected(current,'limit');
+      // 회수는 보관 상태로 이전한다. 기존 도안을 조용히 삭제하지 않는다.
+      if(previous.some(p=>!op.items.some(q=>q.id===p.id)))return rejected(current,'invalid');
+      const revised:SavedGardenItem[]=[];
+      for(const item of op.items){
+        const prior=previous.find(p=>p.id===item.id);
+        if(prior && (prior.revision!==item.revision||prior.kind!==item.kind))return rejected(current,'conflict');
+        if(!prior&&item.revision!==1)return rejected(current,'invalid');
+        const same=prior&&JSON.stringify(canonical(prior))===JSON.stringify(canonical(item));
+        if(prior&&!same&&prior.revision>=Number.MAX_SAFE_INTEGER-1)return rejected(current,'readOnly');
+        revised.push({...structuredClone(item),revision:prior?(same?prior.revision:prior.revision+1):1});
+      }
+      const rows=[...legacy,...revised] as MungapPlacement[];
+      if(JSON.stringify(canonical(rows))===JSON.stringify(canonical(next.placements)))return ok(current,'setGarden');
+      next.placements=rows;break;
+    }
+    case 'completeSecret': {
+      if(!Array.isArray(op.answers)||op.answers.length!==3||SECRET_ANSWERS.some((v,i)=>op.answers[i]!==v))return rejected(current,'invalid');
+      if(next.patternsUnlocked.includes(SECRET_PATTERN))return ok(current,SECRET_PATTERN);
+      next.patternsUnlocked.push(SECRET_PATTERN);result=SECRET_PATTERN;break;
+    }
+    case 'setGardenPhoto': {
+      if(op.photo!==null&&!isGardenPhotoRef(op.photo))return rejected(current,'invalid');
+      const refs=next.references.filter(r=>r.kind!=='garden-photo');if(op.photo)refs.push({kind:'garden-photo',id:op.photo.id,tag:op.photo.tag});
+      if(JSON.stringify(canonical(refs))===JSON.stringify(canonical(next.references)))return ok(current,'setGardenPhoto');
+      next.references=refs;break;
+    }
     default:return rejected(current,'invalid');
   }
   next.version++;

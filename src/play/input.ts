@@ -73,6 +73,9 @@ export interface InputHandlers {
   card?: () => void;
   /** M: 해도(단계 10) */
   map?: () => void;
+  /** Mungap-only handlers return true only when an activity opens. */
+  garden?:()=>boolean|undefined;
+  bag?:()=>boolean|undefined;
   /** Esc */
   escape?: () => void;
 }
@@ -295,6 +298,8 @@ export class PlayInput {
         else if (e.code === 'KeyJ') this.handlers.journal?.();
         else if (e.code === 'KeyC') this.handlers.card?.();
         else if (e.code === 'KeyM') this.handlers.map?.();
+        else if (e.code === 'KeyG' && this.handlers.garden?.()) e.preventDefault();
+        else if (e.code === 'KeyB' && this.handlers.bag?.()) e.preventDefault();
         else this.keys.add(e.code);
       },
       { signal },

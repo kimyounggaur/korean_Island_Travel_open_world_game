@@ -29,7 +29,7 @@ export interface PotteryDesign {
 export type PotDesign = PotteryDesign;
 export type PotForm = PotteryForm;
 export { POTTERY_FORM_NAMES, POTTERY_GLAZE_NAMES } from '../data/mungap-names';
-export const POTTERY_MOTIFS = ['wave', 'stone', 'comb', 'pine', 'rose', 'bird', 'wind', 'pebble', 'leaf', 'petal'] as const;
+export const POTTERY_MOTIFS = ['wave', 'stone', 'comb', 'pine', 'rose', 'bird', 'wind', 'pebble', 'leaf', 'petal', 'sprout', 'pink-garland', 'comb-border', 'star-shade', 'three-leaves'] as const;
 const MOTIFS: Record<PotteryForm, string> = {
   round: 'wave', square: 'stone', onggi: 'comb', jar: 'pine', vase: 'rose', plate: 'bird', bell: 'wind',
   succulent: 'pebble', wall: 'leaf', cup: 'petal',

@@ -51,13 +51,22 @@ test('공개지도 기반 덕적소야교 왕복, 소야 직접 접안 및 세 �
   const approach=site.ramp?[pierPoint(site,0),...site.ramp.inlandPath.map(p=>pierPoint(site,p.s,p.t))]:accessPath??[];
   const points=[pierPoint(site,site.len-3),...approach,...route];
   if(id==='dj-map-dowu')points.push(...link.path,...link.east);
-  const visit=await page.evaluate(points=>{
+  const walkPoints=(locations:XZ[])=>page.evaluate(points=>{
     const q=window.__iiv as unknown as Probe,p=q.play;let bridge=0,ground=0,promenade=0;
     for(const target of points){
      for(let i=0;i<5000;i++){const dx=target.x-p.pl.x,dz=target.z-p.pl.z,d=Math.hypot(dx,dz);if(d<.02)break;p.update(Math.min(.05,d/2.8),{x:0,y:1},Math.atan2(dx,dz)-p.pl.yaw);if(p.walkSupport.kind==='bridge')bridge++;if(p.walkSupport.kind==='ground')ground++;if(p.walkSupport.kind==='promenade')promenade++;}
      if(p.missedOpen||Math.hypot(target.x-p.pl.x,target.z-p.pl.z)>.035)return {ok:false,target,actual:p.pl,bridge};
     }q.stepSim(8,.05);q.sync();return {ok:true,bridge,ground,promenade};
-  },[...points,...points.slice().reverse(),berth.foot]);
+  },locations);
+  const visit=await walkPoints(points);
+  if(id==='dj-map-mungap'){
+   const entry=page.locator('#mungapWorkshop');await expect(entry).toHaveText(/지도 기반 선착장 · 창작 공방 체험/);
+   await expect(entry).toBeEnabled();await entry.click();await expect(page.locator('#mungapPanel')).toBeVisible();
+   const position=await page.evaluate(()=>{const p=(window.__iiv as unknown as Probe).play;return {mode:p.mode,x:p.pl.x,z:p.pl.z,berth:p.mooring?.berth.pierId};});
+   expect(position.mode).toBe('walk');expect(position.berth).toBe(id);expect(Math.hypot(position.x-route.at(-1)!.x,position.z-route.at(-1)!.z)).toBeLessThan(.04);
+   await page.locator('#mungapPanel [data-mg-action="close"]').click();await expect(page.locator('#mungapPanel')).not.toBeVisible();
+  }
+  const returnVisit=await walkPoints([...points.slice().reverse(),berth.foot]);expect(returnVisit.ok,JSON.stringify(returnVisit)).toBe(true);
   expect(visit.ok,JSON.stringify(visit)).toBe(true);if(id==='dj-map-dowu')expect(visit.bridge).toBeGreaterThan(1000);if(id==='dj-map-soya'){expect(visit.promenade).toBeGreaterThan(0);expect(visit.ground).toBeGreaterThan(0);}
   const returnState=await page.evaluate(()=>{const p=(window.__iiv as unknown as Probe).play;return {action:p.evalAct(),pier:p.mooring?.berth.pierId,side:p.mooring?.berth.side};});
   expect(returnState).toEqual({action:'board',pier:id,side:berth.side});

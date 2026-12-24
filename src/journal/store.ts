@@ -12,7 +12,7 @@ import {
   type VillageAction, type VillageMemory, type StoredVillage,
 } from './record-box';
 import { JOURNAL_T } from '../ui/texts';
-import { applyMungapOperation, decodeMungap, MUNGAP_CHANNEL, MUNGAP_MEMORY_KEY, type MungapMemory, type MungapOperation, type MungapRead, type MungapResult } from '../mungap/memory';
+import { applyMungapOperation, decodeMungap, isGardenPhotoRef, MUNGAP_CHANNEL, MUNGAP_MEMORY_KEY, type MungapMemory, type MungapOperation, type MungapRead, type MungapResult } from '../mungap/memory';
 import { letterTemplate } from '../soijak/letters';
 import { emptySoijak, cloneSoijak, decodeSoijak, mergeSoijak, normalizeSoijakPhotos, sameSoijak, SOIJAK_MEMORY_KEY, type SoijakMemory } from '../soijak/memory';
 import { clearedIjak, cloneIjak, decodeIjak, IJAK_MEMORY_KEY, mergeIjak, type IjakChanges, type IjakMemory } from '../ijak/memory';
@@ -285,6 +285,13 @@ function updateMungap(decoded: MungapRead, expected: MungapMemory, operation: Mu
   if (!decoded.writable) return { ...decoded, ok: false, reason: 'readOnly' };
   return applyMungapOperation(decoded.memory, expected, operation);
 }
+function gardenPhotoFor(op:MungapOperation|undefined){
+  return op?.action==='setGardenPhoto'&&op.photo!==null ? op.photo : null;
+}
+function acceptsGardenPhoto(op:MungapOperation|undefined,photo:PhotoRecord|undefined):boolean {
+  const ref=gardenPhotoFor(op);
+  return ref===null || isGardenPhotoRef(ref)&&!!photo&&photo.slot==='free'&&photo.id===ref.id&&photo.displayTag===ref.tag;
+}
 function mungapChanged(before: MungapMemory, after: MungapMemory): boolean {
   return before.generation !== after.generation || before.epoch !== after.epoch || before.version !== after.version;
 }
@@ -449,6 +456,9 @@ export class MemoryStore implements JournalStore {
   async saveMungap(expected: MungapMemory, operation: MungapOperation): Promise<MungapResult> {
     // 메모리 모드도 단일 동기 구간에서 검증하고 불변 스냅샷을 남긴다.
     const decoded = readMungap(this.mungap, this.ijak);
+    const photo=gardenPhotoFor(operation);
+    if(decoded.writable&&!acceptsGardenPhoto(operation,isGardenPhotoRef(photo)?this.photos.get(photo.id):undefined))
+      return {...decoded,ok:false,reason:'ineligible'};
     const result = updateMungap(decoded, expected, operation);
     if(result.ok&&mungapChanged(decoded.memory,result.memory)){
       const a=this.archipelago===undefined?undefined:legacyArchipelagoChange(this.archipelago,this.archipelagoRead(false),'mungap',result.memory,operation);
@@ -495,7 +505,9 @@ export class MemoryStore implements JournalStore {
   private archipelagoRead(project=true):ArchipelagoRead{return readArchipelago(this.archipelago,this.ijak,this.deokjeok,this.soya,this.mungap,false,project)}
   async loadArchipelago():Promise<ArchipelagoRead>{return this.archipelagoRead()}
   async saveArchipelago(expected:ArchipelagoMemory,operation:ArchipelagoOperation):Promise<ArchipelagoResult>{
-    const current=this.archipelagoRead(),result=applyArchipelago(current,expected,operation);
+    const current=this.archipelagoRead(),op=operation.action==='mungap'?operation.operation:undefined,photo=gardenPhotoFor(op);
+    if(!acceptsGardenPhoto(op,isGardenPhotoRef(photo)?this.photos.get(photo.id):undefined))return {...current,ok:false,reason:'missing'};
+    const result=applyArchipelago(current,expected,operation);
     if(result.ok&&result.changed){
       // No await between validation and installation; identical to one meta transaction.
       this.archipelago=structuredClone(result.memory);
@@ -748,12 +760,15 @@ class IdbStore implements JournalStore {
   }
   async saveMungap(expected: MungapMemory, operation: MungapOperation): Promise<MungapResult> {
     // 공통 세대·초기화·수정 번호·소비/발급·요청 장부의 검증과 쓰기가 한 거래다.
-    const tx = this.db.transaction(S_META, 'readwrite');
+    const ref=gardenPhotoFor(operation);
+    const tx = this.db.transaction(ref?[S_META,S_PHOTOS]:S_META, 'readwrite');
     const done = txDone(tx);
     const meta = tx.objectStore(S_META);
     try {
       const [raw, shared] = await Promise.all([asPromise(meta.get(MUNGAP_MEMORY_KEY)), asPromise(meta.get(IJAK_MEMORY_KEY))]);
       const decoded = readMungap(raw,shared);
+      const photo=isGardenPhotoRef(ref)?await asPromise(tx.objectStore(S_PHOTOS).get(ref.id) as IDBRequest<PhotoRecord|undefined>):undefined;
+      if(decoded.writable&&!acceptsGardenPhoto(operation,photo)){await done;return {...decoded,ok:false,reason:'ineligible'};}
       const result = updateMungap(decoded,expected,operation);
       const changed = result.ok && mungapChanged(decoded.memory,result.memory);
       let arch:ArchipelagoMemory|undefined;
@@ -860,9 +875,12 @@ class IdbStore implements JournalStore {
     catch(e){await done.catch(()=>{});throw e;}
   }
   async saveArchipelago(expected:ArchipelagoMemory,operation:ArchipelagoOperation):Promise<ArchipelagoResult>{
-    const tx=this.db.transaction(S_META,'readwrite'),done=txDone(tx),meta=tx.objectStore(S_META);
+    const op=operation.action==='mungap'?operation.operation:undefined,ref=gardenPhotoFor(op);
+    const tx=this.db.transaction(ref?[S_META,S_PHOTOS]:S_META,'readwrite'),done=txDone(tx),meta=tx.objectStore(S_META);
     try{
-      const current=await readArchipelagoMeta(meta),result=applyArchipelago(current,expected,operation);
+      const current=await readArchipelagoMeta(meta),photo=isGardenPhotoRef(ref)?await asPromise(tx.objectStore(S_PHOTOS).get(ref.id) as IDBRequest<PhotoRecord|undefined>):undefined;
+      if(!acceptsGardenPhoto(op,photo)){await done;return {...current,ok:false,reason:'missing'};}
+      const result=applyArchipelago(current,expected,operation);
       const changed=result.ok&&result.changed,mungap=changed&&mungapChanged(current.owners.mungap,result.owners.mungap);
       if(changed){
         meta.put(result.memory);

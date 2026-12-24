@@ -1,7 +1,7 @@
 import { createMappedRoad } from './render/archipelago-mapped-road';
 import { createMappedLandArt, planMappedLandDecor, type MappedLandArt } from './render/mapped-land-assets';
 import { DJ_MAP_T } from './ui/texts';
-import { MAP_PIERS, mappedBridge, mappedWalks, mappedGate, MAP_BRIDGE_ID, type MappedBridge, type MappedWalk } from './world/archipelago-mapped';
+import { MAP_PIERS, mappedBridge, mappedWalks, mappedGate, mappedWalkable, MAP_BRIDGE_ID, type MappedBridge, type MappedWalk } from './world/archipelago-mapped';
 import { DJ_LAND_T } from './ui/texts';
 import { DJ_ARCH_T } from './ui/texts';
 import { VILLAGE_COPY } from "./ui/texts";
@@ -121,6 +121,7 @@ import './archipelago/archipelago.css';
 import { archipelagoGuideSpots, resolveArchipelagoEntry, archipelagoStart } from './archipelago/entry';
 import { trainingPlaces, trainingGroundBlocked, trainingBerthsValid, deokjeokTrainingWalkable, guardedTrainingWalk, buildMungapTrainingLayout, mungapTrainingWalkable, mungapTrainingNode, GAME_MUNGAP_PIER, GAME_SOYA_PIER, type MungapTrainingLayout } from './archipelago/landing';
 import { minMungapHullDepth } from './mungap/layout';
+import { gardenBlocksPoint } from './mungap/garden';
 import type { MeokPanel } from './archipelago/meok-panel';
 import type { BoatShorePanel } from './archipelago/shore-panel';
 import type { ArchipelagoCabin } from './archipelago/cabin';
@@ -1141,7 +1142,8 @@ let shownAct: ReturnType<PlaySession['displayAct']> = null;
 function syncButtons(): void {
   if (!play) return;
   const k = shownAct = play.displayAct();
-  hud.setAct(play.actLabel(k), !!k);
+  const mungapAct=!k?mungap?.actionLabel:null;
+  hud.setAct(mungapAct??play.actLabel(k), !!k||!!mungapAct);
   syncRun();
   syncPierHud();
   hud.setShot(!!photo?.near());
@@ -1161,6 +1163,8 @@ function doAct(): void {
   if (!started || !play || travelBusy || deokjeok?.isOpen || photo?.isOpen || neighborReading() || soijak?.isOpen || soya?.isOpen || input.locked || input.sheetOpen) return;
   const beforeBerth = play.mooring?.berth ?? null;
   const k = play.doAct();
+  // A pier/boarding/push action always wins over creative village actions.
+  if(!k&&mungap?.interact()){syncButtons();return;}
   ijak?.act(k, beforeBerth, play.mooring?.berth.pierId ?? null);
   asks?.act(k,beforeBerth,play.mooring?.berth.pierId??null);
   chain?.act(k,play.mooring?.berth.pierId??null);
@@ -1179,6 +1183,7 @@ function doAct(): void {
     if (actors.calm) rig.snap();
     track.cut(); // 자리가 단번에 바뀌었다: 지나온 길은 여기서 끊고 새 선으로 시작한다
     if (k === 'board') {
+      void mungap?.flushLifeTime();
       hands?.reset();
       stayId = 0;
       feedback?.reset();
@@ -1561,6 +1566,8 @@ function wireUi(): void {
   });
   input.handlers = {
     act: doAct,
+    garden: ()=>mungap?.useLandControl('garden'),
+    bag: ()=>mungap?.useLandControl('workshop'),
     view: toggleView,
     form: FORM_ENABLED ? doForm : undefined,
     shot: () => { if (!soya?.isOpen) doPhoto(); },
@@ -1641,7 +1648,7 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
     }
     syncRun();
     // 행동 대상 탐색은 기존 주기를 지키고 기본 보행 글만 바로 갱신한다.
-    if (!shownAct) hud.setAct(p.actLabel(null), false);
+    if (!shownAct) {const local=mungap?.actionLabel;hud.setAct(local??p.actLabel(null),!!local);}
     input.camYaw = camFollow.after({
       dt, enabled, calm: actors.calm, walking: p.mode === 'walk',
       facing: p.plAngle, moved: Math.hypot(p.pl.x - x0, p.pl.z - z0) > 1e-4,
@@ -1807,7 +1814,7 @@ function advancePlayFrame(dt: number,rawDt=dt,draw=true): { t: number; lv: numbe
 
     return null;
   }
-  if (portTransition.busy || travelBusy || rollbook.isOpen || search.isOpen || neighborReading() || deokjeok?.isOpen || mungap?.isOpen || soijak?.paused || soya?.freezeClock) {
+  if (portTransition.busy || travelBusy || rollbook.isOpen || search.isOpen || neighborReading() || deokjeok?.isOpen || mungap?.freezesClock || soijak?.paused || soya?.freezeClock) {
     voyage?.pause(); deokjeok?.pause(); soijak?.pause(); tideVillage?.silence(); asks?.pause(); look?.cancel(); book?.pause();
     if (FORM_ENABLED) audio.setSpeedboat(0, 0);
     // 정지 중에도 화면 회전과 카드 크기 변경은 반영한다. 해도 draw는 dirty일 때만 실행된다.
@@ -2061,6 +2068,7 @@ async function init(): Promise<void> {
         (x0,z0,x1,z1)=>harbor.walkGate(x0,z0,x1,z1),playH);
     } catch(e){console.warn('deokjeok training layout unavailable',e);}
   }
+  const baseMungapGround=surfaceAt;
   let mungapLand:MungapTrainingLayout|null=null;
   let mungapSite=pierSites.find(p=>p.id===GAME_MUNGAP_PIER);
   if(trainingLand&&mungapSite){
@@ -2069,6 +2077,7 @@ async function init(): Promise<void> {
         (x,z)=>groundExcluded(x,z)||harbor.keepOut(x,z),(x0,z0,x1,z1)=>harbor.walkGate(x0,z0,x1,z1));
     }catch(e){console.warn('mungap training layout unavailable',e);}
   }
+  if(mungapLand)surfaceAt=mungapLand.walkSurface; // visual boards and foot support match; playH remains original navigation height
   if(trainingLand&&gp){
     // Only successfully connected sites are exposed by rendering, maps and physics.
     if(!djLayout){pierSites=pierSites.filter(s=>s.id!==DJ_TEST_PIER_ID);djPier=undefined;}
@@ -2364,7 +2373,7 @@ async function init(): Promise<void> {
         if(djLayout&&djPier&&guardedTrainingWalk((x,z)=>deokjeokTrainingWalkable(djLayout!,djPier!,x,z),x0,z0,x1,z1)==='ok')return 'ok';
         if(bridgeVisual&&trainingBridgeWalkGate(bridge,x0,z0,x1,z1))return 'ok';
         if(soyaLayout&&soyaSite&&soyaWalkGate&&soyaWalkGate(soyaLayout,soyaSite,x0,z0,x1,z1,{model,now:clock.t,comp:clock.comp,camp:journal?.soyaBook.memory.camp,ground:surfaceAt})==='ok')return 'ok';
-        if(mungapLand&&mungapSite&&guardedTrainingWalk((x,z)=>mungapTrainingWalkable(mungapLand!,mungapSite!,x,z),x0,z0,x1,z1)==='ok')return 'ok';
+        if(mungapLand&&mungapSite&&guardedTrainingWalk((x,z)=>mungapTrainingWalkable(mungapLand!,mungapSite!,x,z)&&(!mungap?.state||!gardenBlocksPoint(mungap.state,x,z)),x0,z0,x1,z1)==='ok')return 'ok';
         return 'wall';
       }
       if(soijakScene?.walkGate(x0,z0,x1,z1)==='wall')return 'wall';
@@ -2773,11 +2782,22 @@ async function init(): Promise<void> {
       const [{MungapAboard},{minMungapHullDepth}] = await Promise.all([import('./mungap/aboard'),import('./mungap/layout')]);
       const testStart={x:-499,z:1018,h:0};
       // An opt-in test starts at W only if the actual hull is safe at starting tide.
+      const mappedMungap=realWalks.find(w=>w.site.id==='dj-map-mungap'&&w.road.length>1);
+      const mappedEnd=mappedMungap?.road.at(-1);
+      const trainingArea=(x:number,z:number)=>!!mungapLand&&!!mungapSite&&pl.mooring?.berth.pierId===GAME_MUNGAP_PIER&&mungapTrainingWalkable(mungapLand,mungapSite,x,z);
+      const mappedArea=(x:number,z:number)=>!!mappedMungap&&pl.mooring?.berth.pierId===mappedMungap.site.id&&mappedWalkable([mappedMungap],null,x,z);
       if(DJ_INTEGRATED||minMungapHullDepth(testStart,level(model,START),playH,hf.size*BOAT_LIMIT_FRAC)>=.95) {
         mungap = new MungapAboard({
-          store,scene:sea.scene,boat:actors.boat,terrainSurface:surfaceAt,navHeight:playH,
+          store,scene:sea.scene,boat:actors.boat,terrainSurface:baseMungapGround,navHeight:playH,
           archipelago:DJ_POT,shoreDecoration:DJ_SHORE,openCabin:DJ_INTEGRATED?()=>{void cabin?.open();}:undefined,
-          landHere:mungapLand&&mungapSite?()=>pl.mode==='walk'&&pl.walkSupport.kind==='ground'&&pl.mooring?.berth.pierId===GAME_MUNGAP_PIER&&mungapTrainingWalkable(mungapLand!,mungapSite!,pl.pl.x,pl.pl.z)?mungapTrainingNode(mungapLand!,pl.pl.x,pl.pl.z):null:undefined,
+          villageRoutes:!!mungapLand&&!!mungapSite,mappedWorkshop:!!mappedMungap,
+          routeSurface:mungapLand?.walkSurface,
+          hour:()=>clock.hourOfDay(),greetingAudio:audio,
+          gardenTerrain:mungapLand?()=>({ground:baseMungapGround,waterGround:playH,highWater:tideEnvelope(model)[1],blocked:(x,z)=>groundExcluded(x,z)||harbor.keepOut(x,z)}):undefined,
+          harborPoint:mappedMungap?pierPoint(mappedMungap.site,mappedMungap.site.len,0):undefined,
+          landArea:mungapLand&&mungapSite?trainingArea:mappedMungap?mappedArea:undefined,
+          landHere:mungapLand&&mungapSite?()=>trainingArea(pl.pl.x,pl.pl.z)?mungapTrainingNode(mungapLand!,pl.pl.x,pl.pl.z):null:
+            mappedEnd?()=>mappedArea(pl.pl.x,pl.pl.z)&&Math.hypot(pl.pl.x-mappedEnd.x,pl.pl.z-mappedEnd.z)<=2?'O':null:undefined,
           limit:hf.size*BOAT_LIMIT_FRAC,play:pl,
           active:()=>started,
           blocked:()=>!!pl.uiLock || !started || !!photo?.isOpen || !!photo?.fullAsking || neighborReading() || rollbook.isOpen || search.isOpen,
@@ -2786,7 +2806,7 @@ async function init(): Promise<void> {
           direction:()=>input.read(),
           leverNeutral:()=>lever.step===0,
           lock:()=>{syncLocks();syncButtons();},
-          neutral:()=>{input.releaseAll();neutralLeverIfNeeded();},
+          neutral:()=>{input.quarantineMovement();input.resetRun();input.releaseAll();neutralLeverIfNeeded();},
           onClose:()=>{discardMungapFrame=true;syncLocks();syncButtons();},
           rollbook:trigger=>rollbook.openChapter(trigger,'mungap-garden','mungap-first-pot'),
           notify:(msg)=>toaster.show(msg,4),

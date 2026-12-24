@@ -783,6 +783,8 @@ export const IJAK_CORE_T = {
 
 /** 문갑도 선상 시험: 운항 잠금/기록 공지. */
 export const MUNGAP_ABOARD_T = {
+  tools: '도구 (G)', bag: '가방 (B)', stroll: '창작 마을 산책', strollHint: '길을 따라 다음 생활 공간으로 이동해 보세요.',
+  mappedWorkshop: '지도 기반 선착장 · 창작 공방 체험', mappedWorkshopHint: '검증된 게임 접안로 끝에서 가상 생활 체험을 열어요. 실제 공방이나 실제 마을 경로가 아닙니다.',
   intro: '문갑도 앞에서 배를 멈추고 선상 작업대를 열어 화분을 만들고 꽃을 나눠 보세요. 지금은 배 위에서만 체험할 수 있어요.',
   reasons: {
     inactive: '', outside: '문갑도 앞 작업 수역에 들어와 주세요.',

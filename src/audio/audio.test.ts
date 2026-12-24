@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { GameAudio, onFirstGesture, type CtxLike, type GainLike, type OscLike, type SrcLike } from './audio';
 import { greetingEvents } from '../ijak/greeting';
 import { MASTER_GAIN, seaNoise, shoreDistance, shutterNoise, toneNotes, waveGain } from './synth';
@@ -654,5 +654,53 @@ describe('덕적군도 귀항곡(Q65–68)',()=>{
     expect(old.every(v=>v.stops.at(-1)!<=1.025+1e-8)).toBe(true);
     expect(a.archipelagoAudioTime).toBeNull();
     a.setHidden(true);expect(a.playArchipelagoReturn(3)).toBeNull();
+  });
+});
+
+describe('Mungap recorded media',()=>{
+  it('plays only the requested local clip, cancels on mute, hide, replace and explicit stop',async()=>{
+    const clips: Clip[]=[];
+    class Clip {
+      volume=1;onended:(()=>void)|null=null;
+      play=vi.fn(async()=>undefined);pause=vi.fn();removeAttribute=vi.fn();load=vi.fn();
+      constructor(readonly src:string){clips.push(this);}
+    }
+    vi.stubGlobal('Audio',Clip);
+    try {
+      const a=new GameAudio(false);
+      expect(await a.playMungapClip('festival')).toBe(false);
+      expect(clips).toHaveLength(0);
+      a.setEnabled(true);expect(await a.playMungapClip('festival')).toBe(true);
+      expect(clips[0].src).toMatch(/audio\/mungap\/festival\.mp3$/);
+      expect(clips[0].volume).toBeLessThan(1);
+      expect(await a.playMungapClip('wind')).toBe(true);
+      expect(clips[0].pause).toHaveBeenCalledOnce();
+      a.setHidden(true);expect(clips[1].pause).toHaveBeenCalledOnce();
+      expect(await a.playMungapClip('soil')).toBe(false);
+      a.setHidden(false);expect(await a.playMungapClip('soil')).toBe(true);
+      a.setEnabled(false);expect(clips[2].pause).toHaveBeenCalledOnce();
+      a.setEnabled(true);expect(await a.playMungapClip('wind')).toBe(true);
+      a.cancelMungapClip();expect(clips[3].pause).toHaveBeenCalledOnce();
+      a.cancelMungapClip();expect(clips[3].pause).toHaveBeenCalledOnce();
+    } finally {vi.unstubAllGlobals();}
+  });
+  it('does not cancel replacement media after an earlier play rejects late',async()=>{
+    let reject!:(reason:Error)=>void;
+    const clips:Clip[]=[];
+    class Clip {
+      volume=1;onended:(()=>void)|null=null;pause=vi.fn();load=vi.fn();removeAttribute=vi.fn();
+      constructor(readonly src:string){clips.push(this);}
+      play(){return this.src.endsWith('festival.mp3')?new Promise<void>((_,r)=>{reject=r;}):Promise.resolve();}
+    }
+    vi.stubGlobal('Audio',Clip);
+    try{
+      const a=new GameAudio();
+      const first=a.playMungapClip('festival');
+      expect(await a.playMungapClip('wind')).toBe(true);
+      reject(new Error('replaced'));expect(await first).toBe(false);
+      expect(clips[0].pause).toHaveBeenCalledOnce();
+      expect(clips[1].pause).not.toHaveBeenCalled();
+      a.cancelMungapClip();
+    }finally{vi.unstubAllGlobals();}
   });
 });

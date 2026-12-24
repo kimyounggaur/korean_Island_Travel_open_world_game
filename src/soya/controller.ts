@@ -66,7 +66,7 @@ function marker(s:SoyaSample|SoyaSampleInput,ghost=false){
   return g;
 }
 function paperBase(){const g=svgNode('g');g.append(svgNode('rect',{width:960,height:720,fill:'#FFF5DA'}));for(const [x,y] of [[30,30],[930,30],[30,690]])g.append(svgNode('path',{d:`M${x-12} ${y}h24 M${x} ${y-12}v24`,stroke:'#7D9D9B','stroke-width':2,opacity:'.65'}));return g;}
-function drawing(s:SoyaSample|SoyaSampleInput){
+export function drawing(s:SoyaSample|SoyaSampleInput){
  const svg=svgNode('svg',{viewBox:'0 0 960 720',role:'img','aria-label':`${sampleTitle(s)}, ${signed(s.heightMm)}, ${EVIDENCE[s.evidence]}`});svg.classList.add('sy-paper-svg'); svg.append(paperBase(),waterLayer(s),marker(s));return svg;
 }
 let nextClip=0;
