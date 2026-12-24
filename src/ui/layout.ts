@@ -14,6 +14,14 @@ export interface Box {
   bottom: number;
 }
 
+/** A short landscape screen needs the borrowed compass alongside the
+ * tool buttons. Put a button-width gap between the tide card and the tools. */
+export function landscapeCompassPosition(w: number, h: number, tide: Box, tools: Box, size: number): { left: number; top: number } | null {
+  if (h > 480 || w < 480 || w < h) return null;
+  const left = tools.left - size - 8;
+  return left >= tide.right + 8 ? { left: Math.round(left), top: Math.round(tools.top) } : null;
+}
+
 export function computeMsgsLayout(
   w: number,
   tide: { top: number; right: number; bottom: number },
@@ -44,15 +52,19 @@ export function layoutMsgs(): void {
   const tools = document.getElementById('tools');
   if (!m || !tide || !tools) return;
   const toolsBox = tools.getBoundingClientRect();
+  const tideBox = tide.getBoundingClientRect();
   // 작은 해도는 오른쪽 위 단추 줄 바로 아래(8 px). 단추 줄이 한 줄이든 2×2든 따라간다
   const mini = document.getElementById('miniMap');
   let miniBox: Box | null = null;
   if (mini && !mini.hidden) {
-    mini.style.top = `${Math.round(toolsBox.bottom + 8)}px`;
+    const pos = mini.hasAttribute('data-compass') ? landscapeCompassPosition(innerWidth, innerHeight, tideBox, toolsBox, mini.offsetWidth) : null;
+    mini.style.left = pos ? `${pos.left}px` : '';
+    mini.style.right = pos ? 'auto' : '';
+    mini.style.top = `${pos ? pos.top : Math.round(toolsBox.bottom + 8)}px`;
     const r = mini.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) miniBox = r;
   }
-  const r = computeMsgsLayout(innerWidth, tide.getBoundingClientRect(), toolsBox, miniBox);
+  const r = computeMsgsLayout(innerWidth, tideBox, toolsBox, miniBox);
   m.style.top = `${r.top}px`;
   m.style.width = `${r.width}px`;
 }

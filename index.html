@@ -16,9 +16,10 @@
   <section id="tide" class="card" aria-label="물때 시계">
     <div class="lv"><div><div class="lab">물 높이</div><div id="tnum">+0.0 m</div></div><div id="tst"></div></div>
     <canvas id="tchart" aria-hidden="true"></canvas>
-    <div class="meta"><span id="tclock">07:00</span><span id="tphase">사리 무렵</span><span id="tcomp">1분 = 바다 1시간</span></div>
+    <div class="meta"><span id="tclock">07:00</span><span id="tphase">사리 무렵</span><span id="tcomp">1분 = 바다 1시간</span><span id="seawayLandscape" hidden></span></div>
     <div id="tnext"></div>
     <div class="skip"><button class="btn" id="skLow" type="button" aria-label="썰물 때까지 시간 건너뛰기"><svg viewBox="0 0 24 24"><path d="M5 6l7 6-7 6M13 6l7 6-7 6"/></svg>썰물로</button><button class="btn" id="skHigh" type="button" aria-label="밀물 때까지 시간 건너뛰기"><svg viewBox="0 0 24 24"><path d="M5 6l7 6-7 6M13 6l7 6-7 6"/></svg>밀물로</button></div>
+    <button id="seawayStrip" type="button" hidden aria-haspopup="dialog"><span id="seawayStripTitle"></span><strong id="seawayStripNext"></strong></button>
     <section id="pierHud" class="card pier-hud" aria-label="선착장 접근 안내" hidden>
       <h2 id="pierName"></h2>
       <div class="pier-state"><span id="pierIcon" aria-hidden="true"></span><span id="pierStatus" role="status" aria-live="polite"></span></div>
@@ -89,6 +90,7 @@
     <p id="stModel" hidden>지금의 물때는 연습용 모형입니다.</p>
     <div class="depart">
       <button id="go" type="button">출항하기<svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></button>
+      <button id="stSeaway" type="button" aria-haspopup="dialog" hidden>뱃길 고르기</button>
       <button id="stSearch" class="link" type="button" aria-haspopup="dialog">통합 검색</button>
       <button id="stRollbook" class="link" type="button" aria-haspopup="dialog">롤북</button>
       <button id="stAbout" class="link" type="button">정보 · 자료 출처</button>
@@ -232,6 +234,20 @@
 <aside class="sheet" id="about" aria-label="정보와 자료 출처" aria-hidden="true" inert>
   <header><h2>정보 · 자료 출처</h2><button class="x" type="button" data-close aria-label="닫기">✕</button></header>
   <div id="aboutBody"></div>
+</aside>
+
+<aside class="sheet seaway-sheet" id="seawayPick" role="dialog" aria-modal="true" aria-labelledby="seawayPickHead" aria-hidden="true" inert>
+  <header><h2 id="seawayPickHead">뱃길 고르기</h2><button class="x" type="button" data-close aria-label="닫기">✕</button></header>
+  <p id="seawayIntro"></p>
+  <div id="seawayCards"></div>
+  <div id="seawaySwitch" hidden></div>
+  <nav id="seawayLinks"></nav>
+  <p id="seawayNote"></p>
+</aside>
+
+<aside class="sheet seaway-sheet" id="seawayEnd" role="dialog" aria-modal="true" aria-labelledby="seawayEndHead" aria-hidden="true" inert>
+  <header><h2 id="seawayEndHead"></h2><button class="x" type="button" data-close aria-label="닫기">✕</button></header>
+  <div id="seawayEndBody"></div>
 </aside>
 
 <aside class="sheet" id="settings" aria-label="설정" aria-hidden="true" inert>

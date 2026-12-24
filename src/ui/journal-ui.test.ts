@@ -4,7 +4,7 @@ import { StampBook } from '../journal/stamps';
 import { MemoryStore } from '../journal/store';
 import { esc, hoursText, isNeighborPair, JournalUi, JT } from './journal-ui';
 import * as NeighborData from '../data/neighbors';
-import { JOURNAL_NEIGHBOR_T } from './texts';
+import { JOURNAL_NEIGHBOR_T, SEAWAY_T } from './texts';
 import { saveCard, deleteCard, placeCard } from '../soijak/cards';
 import { blankDraft } from '../soijak/postcard';
 import { noteText } from '../village/notes';
@@ -29,6 +29,52 @@ describe('항해록 화면 글자', () => {
     expect(JT.storage).toBe('기록은 이 기기 안에만 저장됩니다.');
     expect(JT.quizOpts.filter(([, ok]) => ok).map(([l]) => l)).toEqual(['대개 두 번']);
   });
+});
+
+it('뱃길 선택은 켜진 때만 찾은 것에 표시하고, 완료한 번호만 설명한다', async () => {
+  const journal = new Journal(new MemoryStore(), new StampBook(), () => {});
+  await journal.init();
+  const body = {innerHTML:'',addEventListener:vi.fn(),closest:()=>null};
+  const ui = new JournalUi(journal,()=>[],body as unknown as HTMLElement,()=>{});
+  const open=vi.fn();
+  const clear=vi.fn();
+  let ids: ('bar'|'compass')[] = ['bar'];
+  ui.configureSeaway({enabled:false,done:()=>ids,open,clear});
+  ui.render();
+  expect(body.innerHTML).not.toContain('id="jSeaway"');
+  expect(body.innerHTML).not.toContain(SEAWAY_T.doneH);
+  ui.configureSeaway({enabled:true,done:()=>ids,open,clear});
+  ui.render();
+  expect(body.innerHTML).toContain('id="jSeaway"');
+  expect(body.innerHTML).toContain(SEAWAY_T.doneH);
+  expect(body.innerHTML).toContain(SEAWAY_T.done.bar);
+  expect(body.innerHTML).not.toContain(SEAWAY_T.done.compass);
+  ids=[];
+  ui.render();
+  expect(body.innerHTML).not.toContain(SEAWAY_T.doneH);
+  expect(body.innerHTML).toContain('id="jSeaway"');
+  expect(journal.unseen).toBe(0);
+});
+
+it('항해록 기록 지우기를 확인하면 뱃길이 꺼져 있어도 완료 번호를 함께 지운다', async () => {
+  const journal = new Journal(new MemoryStore(), new StampBook(), () => {});
+  await journal.init();
+  const handlers = new Map<string,(e:Event)=>void>();
+  const b = {id:'jClear',dataset:{},textContent:'',disabled:false,classList:{add:vi.fn(),remove:vi.fn()},
+    scrollIntoView:vi.fn(),closest:()=>b};
+  const body = {innerHTML:'',addEventListener:(event:string,fn:(e:Event)=>void)=>handlers.set(event,fn),closest:()=>null,
+    setAttribute:vi.fn(),removeAttribute:vi.fn(),contains:()=>true};
+  const cleared = vi.fn();
+  const clear = vi.fn();
+  const ui = new JournalUi(journal,()=>[],body as unknown as HTMLElement,cleared);
+  ui.configureSeaway({enabled:false,done:()=>['bar'],open:vi.fn(),clear});
+  const click = () => handlers.get('click')!({target:b} as unknown as Event);
+  click();
+  expect(clear).not.toHaveBeenCalled();
+  click();
+  await new Promise(resolve=>setTimeout(resolve,0));
+  expect(clear).toHaveBeenCalledOnce();
+  expect(cleared).toHaveBeenCalledOnce();
 });
 
 

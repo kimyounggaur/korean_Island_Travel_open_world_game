@@ -65,6 +65,21 @@ function clockToast(){
   const t=new Toaster(el as unknown as HTMLElement,()=>now);
   return {el,t,step:(s:number)=>{const dt=s-now;now=s;t.tick(dt);}};
 }
+it('뱃길 말은 대기 중인 기록이나 경고를 건너뛰지 않는다',()=>{
+  const {el,t,step}=clockToast();
+  t.queue('먼저 기록','record');
+  expect(t.showIfQuiet('뱃길')).toBe(false);
+  step(1);
+  expect(el.textContent).toBe('먼저 기록');
+  expect(t.showIfQuiet('뱃길')).toBe(false);
+  step(4.3);
+  t.canShow=()=>false;
+  expect(t.showIfQuiet('뱃길')).toBe(false);
+  t.canShow=()=>true;
+  expect(t.showIfQuiet('뱃길')).toBe(true);
+  expect(el.textContent).toBe('뱃길');
+  expect(t.waiting).toBe(0);
+});
 it('collects for .6s from first, deduplicates and distinguishes hints',()=>{
   const {el,t,step}=clockToast();
   t.queue('one','a'); step(.599);expect(t.busy).toBe(false);

@@ -10,3 +10,8 @@
 @media (max-width: 359px), (max-height: 480px) {
   #miniMap[data-compass]:not([hidden]) { width: 72px; height: 72px }
 }
+/* Landscape: align the compass with the tool buttons instead of the action
+   buttons below. layout.ts chooses the horizontal position from the tool box. */
+@media (max-height: 480px) and (min-width: 480px) and (orientation: landscape) {
+  #miniMap[data-compass]:not([hidden]) { width: 58px; height: 58px }
+}

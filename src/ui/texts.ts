@@ -2807,8 +2807,6 @@ export const DJ_MAP_T = {
   bridgeGuide: '공개지도 선형과 공개 제원을 바탕으로 축소 재현한 교량입니다. 진리도우선착장에서 내려 길을 따라 왕복하세요. 교각과 상판 고도·통과 높이는 실측되지 않아 배는 교량 아래를 통과할 수 없습니다. 지도 데이터 © OpenStreetMap 기여자 (ODbL).',
 } as const;
 
-
-
 /** 물 밑 읽기 — shared Korean copy for the game model and depth UI. */
 export const UNDERSEA_T = {
   action: '물 밑', actionLabel: '물 밑 (B)', captureExposed: '드러난 모습 담기', stop: '그만 보기', look: '물 밑 보기', measure: '깊이 재기',
@@ -3140,3 +3138,72 @@ export const SM_UI_T = {
 } as const;
 
 export const DJ_SOIJAK_LINK_T = {missing:'소이작도 엽서를 찾을 수 없어요.',prefix:'소이작도 엽서 ',cover:'표지',face:'면'} as const;
+
+/** 뱃길(상세 설계서 7장). 바다 시각·거리의 실제 값을 넣지 않는다. */
+export const SEAWAY_T = {
+  pick: '뱃길 고르기',
+  intro: '주제가 있는 짧은 항해예요. 고르지 않아도 어디든 갈 수 있어요.',
+  note: '게임 속 뱃길이에요. 실제 항로나 여행 일정이 아닙니다.',
+  host: (name: string) => `길잡이 ${name}`,
+  otherSea: '덕적군도',
+  rule: '규칙 하나',
+  today: '오늘',
+  chipNow: '지금 좋아요',
+  chipGoing: '가는 중',
+  chipDone: '다녀옴',
+  bar: {title:'풀등 뱃길',host:'하늘',meta:'탐사선 → 걷기 · 물때 한 번',rule:'서두르지 않기. 시간도 순위도 없어요'},
+  compass: {title:'옛 뱃사람 뱃길',host:'도윤',meta:'탐사선 · 밀물에 건너기',rule:'건너는 동안 작은 해도 대신 나침반'},
+  ink: {title:'먹빛 뱃길',host:'',meta:'탐사선 · 짧은 체험',rule:'두 산이 겹치는 순간을 담기'},
+  stops: {
+    bar:'풀등',buoy:'큰풀안 앞 관측 부표','ijak-pier':'대이작 선착장',plaza:'대합실 앞 마당',
+    'soijak-pier':'소이작 선착장',lookout:'소이작도 풀등전망대',
+  },
+  barNone: '이번 물때에는 풀등이 드러나지 않아요.',
+  crossNow: (s:string) => `지금 대이작 선착장에서 떠나기 좋아요 · ${s}까지`,
+  crossLater: (s:string) => `대이작 선착장에서 ${s}부터 떠나기 좋아요`,
+  crossNone: '두 선착장이 함께 열리는 때를 찾지 못했어요.',
+  otherSeaLine: '다른 바다예요. 고르면 덕적군도 바다를 열어요.',
+  otherSeaInGame: '다른 바다예요. 시작 화면에서 고를 수 있어요.',
+  next: (s:string) => `다음 · ${s}`,
+  ended: '맺음 한 장 보기',
+  allReached: '뱃길을 다 돌았어요.',
+  barLabel: (title:string,next:string) => `${title}. 다음 ${next}. 누르면 뱃길 설명이 열려요`,
+  endedLabel: (title:string) => `${title}. 맺음 한 장 보기`,
+  started: (title:string) => `${title}을 떠나요.`,
+  startedHint:'물때 카드에서 다음 한 곳을 볼 수 있어요.',
+  showOnChart:'해도에서 보기',
+  quit:'그만두기',
+  quitDone:'뱃길을 그만뒀어요. 언제든 다시 고를 수 있어요.',
+  switchAsk:(title:string) => `지금 가는 뱃길을 그만두고 ${title}로 바꿀까요?`,
+  switchYes:'바꾸기',
+  switchNo:'그대로 가기',
+  lentNote:'지금은 뱃길이 켜 두었어요. 건너고 나면 원래 설정으로 돌아가요.',
+  allDone:(title:string) => `${title}을 다 돌았어요. 물때 카드의 뱃길 줄을 누르면 맺음 한 장을 볼 수 있어요.`,
+  allDoneLandscape:(title:string) => `${title}을 다 돌았어요. 항해록의 찾은 것에서 뱃길 고르기를 열면 맺음 한 장을 볼 수 있어요.`,
+  barGuide:'다음 밀물에 대이작 선착장이 열려요. 풀등 뱃길은 대합실 앞 마당에서 끝나요.',
+  barHost:'길잡이 하늘은 썰물이면 큰풀안 조망 쉼터에 있어요.',
+  compassWait:'대이작 선착장은 밀물 앞뒤에만 열려요. 가까이 가면 열리는 때가 보여요.',
+  compassPlaza:'소이작까지는 작은 해도 없이 가 봐요. 배에 타면 나침반이 보여요.',
+  compassCompare:'어디쯤인지 궁금하면 나침반을 눌러 ‘내 자리 짚어 보기’를 해 보세요.',
+  compassArrived:'잘 건너왔어요. 뭍에서는 작은 해도가 돌아와요. 풀등전망대까지 걸어가 보세요.',
+  compassArrivedNoLookout:'잘 건너왔어요. 뭍에서는 작은 해도가 돌아와요. 안전한 선착장에서 뱃길을 마쳐요.',
+  compassHost:'길잡이 도윤은 밀물이면 대합실 앞 마당에 있어요.',
+  endTitle:(title:string) => `${title}을 다녀왔어요`,
+  endPhotos:'뱃길에서 남은 사진이에요. 남길 사진을 골라 주세요.',
+  endNoPhotos:'이번 뱃길에는 남은 사진이 없어요.',
+  visited:'들른 곳',
+  keep:(n:number) => `고른 사진 남기기 (${n}장)`,
+  kept:(n:number) => `사진 ${n}장을 앨범에 넣었어요.`,
+  albumFull:'앨범에 자리가 모자라요. [사진과 그림]에서 정리한 뒤 다시 남길 수 있어요.',
+  keepError:'사진을 남기지 못했어요. 다시 시도해 주세요.',
+  finish:'마치기',
+  noScore:'점수, 순위, 걸린 시간은 남기지 않아요.',
+  others:'다른 뱃길 보기',
+  photoAlt:(s:string) => `${s}에서 남은 사진`,
+  photoPick:(s:string,picked:boolean) => `${s} 사진, ${picked ? '고름' : '고르지 않음'}`,
+  photoKept:(s:string) => `${s} 사진, 앨범에 남김`,
+  doneH:'다녀온 뱃길',
+  done:{bar:'풀등을 걷고 대합실 앞 마당까지 다녀왔어요.',compass:'나침반을 보며 소이작으로 건너갔어요.'},
+  temporary:'이 기기에는 저장하지 못해, 지금 접속해 있는 동안만 기억해요.',
+  rollbook:'뱃길 고르기. 시작 화면의 [뱃길 고르기]에서 주제가 있는 짧은 항해를 고를 수 있어요. 고르면 물때 카드에 다음에 갈 한 곳이 보여요. 고르지 않아도, 가다가 그만둬도 잃는 것은 없어요. 게임 속 뱃길이고 실제 항로가 아닙니다.',
+} as const;

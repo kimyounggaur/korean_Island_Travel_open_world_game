@@ -9,6 +9,7 @@ import { enableGimpoTraining } from '../gimpo/entry';
 import { SOIJAK_FEATURES, type SoijakFeatures } from './soijak-content';
 import type { SailingFeatures } from '../play/sailing-features';
 import type { UnderseaFeatures } from '../play/undersea';
+import { SEAWAY_T } from '../ui/texts';
 
 export interface RollbookCard {
   readonly id: string;
@@ -638,6 +639,7 @@ export interface MungapRollbookOptions {
   readonly sailing?: SailingFeatures;
   readonly undersea?: UnderseaFeatures;
   readonly archipelago?: ArchipelagoRollbookOptions;
+  readonly seaway?: boolean;
   /** 실제 육상 경로 검수 완료 후에만 true로 제공한다. */
   readonly land?: boolean;
 }
@@ -704,7 +706,7 @@ export function getRollbookSections(options: MungapRollbookOptions = {}): readon
     ...card,
     body: card.body.replace('시작 화면에서 [문갑도 선상 체험]을 누른 뒤 [출항하기]를 선택하세요.', '덕적군도 해도에서 문갑도 선상 작업대를 확인하고 배로 직접 항해하세요.'),
   } : card) : selectedCards;
-  const guidance=sailingGuidance(base,options.sailing).map(section=>({
+const guidance=sailingGuidance(base,options.sailing).map(section=>({
     ...section,cards:section.cards.map(card=>{
       if(card.id!=='local-map'||!options.undersea||(!options.undersea.depth&&!options.undersea.look))return card;
       const f=options.undersea;
@@ -715,6 +717,8 @@ export function getRollbookSections(options: MungapRollbookOptions = {}): readon
         '게임 속 바다 모형의 깊이예요. 실제 항해에는 쓸 수 없어요.'};
     })
   }));
-  return [...guidance, { ...MUNGAP_ROLLBOOK_SECTION, cards },
+  const voyages = options.seaway ? guidance.map(section => ({...section, cards: section.cards.map(card =>
+    card.id === 'local-map' ? {...card, body: `${card.body}\n\n${SEAWAY_T.rollbook}`} : card)})) : guidance;
+  return [...voyages, { ...MUNGAP_ROLLBOOK_SECTION, cards },
     ...(options.archipelago ? archipelagoRollbookSections(options.archipelago) : [])];
 }

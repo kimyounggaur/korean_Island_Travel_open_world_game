@@ -154,6 +154,47 @@ describe('PhotoFlow 상태 기계와 오류 처리', () => {
     for (const c of cleanups.reverse()) c();
   });
 
+  it('뱃길 사진은 임시로만 담고, 고른 자유 사진만 앨범에 추가한다', async () => {
+    let allowed = true;
+    let shots = 0;
+    const ctx = makeFlow({ canShoot: () => allowed, capture: () => { shots++; return VALID_JPEG_URL; } });
+    cleanups.push(() => ctx.dom.restore());
+    const capture = ctx.flow.captureSeaway()!;
+    expect(capture.url).toBe(VALID_JPEG_URL);
+    expect(capture.input).toMatchObject({ vp: '', slot: 'free', clock: '12:00', t: 6, level: -3 });
+    expect(capture.input.blob.type).toBe('image/jpeg');
+    expect(ctx.journal.count()).toBe(0);
+    expect(ctx.flow.isOpen).toBe(false);
+    expect(ctx.events).toEqual([]);
+    expect(ctx.toasts).toEqual([]);
+    allowed = false;
+    expect(ctx.flow.captureSeaway()).toBeNull();
+    expect(shots).toBe(1);
+    // Saving from the closing sheet is not a new free-photo capture, so
+    // canShoot may now be false while the sheet blocks normal movement.
+    expect(await ctx.flow.saveSeawayPhoto(capture.input)).toBe('saved');
+    expect(ctx.journal.count()).toBe(1);
+    expect(ctx.flow.fullAsking).toBe(false);
+    expect(ctx.events).toEqual([]);
+  });
+
+  it('뱃길 맺음에서 앨범이 가득 차면 기존 사진을 전혀 지우지 않는다', async () => {
+    const ctx = makeFlow();
+    cleanups.push(() => ctx.dom.restore());
+    const capture = ctx.flow.captureSeaway()!;
+    for (let i = 0; i < 59; i++) {
+      await ctx.journal.addPhoto({ vp: '', slot: 'free', blob: new Blob(['old']), clock: '07:00', level: 0, t: 1 });
+    }
+    expect(await ctx.flow.saveSeawayPhoto(capture.input)).toBe('saved');
+    const ids = ctx.journal.photos.map(p => p.id);
+    expect(ids).toHaveLength(60);
+    expect(await ctx.flow.saveSeawayPhoto(capture.input)).toBe('full');
+    expect(ctx.journal.photos.map(p => p.id)).toEqual(ids);
+    expect(ctx.flow.fullAsking).toBe(false);
+    expect(ctx.dom.ids.get('photoFull')!.classList.contains('on')).toBe(false);
+    expect(ctx.events).toEqual([]);
+  });
+
   it('관측 사진을 찍으면 onOpen(false) 뒤에 shutter가 불려 사람 포즈가 재생될 수 있다', async () => {
     const ctx = makeFlow({ lv: -3 });
     cleanups.push(() => ctx.dom.restore());

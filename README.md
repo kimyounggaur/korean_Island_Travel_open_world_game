@@ -21,10 +21,15 @@ Node.js 22.12 이상에서 `npm ci`를 한 번 실행하고 `npm run sailing`으
 | `/?preview=seamark` | 물표·나침반·주민 길 설명 | `VITE_SEAMARK=1` |
 | `/?preview=craft` | 내 배의 뱃사람 수첩 | `VITE_SEAMANSHIP=1` |
 | `/?preview=mooring` | 손으로 배 매기·도윤 연습 | `VITE_HAND_MOORING=1` |
+| `/?preview=seaway-pick` | 주제가 있는 뱃길 고르기 | `VITE_SEAWAY_PICK=1` |
+| `/?preview=seaway` | 뱃길 고르기·가는 중 안내 | `VITE_SEAWAY_PICK=1`, `VITE_SEAWAY_GUIDE=1` |
+| `/?preview=seaway-all` | 뱃길 안내·사진·맺음 | 위 두 값과 `VITE_SEAWAY_CLOSE=1` |
 
 일반 개발 서버에서 확인하는 주소다. 미리 보기 값이 둘 이상이면 주소 요청을 무시한다. `VITE_SAILING_PREVIEW=0`으로 주소에 의한 시험 활성화도 차단할 수 있다. `/?terrain=practice-sea&preview=mooring`은 본편 경험이 쌓이지 않는 연습 바다다. 게임의 길 설명, 수위와 매듭은 실제 항해에 쓰지 않는다.
 
 Vercel 운영 빌드에서는 세 가지 항해 기능이 제공되며, 플레이어의 두 사용 설정은 처음에 꺼져 있다. 특정 기능을 제공하지 않으려면 운영 빌드의 해당 `VITE_` 값을 `0`으로 지정한다. 미리 보기와 일반 로컬 빌드에는 이 운영 기본값을 적용하지 않는다.
+
+뱃길은 이작 권역에만 적용하며 운영 기본값은 꺼 둡니다. 먹빛은 덕적군도 통합판의 기존 체험 링크로 연결되는 카드입니다. 검증된 육상 마디만 사용하고 다녀온 번호만 기기에 저장합니다.
 
 ## 처음 항해하기
 

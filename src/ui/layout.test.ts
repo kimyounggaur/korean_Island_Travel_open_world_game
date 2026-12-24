@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeMsgsLayout } from './layout';
+import { computeMsgsLayout, landscapeCompassPosition } from './layout';
 
 describe('알림·경고(#msgs) 자리 계산', () => {
   const noOverlap = (w: number, tide: { top: number; right: number; bottom: number }, tools: { left: number }) => {
@@ -42,6 +42,22 @@ describe('알림·경고(#msgs) 자리 계산', () => {
     const wideLand = noOverlap(863, { top: 10, right: 222, bottom: 185 }, { left: 643 });
     expect(wideLand.top).toBe(10);
     expect(wideLand.width).toBe(395);
+  });
+});
+
+describe('가로 폰 나침반', () => {
+  it('오른쪽 아래 높이 보기·사진 대신 도구 모음 왼쪽에 둔다', () => {
+    const tide = { left: 10, top: 10, right: 222, bottom: 170 };
+    const tools = { left: 703, top: 10, right: 853, bottom: 164 };
+    const p = landscapeCompassPosition(863, 360, tide, tools, 58)!;
+    expect(p).toEqual({ left: 637, top: 10 });
+    expect(p.left).toBeGreaterThan(tide.right);
+    expect(p.left + 58).toBeLessThan(tools.left);
+    expect(p.top + 58).toBeLessThan(186); // 높이 보기의 기존 윗변
+    const m = computeMsgsLayout(863, tide, tools, { ...p, right: p.left+58, bottom: p.top+58 });
+    expect(863/2 + m.width/2).toBeLessThan(p.left);
+    expect(landscapeCompassPosition(412, 839, tide, tools, 46)).toBeNull();
+    expect(landscapeCompassPosition(1280, 720, tide, tools, 46)).toBeNull();
   });
 });
 

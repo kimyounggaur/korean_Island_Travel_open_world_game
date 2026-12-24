@@ -5,6 +5,7 @@ import { ROLLBOOK_SECTIONS, rollbookSections, MUNGAP_ROLLBOOK_SECTION, getRollbo
 import { soijakFeatures } from '../data/soijak-content';
 import { enableGimpoObservation } from '../data/neighbors';
 import { SOIJAK_FEATURES } from '../data/soijak-content';
+import { SEAWAY_T } from './texts';
 
 describe('그림 롤북의 교육 내용과 삽화', () => {
   const cards = ROLLBOOK_SECTIONS.flatMap((section) => section.cards);
@@ -129,6 +130,20 @@ describe('문갑도 롤북 검증 범위', () => {
 });
 
 describe('항해 놀이 롤북의 기능 조합', () => {
+  it('뱃길 안내는 활성화된 경우에만 기존 삽화에 한 단락 추가한다', () => {
+    const base=getRollbookSections().flatMap(s=>s.cards);
+    const enabled=getRollbookSections({seaway:true}).flatMap(s=>s.cards);
+    expect(enabled.map(c=>c.image)).toEqual(base.map(c=>c.image));
+    expect(base.find(c=>c.id==='local-map')!.body).not.toContain(SEAWAY_T.rollbook);
+    expect(enabled.find(c=>c.id==='local-map')!.body).toContain(SEAWAY_T.rollbook);
+  });
+  it('물 밑 읽기와 뱃길 안내를 함께 켜면 두 안내가 모두 남는다', () => {
+    const sections=getRollbookSections({seaway:true,undersea:{depth:true,look:true,pair:true}});
+    const body=sections.flatMap(s=>s.cards).find(c=>c.id==='local-map')!.body;
+    expect(body).toContain(SEAWAY_T.rollbook);
+    expect(body).toContain('깊이를 재세요');
+    expect(body).toContain('물 밑 보기');
+  });
   it.each([0,1,2,3,4,5,6,7])('제공하는 조작만 기존 삽화에 안내한다 (조합 %i)', mode => {
     const sailing = {
       seamarkAvailable: !!(mode & 4), craftAvailable: !!(mode & 2),

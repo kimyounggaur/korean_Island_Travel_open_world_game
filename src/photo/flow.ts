@@ -23,6 +23,12 @@ export interface ObsSpot extends ObsViewpoint {
   highLevel?: number;
 }
 
+/** A free frame held only in the active voyage. It is not a journal record. */
+export interface SeawayCapture {
+  input: PhotoInput;
+  url: string;
+}
+
 export interface FlowDeps {
   camera: THREE.PerspectiveCamera;
   /** 주어진 카메라로 960×720 JPEG data URL을 만든다 */
@@ -237,6 +243,38 @@ export class PhotoFlow {
     cam.quaternion.copy(src.quaternion);
     cam.updateMatrixWorld(true);
     return cam;
+  }
+
+  /** Same 960×720 composition as a free photo, without opening the finder,
+   * sound, album writes, or record notices. The caller may retry when busy. */
+  captureSeaway(): SeawayCapture | null {
+    if (this.busy || this.fullAsking || this.isOpen || !this.d.canShoot()) return null;
+    const n = this.d.now();
+    try {
+      const url = this.d.capture(this.cameraForPhoto());
+      return { url, input: { vp: '', slot: 'free', blob: dataUrlToBlob(url), clock: n.clock, level: n.lv, t: n.t } };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Closing sheet writes are append-only, even if the album filled after
+   * capturing. Never ask to evict or replace, nor invoke the normal shutter. */
+  async saveSeawayPhoto(input: PhotoInput): Promise<'saved' | 'full' | 'error'> {
+    if (this.busy || this.fullAsking || this.isOpen || input.slot !== 'free' || input.vp !== '') return 'error';
+    this.busy = true;
+    try {
+      const plan = this.d.journal.photoPlan(input);
+      if (plan.mode !== 'add' || plan.remove.length > 0) return 'full';
+      const result = await this.d.journal.addPhoto(input, { plan });
+      if (result.status === 'added' && !result.replaced) return 'saved';
+      // A competing window may have filled the album between plan and write.
+      return result.status === 'full' || this.d.journal.photoPlan(input).mode !== 'add' ? 'full' : 'error';
+    } catch {
+      return 'error';
+    } finally {
+      this.busy = false;
+    }
   }
 
   private obsCamera(sp: ObsSpot, lv: number): THREE.PerspectiveCamera {

@@ -11,7 +11,7 @@ import { getNeighbor } from '../data/neighbors';
 import { NeighborCard } from './neighbor-card';
 import { esc } from './html';
 import { fmtLevel } from './tide-card';
-import { JOURNAL_T, JOURNAL_NEIGHBOR_T, JOURNAL_TABS_T as TABS, UNDERSEA_PAIR_T as UT } from './texts';
+import { JOURNAL_T, JOURNAL_NEIGHBOR_T, JOURNAL_TABS_T as TABS, UNDERSEA_PAIR_T as UT, SEAWAY_T } from './texts';
 import { noteIds, noteTargets, villageStampId, type NoteId, type HintId, type RouteProfile } from '../journal/record-box';
 import './journal-tabs.css';
 
@@ -34,6 +34,13 @@ interface JournalLoop {
   peopleClick?(button: HTMLButtonElement): void;
   noteText(id: NoteId, historicalRoute?: RouteProfile): string;
   hintName?(id: HintId): string;
+}
+
+export interface JournalSeaway {
+  enabled: boolean;
+  done(): readonly ('bar' | 'compass')[];
+  clear(): void;
+  open(): void;
 }
 
 export interface JournalVp {
@@ -91,6 +98,7 @@ export function hoursText(dt: number): string {
 
 export class JournalUi {
   private loop?: JournalLoop;
+  private seaway?: JournalSeaway;
   private boat?: BoatJournal;
   private tabs: Tab[] = [];
   private selected: Tab = 'found';
@@ -133,6 +141,7 @@ export class JournalUi {
       else if (b.dataset.neighborSpot !== undefined) this.openNeighbor(b);
       else if (b.dataset.quiz !== undefined) this.answer(b);
       else if (b.id === 'jClear') this.clickClear(b);
+      else if (b.id === 'jSeaway' && this.seaway?.enabled) this.seaway.open();
       else this.loop?.peopleClick?.(b);
     });
     body.addEventListener('keydown', (event) => {
@@ -148,6 +157,12 @@ export class JournalUi {
       event.stopPropagation();
       this.selectTab(this.tabs[next]);
     });
+  }
+
+  /** Keep the clear hook even when the voyage feature is disabled. */
+  configureSeaway(options: JournalSeaway): void {
+    this.seaway = options;
+    if (this.isOpen()) this.render();
   }
 
   async configureLoop(options: JournalLoop): Promise<void> {
@@ -372,6 +387,7 @@ export class JournalUi {
       .then((ok) => {
         // 메모리/3D는 삭제 시작 때 비웠어도, 항해록 완료 표시는 실제 트랜잭션 완료 뒤에 한다.
         this.clearing = false;
+        if (ok) this.seaway?.clear();
         this.render();
         if (ok) this.onCleared();
       })
@@ -472,6 +488,14 @@ export class JournalUi {
       ? `<div class="stamps">${stamps.map((s) => `<div class="stamp" data-record-id="${esc(s.id)}" tabindex="-1">${esc(s.title)}<small>${esc(JT.stampMeta(s.clock, fmtLevel(s.level)))}</small></div>`).join('')}</div>`
       : `<p>${JT.stampsEmpty}</p>`;
     if (rows) h += `<h3>${TABS.visited}</h3><ul class="journal-visits">${rows}</ul>`;
+    if (this.seaway?.enabled) {
+      const complete = [...new Set(this.seaway.done())].filter(id => id === 'bar' || id === 'compass');
+      if (complete.length) {
+        h += `<h3>${esc(SEAWAY_T.doneH)}</h3><ul class="journal-visits">${complete.map(id =>
+          `<li data-seaway-done="${id}"><strong>${esc(SEAWAY_T[id].title)}</strong>${esc(SEAWAY_T.done[id])}</li>`).join('')}</ul>`;
+      }
+      h += `<button class="btn wide" id="jSeaway" type="button">${esc(SEAWAY_T.pick)}</button>`;
+    }
     return h;
   }
 

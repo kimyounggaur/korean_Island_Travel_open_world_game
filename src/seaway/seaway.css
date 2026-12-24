@@ -1,0 +1,55 @@
+/* Existing tide card and sheet surfaces: keep the flag-off layout untouched. */
+#stSeaway[hidden],#seawayStrip[hidden],#seawayLandscape[hidden],#seawaySwitch[hidden],#seawayLinks[hidden]{display:none!important}
+#start.seaway-pick-enabled .depart{flex-wrap:wrap;gap:4px 12px}
+#stSeaway{min-height:46px;min-width:105px;padding:0 14px;border:1px solid #fff7;border-radius:10px;color:var(--ink);font-size:14px;font-weight:600;background:#ffffff14}
+#stSeaway:hover{background:#ffffff27}
+body:not(.playing):has(#seawayPick.open) #start{pointer-events:none}
+.seaway-sheet p{margin:0}
+.seaway-sheet header .x{flex:none}
+#seawayIntro{margin-bottom:12px}
+#seawayCards{display:grid;gap:8px}
+.seaway-course{border:1px solid var(--line);border-radius:12px;background:rgba(243,221,176,.06);overflow:hidden}
+.seaway-course.active{border-color:var(--sand);padding:10px 12px}
+.seaway-course.unavailable{padding:10px 12px;opacity:.83}
+.seaway-card-select{display:block;width:100%;text-align:left;text-decoration:none;color:var(--ink);padding:10px 12px;min-height:44px}
+.seaway-card-select:hover{background:rgba(243,221,176,.09)}
+.seaway-card-select:focus-visible{outline-offset:-3px;outline:3px solid var(--coral)}
+.seaway-card-head{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:3px}
+.seaway-card-name{font:400 18px/1.3 "Do Hyeon","IBM Plex Sans KR",sans-serif;color:var(--sand)}
+.seaway-chip{flex:none;font-size:11px;color:var(--sand);background:rgba(243,221,176,.1);border:1px solid var(--line);border-radius:999px;padding:2px 7px}
+.seaway-course .seaway-card-host,.seaway-course .seaway-card-meta,.seaway-course .seaway-card-rule{display:block;color:var(--muted);font-size:12px;line-height:1.45}
+.seaway-course .seaway-card-today{display:block;font-size:12px;color:var(--sand);margin-top:4px}
+.seaway-course .seaway-card-next{font-weight:600;color:var(--ink);margin-top:9px}
+.seaway-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.seaway-actions .btn{flex:1 0 auto;min-height:44px}
+.seaway-actions .btn:disabled,.seaway-others:disabled{opacity:.48;cursor:default}
+#seawaySwitch{padding:10px 12px;margin-top:8px;border:1px solid var(--sand);border-radius:10px;background:#102f36}
+#seawayLinks{display:flex;flex-wrap:wrap;gap:3px 12px;margin-top:10px;align-items:center}
+#seawayLinks a,#seawayLinks #stMungap{display:inline-flex;align-items:center;padding:0 2px;min-height:44px;border:0;border-radius:0;margin:0;background:none;font-size:12px;color:var(--muted);font-weight:400;text-decoration:underline;text-underline-offset:3px}
+#seawayLinks a:hover{color:var(--sand)}
+#seawayNote{margin-top:6px;font-size:12px}
+#seawayStrip{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-height:44px;width:100%;padding:4px 0 0;margin-top:7px;border-top:1px solid var(--line);text-align:left;line-height:1.25}
+#seawayStripTitle{font-size:12px;color:var(--sand)}
+#seawayStripNext{font-size:13px;color:var(--ink)}
+#seawayLandscape{display:none;color:var(--sand);white-space:nowrap}
+#tide.sight-clear #seawayStrip,#tide.sight-clear #seawayLandscape,#tide:has(#pierHud:not([hidden])) #seawayStrip,#tide:has(#pierHud:not([hidden])) #seawayLandscape{display:none!important}
+@media(max-height:480px){
+  #seawayStrip{display:none!important}
+  #tide .meta:has(#seawayLandscape:not([hidden])){flex-wrap:nowrap;gap:2px}
+  #tide .meta #seawayLandscape:not([hidden]){display:block;white-space:nowrap;font-size:11px;line-height:1.45}
+}
+html[data-big="1"] .seaway-card-name{font-size:calc(18px*var(--rt))}
+html[data-big="1"] .seaway-course p,html[data-big="1"] .seaway-card-host,html[data-big="1"] .seaway-card-meta,html[data-big="1"] .seaway-card-rule,html[data-big="1"] .seaway-card-today,html[data-big="1"] .seaway-chip{font-size:calc(12px*var(--rt))}
+html[data-big="1"] #seawayStripTitle{font-size:calc(12px*var(--rh))}
+html[data-big="1"] #seawayStripNext{font-size:calc(13px*var(--rh))}
+.seaway-end-photos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:12px 0}
+.seaway-photo{position:relative;display:flex;flex-direction:column;align-items:stretch;text-align:left;padding:5px;min-height:44px;border:1px solid var(--line);border-radius:10px;background:rgba(243,221,176,.04);gap:4px}
+.seaway-photo[aria-pressed="true"]{border-color:var(--sand);box-shadow:0 0 0 1px var(--sand) inset;background:rgba(243,221,176,.12)}
+.seaway-photo:disabled{opacity:.58}
+.seaway-photo img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px}
+.seaway-photo strong{font-size:12px;line-height:1.35;font-weight:600}
+.seaway-photo span{font-size:11px;color:var(--muted)}
+.seaway-end-foot{margin-top:12px}
+.seaway-end-foot p{font-size:12px}
+.seaway-others{min-height:44px;padding:0;text-decoration:underline;text-underline-offset:4px;color:var(--sand)}
+.seaway-sheet .seaway-end-notice{margin-top:8px;color:var(--sand)}

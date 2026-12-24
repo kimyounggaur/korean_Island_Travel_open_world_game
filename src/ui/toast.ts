@@ -19,6 +19,13 @@ export class Toaster {
     this.show(msg,sec);
     return true;
   }
+  /** Optional voyage guidance never jumps in front of record notices. */
+  showIfQuiet(msg:string, sec=3.2):boolean {
+    this.expire(this.now());
+    if (this.busy || this.waiting || !this.canShow()) return false;
+    this.show(msg,sec);
+    return true;
+  }
   private display(msg:string,sec:number):void {
     this.el.textContent=msg;
     this.el.classList.add('on');

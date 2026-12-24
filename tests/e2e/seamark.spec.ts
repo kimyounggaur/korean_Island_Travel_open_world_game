@@ -42,6 +42,33 @@ const overlay = (page: Page) => page.evaluate(() => {
   return (ui as unknown as { seamark: SeamarkOverlay }).seamark;
 });
 
+test('물표 나침반은 가로 화면의 높이 보기·사진을 가리지 않는다', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone-landscape', '가로 폰의 기존 겹침 검증');
+  await start(page);
+  for (const big of [false,true]) for (const lever of [false,true]) {
+    await page.locator('#bSettings').click();
+    for (const [id, enabled] of [['tgBig',big],['tgLever',lever]] as const) {
+      const btn = page.locator('#'+id);
+      if (await btn.getAttribute('aria-checked') !== String(enabled)) await btn.click();
+    }
+    await page.locator('#settings [data-close]').click();
+    await expect(page.locator('#miniMap[data-compass]')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => {
+      const mini = document.getElementById('miniMap')!.getBoundingClientRect();
+      const clashes = ['#tide','#tools','#viewb','#shot','#form','#act','#helm'].filter(sel=>{
+        const elt=document.querySelector<HTMLElement>(sel)!;
+        const b=elt.getBoundingClientRect();
+        return b.width>0 && b.height>0 && getComputedStyle(elt).visibility!=='hidden' &&
+          mini.left < b.right-1 && mini.right > b.left+1 && mini.top < b.bottom-1 && mini.bottom > b.top+1;
+      });
+      return clashes;
+    })).toEqual([]);
+    const rect = await page.locator('#miniMap').boundingBox();
+    expect(rect!.width).toBeGreaterThanOrEqual(44);
+    expect(rect!.height).toBeGreaterThanOrEqual(44);
+  }
+});
+
 test('M01·M04–06 · 나침반에서 해도를 열고 터치와 키보드로 짚고 확인한다', async ({ page }) => {
   await start(page, true);
   const mini = page.locator('#miniMap');
