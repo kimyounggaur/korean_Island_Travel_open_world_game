@@ -10,15 +10,19 @@ export type SeawayCard = {
   next?:string|null;
   completed?:boolean;
   href?:string;
+  /** The ink card becomes a normal course only in the verified destination sea. */
+  inkPlayable?:boolean;
+  mapAvailable?:boolean;
+  finishReady?:boolean;
 };
 export type SeawayPhoto = {id:string;src:string;name:string;clock:string;water:string};
-export type SeawayEnd = {id:'bar'|'compass';visited:string[];photos:SeawayPhoto[];temporary?:boolean};
-export type SeawayStrip = {title:string;next:string|null;completed:boolean};
+export type SeawayEnd = {id:SeawayCard['id'];visited:string[];photos:SeawayPhoto[];temporary?:boolean};
+export type SeawayStrip = {title:string;next:string|null;compactNext?:string;completed:boolean};
 export interface SeawayUiOptions {
   openSheet:(id:'seawayPick'|'seawayEnd')=>void;
   closeSheets:()=>void;
   getCards:()=>SeawayCard[];
-  onSelect:(id:'bar'|'compass')=>void;
+  onSelect:(id:SeawayCard['id'])=>void;
   onQuit:()=>void;
   onMap:()=>void;
   onFinish:()=>void;
@@ -48,7 +52,7 @@ export class SeawayUi {
   private enabled=false;
   private inkHref:string|undefined;
   private strip:SeawayStrip|null=null;
-  private changedTo:'bar'|'compass'|null=null;
+  private changedTo:SeawayCard['id']|null=null;
   private photoKey='';
   private endNotice='';
   private readonly selected=new Set<string>();
@@ -75,7 +79,7 @@ export class SeawayUi {
     }
   }
 
-  /** Relocate (not clone or retype) the links only when this feature is enabled in the Ijak start screen. */
+  /** Relocate (not clone or retype) the links only when this feature is enabled in the start screen. */
   enable():void {
     if(this.enabled)return;
     this.enabled=true;
@@ -109,7 +113,7 @@ export class SeawayUi {
     for(const card of cards){
       const copy=T[card.id];
       const active=!!(card.going||card.completed);
-      const foreign=card.id==='ink';
+      const foreign=card.id==='ink'&&!card.inkPlayable;
       const href=card.href ?? this.inkHref;
       if(foreign&&!href)continue;
       const item=node('article',undefined,'seaway-course');
@@ -118,9 +122,9 @@ export class SeawayUi {
       const heading=node('span',undefined,'seaway-card-head');
       const title=node('span',copy.title,'seaway-card-name');
       heading.append(title);
-      const badge=card.going?T.chipGoing:card.now?T.chipNow:card.done||card.completed?T.chipDone:undefined;
+      const badge=card.completed?T.chipDone:card.going?T.chipGoing:card.now?T.chipNow:card.done?T.chipDone:undefined;
       if(badge)heading.append(node('span',badge,'seaway-chip'));
-      const host=node('span',foreign?T.otherSea:T.host(copy.host),'seaway-card-host');
+      const host=node('span',foreign?T.otherSea:card.id==='ink'?T.inkHost:T.host(copy.host),'seaway-card-host');
       const meta=node('span',copy.meta,'seaway-card-meta');
       const rule=node('span',`${T.rule} · ${copy.rule}`,'seaway-card-rule');
       const foreignBlocked=foreign&&this.opts.isStarted();
@@ -131,15 +135,15 @@ export class SeawayUi {
         item.append(progress);
         const actions=node('div',undefined,'seaway-actions');
         if(card.completed&&this.opts.getEnd()) actions.append(button(T.ended,()=>this.openEnd()));
-        else if(card.next&&!card.completed) actions.append(button(T.showOnChart,()=>this.opts.onMap()));
+        else if(card.next&&!card.completed&&card.mapAvailable!==false) actions.append(button(T.showOnChart,()=>this.opts.onMap()));
         actions.append(button(T.quit,()=>{
           this.resetRun();
           this.opts.closeSheets();
           this.opts.onQuit();
         }));
         item.append(actions);
-      }else if(card.id==='ink'){
-        // The map link is identical to the existing entry. In play it cannot switch seas.
+      }else if(foreign){
+        // Preserve ordinary sea links; an enabled M-6 card can supply a one-use course handoff. In play it cannot switch seas.
         if(foreignBlocked){
           item.classList.add('unavailable');
           item.append(heading,host,meta,rule,today);
@@ -162,12 +166,12 @@ export class SeawayUi {
     this.renderSwitch();
   }
 
-  private choose(id:'bar'|'compass',switching:boolean):void {
+  private choose(id:SeawayCard['id'],switching:boolean):void {
     if(switching){this.changedTo=id;this.renderSwitch();q('seawaySwitch').scrollIntoView({block:'nearest'});q('seawaySwitch').querySelector('button')?.focus();}
     else this.select(id);
   }
 
-  private select(id:'bar'|'compass'):void {
+  private select(id:SeawayCard['id']):void {
     this.changedTo=null;
     this.resetRun();
     this.opts.closeSheets();
@@ -201,7 +205,9 @@ export class SeawayUi {
     const nextText=active.completed?(this.opts.getEnd()?T.ended:T.allReached):active.next?T.next(active.next):'';
     if(q('seawayStripTitle').textContent!==active.title)q('seawayStripTitle').textContent=active.title;
     if(q('seawayStripNext').textContent!==nextText)q('seawayStripNext').textContent=nextText;
-    if(land.textContent!==nextText)land.textContent=nextText;
+    const compactText=active.completed?nextText:active.compactNext?T.next(active.compactNext):nextText;
+    if(land.textContent!==compactText)land.textContent=compactText;
+    land.title=nextText;
     strip.setAttribute('aria-label',active.completed?T.endedLabel(active.title):T.barLabel(active.title,active.next??''));
   }
 
@@ -269,8 +275,11 @@ export class SeawayUi {
       photos.append(tile);
     }
     if(end.photos.length)body.append(photos);
-    body.append(node('h3',T.visited),node('p',end.visited.join(' → ')),node('p',end.id==='bar'?T.barHost:T.compassHost));
-    actions.append(keep,finish);
+    body.append(node('h3',T.visited),node('p',end.visited.join(' → ')),node('p',end.id==='bar'?T.barHost:end.id==='compass'?T.compassHost:T.hostInk));
+    // Ink, pottery and cabin records already belong to the existing journal.
+    // Never offer imaginary route photos for the M-6 activity summary.
+    if(end.id!=='ink'||end.photos.length)actions.append(keep);
+    actions.append(finish);
     body.append(actions);
     const notice=node('p',this.endNotice,'seaway-end-notice');
     notice.setAttribute('role','status');

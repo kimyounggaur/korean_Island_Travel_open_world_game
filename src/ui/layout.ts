@@ -46,6 +46,68 @@ export function computeMsgsLayout(
   };
 }
 
+export interface ObservationLayout { left: number; top: number; width: number; maxHeight: number }
+
+/** The observation diagram's old fixed 86px position covered the changing tide
+ * card (including its tide-skip buttons and new route strip). Find an unobstructed
+ * vertical interval at one of the HUD edges instead. A short landscape screen
+ * naturally chooses the space beside the tide card rather than beneath it. */
+export function computeObservationLayout(w: number, h: number, tide: Box, obstacles: readonly Box[]): ObservationLayout {
+  const gap = 8;
+  const left = Math.max(gap, Math.ceil(tide.left));
+  const right = Math.max(left + 1, w - left);
+  const top = Math.max(gap, Math.ceil(tide.top));
+  const bottom = Math.max(top + 1, h - gap);
+  const minWidth = Math.min(144, right - left);
+  const width = Math.round(Math.min(h <= 480 ? 176 : 288, Math.max(minWidth, w * .2), right - left));
+  const desiredHeight = Math.ceil(width * .75 + 150);
+  const blocks = [tide, ...obstacles];
+  const xPositions = [...new Set([left, ...blocks.flatMap(b => [Math.ceil(b.right + gap), Math.floor(b.left - gap - width)])])]
+    .filter(x => x >= left && x + width <= right).sort((a,b)=>a-b);
+  const slots: ObservationLayout[] = [];
+  for (const x of xPositions) {
+    let cursor = top;
+    const column = blocks.filter(b => x < b.right + gap && x + width > b.left - gap)
+      .sort((a,b)=>a.top-b.top);
+    for (const b of column) {
+      const end = Math.min(bottom, Math.floor(b.top-gap));
+      if (end > cursor) slots.push({left:x,top:cursor,width,maxHeight:end-cursor});
+      cursor = Math.max(cursor, Math.ceil(b.bottom + gap));
+    }
+    if (bottom > cursor) slots.push({left:x,top:cursor,width,maxHeight:bottom-cursor});
+  }
+  slots.sort((a,b)=>Math.min(desiredHeight,b.maxHeight)-Math.min(desiredHeight,a.maxHeight) || a.left-b.left || a.top-b.top);
+  // In a physically constrained window, keep the critical tide buttons clear.
+  // The observation area is independently scrollable, never a screen-sized trap.
+  const below = Math.min(bottom, Math.ceil(tide.bottom + gap));
+  return slots[0] ?? {left,top:below,width,maxHeight:Math.max(1,bottom-below)};
+}
+
+function visibleBox(el: HTMLElement | null): Box | null {
+  if (!el || el.hidden) return null;
+  const style = getComputedStyle(el);
+  if (style.display === 'none' || style.visibility === 'hidden') return null;
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 ? r : null;
+}
+
+function layoutObservation(tide: HTMLElement): void {
+  const panel = document.querySelector<HTMLElement>('.dj-observe');
+  if (!panel || panel.hidden) return;
+  const tideBox = visibleBox(tide);
+  if (!tideBox) return;
+  const ids = ['tools','miniMap','pierHud','stick','helm','acts','keys','perf'];
+  // Toast / warning occupy their reserved space only while displayed.
+  for (const id of ['toast','warn']) if (document.getElementById(id)?.classList.contains('on')) ids.push(id);
+  const blocks = ids.map(id=>visibleBox(document.getElementById(id))).filter((b): b is Box=>b!==null);
+  const layout = computeObservationLayout(innerWidth,innerHeight,tideBox,blocks);
+  const vars = {'--observe-left':layout.left,'--observe-top':layout.top,'--observe-width':layout.width,'--observe-height':layout.maxHeight};
+  for (const [name,value] of Object.entries(vars)) {
+    const next = `${value}px`;
+    if (panel.style.getPropertyValue(name) !== next) panel.style.setProperty(name,next);
+  }
+}
+
 export function layoutMsgs(): void {
   const m = document.getElementById('msgs');
   const tide = document.getElementById('tide');
@@ -67,6 +129,7 @@ export function layoutMsgs(): void {
   const r = computeMsgsLayout(innerWidth, tideBox, toolsBox, miniBox);
   m.style.top = `${r.top}px`;
   m.style.width = `${r.width}px`;
+  layoutObservation(tide);
 }
 
 /** 물때 카드(#tide)·도구 모음(#tools)·작은 해도(#miniMap) 크기가 바뀔 때마다 #msgs 자리를 다시 맞춘다. */
@@ -74,7 +137,28 @@ export function watchMsgsLayout(): () => void {
   if (typeof ResizeObserver === 'undefined' || typeof document === 'undefined') return () => undefined;
   const els = ['tide', 'tools', 'miniMap'].map((id) => document.getElementById(id)).filter((e): e is HTMLElement => e !== null);
   if (els.length === 0) return () => undefined;
-  const ro = new ResizeObserver(() => layoutMsgs());
+  const panel = document.querySelector<HTMLElement>('.dj-observe');
+  let frame = 0;
+  const queue = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => { frame = 0; layoutMsgs(); });
+  };
+  const ro = new ResizeObserver(() => panel ? queue() : layoutMsgs());
   for (const e of els) ro.observe(e);
-  return () => ro.disconnect();
+  // Other seas retain their existing observer. Only the sea with the observation
+  // panel needs to react to the lower controls and transient notices as well.
+  let mo: MutationObserver | undefined;
+  if (panel) {
+    const extra = [panel, ...['pierHud','stick','helm','acts','keys','perf','toast','warn'].map(id=>document.getElementById(id))]
+      .filter((e): e is HTMLElement => e !== null);
+    for (const el of extra) ro.observe(el);
+    if (typeof MutationObserver !== 'undefined') {
+      mo = new MutationObserver(queue);
+      // Opacity-only notice changes may not resize their boxes.
+      for (const el of ['toast','warn'].map(id=>document.getElementById(id))) {
+        if (el) mo.observe(el,{attributes:true,attributeFilter:['hidden','class']});
+      }
+    }
+  }
+  return () => { ro.disconnect(); mo?.disconnect(); if(frame) cancelAnimationFrame(frame); };
 }

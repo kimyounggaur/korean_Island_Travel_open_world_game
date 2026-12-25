@@ -25,6 +25,12 @@ describe('K-0 feature and preference matrix', () => {
       expect(Object.values(features({VITE_SAILING_PREVIEW:'0'},'?preview='+word,'ijak')).some(Boolean)).toBe(false);
     }
   });
+  it('grants the M-6 seamark only in Ijak and respects the preview shutoff', () => {
+    expect(features({},'?preview=seaway-ink','ijak').seamarkAvailable).toBe(true);
+    expect(features({VITE_SEAWAY_INK:'1'},'','ijak').seamarkAvailable).toBe(true);
+    expect(features({VITE_SAILING_PREVIEW:'0'},'?preview=seaway-ink','ijak').seamarkAvailable).toBe(false);
+    expect(features({VITE_SEAWAY_INK:'1'},'?preview=seaway-ink','deokjeok').seamarkAvailable).toBe(false);
+  });
   it('preserves both choices independently of provided activities', () => {
     let s='{}';
     const store={getItem:()=>s,setItem:(_:string,v:string)=>{s=v;}};

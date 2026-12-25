@@ -882,14 +882,20 @@ test.describe('작은 해도: 걷기·돌아갈 배·지나온 길(M-2)', () => 
     await prepareLanding(page);
     expect(await page.evaluate(() => (window.__iiv as unknown as M2).mini.range), '배를 탈 때의 범위').toBe(250);
 
-    // 내리기 단추로 걷기가 되고, 같은 순간 그려 보면 범위는 아직 250이고 바뀌는 중이다(부드럽게 바뀌는 처음)
+    // 내리기 단추로 걷기가 되고, 250 m에서 90 m로 부드럽게 바뀌는 중이다
     const spot = await page.evaluate(() => {
       const q = window.__iiv as unknown as M2;
       (document.getElementById('act') as HTMLButtonElement).click();
       q.miniRefresh();
       return { mode: q.play.mode, range: q.mini.range, zooming: q.mini.zooming };
     });
-    expect(spot).toEqual({ mode: 'walk', range: 250, zooming: true });
+    expect(spot.mode).toBe('walk');
+    expect(spot.zooming).toBe(true);
+    // click() already triggers refreshMini(), and the explicit miniRefresh()
+    // renders again using performance.now(). Even within one evaluate callback
+    // real time advances, so the second frame can be slightly below 250.
+    expect(spot.range).toBeGreaterThan(90);
+    expect(spot.range).toBeLessThanOrEqual(250);
     // 곧 90 m에 닿고 멈춘다(범위가 줄어드는 동안 값은 늘지 않는다)
     const seen = await page.evaluate(
       () =>
@@ -1001,7 +1007,9 @@ test.describe('작은 해도: 걷기·돌아갈 배·지나온 길(M-2)', () => 
     });
     expect(boarded.mode).toBe('boat');
     expect(boarded.zooming, '바뀌는 중').toBe(true);
-    expect(boarded.range, '바뀌기 시작한 순간은 아직 90').toBeCloseTo(90, 6);
+    // As above, the click and the explicit refresh can advance the real-time easing.
+    expect(boarded.range, '전환 중에는 90–250 m 안에 있다').toBeGreaterThanOrEqual(90);
+    expect(boarded.range).toBeLessThan(250);
     await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as M2).mini.range),
       { timeout: process.env.PW_SWIFTSHADER === '1' ? 60_000 : 15_000 }).toBeCloseTo(250, 0);
     await expect.poll(() => page.evaluate(() => (window.__iiv as unknown as M2).mini.zooming)).toBe(false);

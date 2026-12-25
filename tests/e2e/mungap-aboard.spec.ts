@@ -92,6 +92,12 @@ test('시작 화면에서 문갑도 선상 체험으로 들어간다',async({pag
   await expect(page.locator('#start')).toContainText('문갑도 앞');
   await page.locator('#go').click();
   await expect(page.locator('#mungapWorkshop')).toBeVisible();
+  // Keep the real worksite gate and boat physics; advance steady frames rather
+  // than relying on a software renderer to consistently stay above 4 FPS.
+  await page.evaluate(()=>{
+    const q=window.__iiv as unknown as Probe;
+    q.pause(); q.stepSim(20,.05);
+  });
   await expect(page.locator('#mungapWorkshop')).toBeEnabled();
 });
 test('명시적 시험 주소가 아니면 선상 작업대가 없다',async({page},info)=>{

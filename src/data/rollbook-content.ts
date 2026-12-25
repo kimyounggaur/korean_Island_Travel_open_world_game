@@ -640,6 +640,7 @@ export interface MungapRollbookOptions {
   readonly undersea?: UnderseaFeatures;
   readonly archipelago?: ArchipelagoRollbookOptions;
   readonly seaway?: boolean;
+  readonly seawayInk?: boolean;
   /** 실제 육상 경로 검수 완료 후에만 true로 제공한다. */
   readonly land?: boolean;
 }
@@ -718,7 +719,7 @@ const guidance=sailingGuidance(base,options.sailing).map(section=>({
     })
   }));
   const voyages = options.seaway ? guidance.map(section => ({...section, cards: section.cards.map(card =>
-    card.id === 'local-map' ? {...card, body: `${card.body}\n\n${SEAWAY_T.rollbook}`} : card)})) : guidance;
+    card.id === 'local-map' ? {...card, body: `${card.body}\n\n${SEAWAY_T.rollbook}${options.seawayInk?'\n\n'+SEAWAY_T.inkRollbook:''}`} : card)})) : guidance;
   return [...voyages, { ...MUNGAP_ROLLBOOK_SECTION, cards },
     ...(options.archipelago ? archipelagoRollbookSections(options.archipelago) : [])];
 }

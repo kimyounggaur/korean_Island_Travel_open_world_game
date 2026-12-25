@@ -1,7 +1,8 @@
-.dj-observe{position:fixed;left:12px;top:max(86px, env(safe-area-inset-top));z-index:9;width:clamp(144px,20vw,288px);display:flex;flex-direction:column;gap:4px;background:#16343be8;color:#f6eedb;border:1px solid #b8ddd294;border-radius:12px;padding:6px;box-shadow:0 4px 22px #061f2f60}
+.dj-observe{position:fixed;left:var(--observe-left,max(12px,env(safe-area-inset-left)));top:var(--observe-top,max(250px,env(safe-area-inset-top)));z-index:9;width:var(--observe-width,clamp(144px,20vw,288px));max-height:min(var(--observe-height,100dvh),calc(100dvh - var(--observe-top,250px) - max(8px, env(safe-area-inset-bottom))));overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:4px;background:#16343be8;color:#f6eedb;border:1px solid #b8ddd294;border-radius:12px;padding:6px;box-shadow:0 4px 22px #061f2f60}
 .dj-observe[hidden],.dj-observe [hidden],.dj-dialog [hidden]{display:none!important}
-.dj-observe canvas{width:100%;height:auto;aspect-ratio:4/3;border-radius:6px}
+.dj-observe canvas{flex:none;width:100%;height:auto;aspect-ratio:4/3;border-radius:6px}
 .dj-observe button,.dj-dialog button{min-height:48px;white-space:normal;line-height:1.2}
+.dj-observe>*{flex-shrink:0}
 .dj-observe-label{font-size:.86rem;text-align:center}
 .dj-dialog{width:min(560px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto;box-sizing:border-box;background:#f5eedc;color:#20363d;border:1px solid #92a9a3;border-radius:18px;padding:16px}
 .dj-dialog::backdrop{background:#102935b5}
@@ -10,6 +11,6 @@
 .dj-actions{display:flex;flex-wrap:wrap;gap:8px}.dj-actions button{flex:1 1 105px}
 .dj-journey-links{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:8px 0}
 .dj-journey-links a{padding:12px 14px;border:1px solid currentColor;border-radius:10px;min-height:44px}
-@media(max-width:600px){.dj-observe{width:144px;top:88px;left:6px}.dj-observe button{font-size:.75rem;padding:3px;min-height:44px}}
-@media(max-height:460px){.dj-observe{top:68px;max-height:40vh;overflow:auto}.dj-dialog{padding:10px}.dj-paper{max-height:42vh}}
+@media(max-width:600px){.dj-observe button{font-size:.75rem;padding:3px;min-height:44px}}
+@media(max-height:460px){.dj-dialog{padding:10px}.dj-paper{max-height:42vh}}
 @media(prefers-reduced-motion:reduce){.dj-observe,.dj-dialog{transition:none!important;animation:none!important}}

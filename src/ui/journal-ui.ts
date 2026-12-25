@@ -38,7 +38,7 @@ interface JournalLoop {
 
 export interface JournalSeaway {
   enabled: boolean;
-  done(): readonly ('bar' | 'compass')[];
+  done(): readonly ('bar' | 'compass' | 'ink')[];
   clear(): void;
   open(): void;
 }
@@ -489,7 +489,7 @@ export class JournalUi {
       : `<p>${JT.stampsEmpty}</p>`;
     if (rows) h += `<h3>${TABS.visited}</h3><ul class="journal-visits">${rows}</ul>`;
     if (this.seaway?.enabled) {
-      const complete = [...new Set(this.seaway.done())].filter(id => id === 'bar' || id === 'compass');
+      const complete = [...new Set(this.seaway.done())].filter(id => id === 'bar' || id === 'compass' || id === 'ink');
       if (complete.length) {
         h += `<h3>${esc(SEAWAY_T.doneH)}</h3><ul class="journal-visits">${complete.map(id =>
           `<li data-seaway-done="${id}"><strong>${esc(SEAWAY_T[id].title)}</strong>${esc(SEAWAY_T.done[id])}</li>`).join('')}</ul>`;

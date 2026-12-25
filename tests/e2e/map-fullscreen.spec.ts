@@ -15,13 +15,28 @@ async function start(page: Page): Promise<void> {
 }
 
 async function fillsViewport(page: Page): Promise<void> {
-  await expect.poll(async () => {
+  // Software WebGL rendering can delay browser layout on the shared runner.
+  // Keep the exact 1px geometry assertion, but use the suite's software-renderer
+  // budget and report actual dimensions instead of an opaque Boolean on failure.
+  const timeout = process.env.PW_SWIFTSHADER === '1' ? 60_000 : 10_000;
+  try {
+    await expect.poll(async () => {
+      const box = await page.locator('#seaMap').boundingBox();
+      const vp = page.viewportSize();
+      if (!box || !vp) return false;
+      return Math.abs(box.x) <= 1 && Math.abs(box.y) <= 1 &&
+        Math.abs(box.width - vp.width) <= 1 && Math.abs(box.height - vp.height) <= 1;
+    }, { timeout }).toBe(true);
+  } catch (error) {
     const box = await page.locator('#seaMap').boundingBox();
-    const vp = page.viewportSize();
-    if (!box || !vp) return false;
-    return Math.abs(box.x) <= 1 && Math.abs(box.y) <= 1 &&
-      Math.abs(box.width - vp.width) <= 1 && Math.abs(box.height - vp.height) <= 1;
-  }, { timeout: 10000 }).toBe(true);
+    const viewport = page.viewportSize();
+    const css = await page.locator('#seaMap').evaluate(el => ({
+      innerWidth: window.innerWidth, innerHeight: window.innerHeight,
+      transform: getComputedStyle(el).transform,
+    }));
+    console.error('해도 화면 크기 판정 실패:', {box, viewport, ...css});
+    throw error;
+  }
 }
 
 test('해도는 전체 화면에 펼쳐지고, 두 보기와 닫기·포커스 복귀가 작동한다', async ({ page }, info) => {

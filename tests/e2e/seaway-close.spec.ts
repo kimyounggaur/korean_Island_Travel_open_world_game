@@ -54,6 +54,7 @@ async function reach(page:Page,id:StopId) {
   return page.evaluate(id=>{
     const q=window.__iiv as unknown as Probe,p=q.play;
     const stop=q.seaway.run.course!.stops.find(s=>s.id===id)!;
+    if(stop.kind==='activity')throw Error('Expected a spatial stop');
     if(id==='bar'){
       const low=q.nextExtreme(q.clock.t,'low'); if(low===null)throw Error('missing low tide');
       q.setT(low);

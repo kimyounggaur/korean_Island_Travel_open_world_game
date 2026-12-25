@@ -38,6 +38,7 @@ test('뱃길과 물 밑 보기를 함께 켜면 보는 중에는 닿음이 잠�
   const during=await page.evaluate(()=>{
     const g=window.__iiv as unknown as Game;
     const buoy=g.seaway.run.course!.stops.find(s=>s.id==='buoy')!;
+    if(buoy.kind==='activity')throw Error('Expected a spatial stop');
     Object.assign(g.play.boat,{x:buoy.x,z:buoy.z,v:0,push:null});
     g.play.refresh();g.sync();g.seaway.tick(.45);
     return [...g.seaway.run.visited];

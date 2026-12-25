@@ -8,6 +8,8 @@ type Probe={ready:boolean;pause():void;sync():void;renderNow():void;setT(t:numbe
   settings:{set(v:Record<string,boolean>):void}};
 
 test('마을 이야기와 항해 놀이가 같은 저장소와 항해록에서 함께 열린다',async({page})=>{
+  test.skip(process.env.VITE_SEAMANSHIP !== '1' || process.env.VITE_SEAMARK !== '1',
+    '교차 기능 시험: VITE_SEAMANSHIP=1과 VITE_SEAMARK=1을 함께 설정해야 합니다.');
   test.setTimeout(120_000);
   const errors:string[]=[];
   page.on('pageerror',e=>errors.push(e.message));

@@ -12,13 +12,15 @@
   background: #0a3743;
 }
 #journal .journal-tabs button {
-  flex: 1 0 auto;
+  flex: 1 1 0;
   min-height: 44px;
   min-width: 44px;
-  padding: 8px 16px;
+  padding: 8px 4px;
   font-size: calc(15px * var(--rt, 1));
   color: var(--ink);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
   border: 1px solid var(--line);
   border-radius: 14px 14px 5px 5px;
 }

@@ -396,7 +396,7 @@ export class SoijakPanel {
     canvas.setAttribute('role','img');canvas.setAttribute('aria-label',key+SOIJAK_PANEL_T.editCanvas+(mode==='ink'?SOIJAK_PANEL_T.editCanvas_2:SOIJAK_PANEL_T.editCanvas_3));
     fig.append(canvas,el('figcaption','',key+SOIJAK_PANEL_T.faceControls));
     let image:HTMLImageElement|null=null,active:number|null=null,live:Stroke|undefined,highlight=-1,dragIndex=-1,dragCopy:Sticker|null=null;
-    let start:Point|null=null;
+    let start:Point|null=null, startViewport:{width:number;height:number}|null=null;
     const repaint=()=>{
       let draft=s.draft;
       if(dragCopy&&dragIndex>=0){draft=structuredClone(draft);draft[key].stickers[dragIndex]=dragCopy;}
@@ -406,7 +406,7 @@ export class SoijakPanel {
       if(active!==null){
         const pointer=active;active=null;try{if(canvas.hasPointerCapture(pointer))canvas.releasePointerCapture(pointer);}catch{/* removed */}
       }
-      live=undefined;highlight=-1;dragCopy=null;dragIndex=-1;start=null;repaint();
+      live=undefined;highlight=-1;dragCopy=null;dragIndex=-1;start=null;startViewport=null;repaint();
     };
     const p=(e:PointerEvent)=>{
       const bounds=canvas.getBoundingClientRect(),style=getComputedStyle(canvas);
@@ -419,6 +419,7 @@ export class SoijakPanel {
     canvas.addEventListener('pointerdown',e=>{
       if(active!==null||!e.isPrimary||e.button!==0)return;
       e.preventDefault();canvas.focus({preventScroll:true});active=e.pointerId;start=p(e);
+      startViewport={width:window.innerWidth,height:window.innerHeight};
       try{canvas.setPointerCapture(e.pointerId);}catch{cleanup();return;}
       const pt=start;
       if(mode==='ink'){
@@ -449,6 +450,9 @@ export class SoijakPanel {
     });
     canvas.addEventListener('pointerup',e=>{
       if(active!==e.pointerId)return;
+      // A resize may have happened before the queued resize event is delivered.
+      // Do not commit a stroke or sticker using two different canvas geometries.
+      if(startViewport && (startViewport.width!==window.innerWidth || startViewport.height!==window.innerHeight)){cleanup();return;}
       const stroke=live?{...live,points:simplifyStroke(live.points)}:null, erased=highlight, sticker=dragCopy, index=dragIndex;
       cleanup();
       if(stroke){this.deps.onDraw?.();this.change(d=>{d[key].strokes.push(stroke);});}

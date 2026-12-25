@@ -29,6 +29,7 @@ async function moveTo(page:Page,id:StopId){
   await page.evaluate(stop=>{
     const q=window.__iiv as unknown as Probe;const p=q.play;
     const s=q.seaway.run.course!.stops.find(item=>item.id===stop)!;
+    if(s.kind==='activity')throw Error('Expected a spatial stop');
     const pose={x:s.x,z:s.z,h:0};
     p.boat.v=0;p.boat.push=null;
     if(s.kind==='boat'){

@@ -11,7 +11,7 @@ import { isNoLanding, toGamePlaces, type Places } from '../world/places';
 import { buildIjakLayout } from '../ijak/layout';
 import { buildSoijakLayout } from '../soijak/layout';
 import { IJAK, pickTidePlaces } from '../data/regions';
-import { resolveCourses, type StopId } from './courses';
+import { isSpatialStop, resolveCourses, type Stop, type StopId } from './courses';
 import { seawayFlags } from './flags';
 import { atSandbar, atStop, type ReachFrame } from './reach';
 import { SeawayRun } from './run';
@@ -41,14 +41,18 @@ const soijak = buildSoijakLayout(destination,surface,high,blocked,harbor.walkGat
 const lookout = gp.viewpoints?.find(v=>v.id==='soijak-lookout')!;
 const places = {piers,bar,buoy,plaza,lookout,seamarkAvailable:true};
 const [barCourse, compassCourse, inkCourse] = resolveCourses(places);
-const barStop = barCourse.stops[0], buoyStop = barCourse.stops[1], pierStop = barCourse.stops[2], plazaStop = barCourse.stops[3], crossStop=compassCourse.stops[2];
+const spatial = (stop: Stop) => {
+  if (!isSpatialStop(stop)) throw Error('Expected a spatial stop');
+  return stop;
+};
+const barStop = spatial(barCourse.stops[0]), buoyStop = spatial(barCourse.stops[1]), pierStop = spatial(barCourse.stops[2]), plazaStop = spatial(barCourse.stops[3]), crossStop=spatial(compassCourse.stops[2]);
 const frame = (over: Partial<ReachFrame> = {}): ReachFrame => ({
   mode:'walk', x:plaza.x,z:plaza.z,ground:10,water:1,mooredPierId:null,blocked:false,grounded:true,...over,
 });
 
 describe('seaway feature grants',()=>{
   it('only exact 1, one preview, and cumulative grants in Ijak',()=>{
-    const off={pick:false,guide:false,close:false}, pick={...off,pick:true}, guide={...pick,guide:true}, close={...guide,close:true};
+    const off={pick:false,guide:false,close:false,ink:false}, pick={...off,pick:true}, guide={...pick,guide:true}, close={...guide,close:true};
     expect(seawayFlags({},'','ijak')).toEqual(off);
     expect(seawayFlags({VITE_SEAWAY_PICK:1,VITE_SEAWAY_GUIDE:true},'','ijak')).toEqual(off);
     expect(seawayFlags({VITE_SEAWAY_GUIDE:'1',VITE_SEAWAY_CLOSE:'1'},'','ijak')).toEqual(off);
@@ -65,6 +69,10 @@ describe('seaway feature grants',()=>{
     expect(sailingFeatures({},'?preview=seaway','ijak').seamarkAvailable).toBe(true);
     expect(sailingFeatures({},'?preview=seaway-all','ijak').seamarkAvailable).toBe(true);
     expect(sailingFeatures({},'?preview=seaway-all','deokjeok').seamarkAvailable).toBe(false);
+    expect(sailingFeatures({},'?preview=seaway-ink','ijak').seamarkAvailable).toBe(true);
+    expect(sailingFeatures({VITE_SEAWAY_INK:'1'},'','ijak').seamarkAvailable).toBe(true);
+    expect(sailingFeatures({VITE_SAILING_PREVIEW:'0'},'?preview=seaway-ink','ijak').seamarkAvailable).toBe(false);
+    expect(sailingFeatures({},'?preview=seaway-ink','deokjeok').seamarkAvailable).toBe(false);
   });
 });
 
@@ -182,7 +190,7 @@ describe('seaway tide recommendations',()=>{
 
 describe('seaway completed-course storage',()=>{
   it('keeps only known course numbers and handles duplicate, missing and malformed values',()=>{
-    expect([...parseDone('["bar","ink","compass","bar",1]')]).toEqual(['bar','compass']);
+    expect([...parseDone('["bar","ink","compass","bar",1]')]).toEqual(['bar','ink','compass']);
     expect([...parseDone('{}')]).toEqual([]);
     expect([...parseDone('bad')]).toEqual([]);
     let raw:string|null=null;
@@ -190,8 +198,8 @@ describe('seaway completed-course storage',()=>{
     const r=new SeawayRecords(store);
     expect(r.add('bar')).toBe(true);
     r.add('bar');r.add('ink');r.add('compass');
-    expect(raw).toBe('["bar","compass"]');
-    expect([...new SeawayRecords(store).ids]).toEqual(['bar','compass']);
+    expect(raw).toBe('["bar","compass","ink"]');
+    expect([...new SeawayRecords(store).ids]).toEqual(['bar','compass','ink']);
     r.clear();
     expect(raw).toBe('[]');
     r.add('compass'); r.add('bar');

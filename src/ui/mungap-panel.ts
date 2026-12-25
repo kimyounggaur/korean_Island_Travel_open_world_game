@@ -1,5 +1,6 @@
 import { MUNGAP_WORKSHOP_COPY as COPY } from '../data/mungap-workshop-copy';
 import { DJ_ARCH_T } from './texts';
+import { isPlanterConfirm, wasPotConfirmed, type BeginActivity } from '../seaway/activity';
 import * as THREE from 'three';
 import type { GiftSlot, MungapMemory, MungapOperation, MungapResult, MungapPlant, MungapPot, PotLocation } from '../mungap/memory';
 import { growthStage, MAX_GROWTH_MS } from '../mungap/growth';
@@ -24,6 +25,7 @@ export interface MungapPanelOptions {
   apply: (expected: MungapMemory, operation: MungapOperation, decoration?:{expected:ArchipelagoMemory;motifs:Motifs}) => Promise<MungapResult&{archipelago?:ArchipelagoRead}>;
   archipelago?: {apply: (expected:ArchipelagoMemory,op:ArchipelagoOperation)=>Promise<ArchipelagoResult>;shoreDecoration:boolean;onCabin?:()=>void};
   onClose: () => void;
+  beginPotConfirm?: BeginActivity;
   onRollbook?: (trigger: HTMLElement) => void;
   previewGround?: (x: number, z: number) => number;
   getWater?: () => number;
@@ -1044,12 +1046,13 @@ export class MungapPanel {
     if(withTravel&&Object.keys(this.motifs).length&&!this.archRead?.writable){
       this.warning=DJ_ARCH_T.mungapPanel36;this.render();return;
     }
+    const confirmed=isPlanterConfirm(operation)?this.options.beginPotConfirm?.():undefined;
     this.busy=true;this.pending=operation;this.warning='';const token=this.token;const expected=this.memory;this.render();
     try{const a=this.archRead;
       const result=await this.options.apply(expected,operation,withTravel&&a?.writable?{expected:a.memory,motifs:this.motifs}:undefined);if(token!==this.token||!this.active)return;
       this.archRead=result.archipelago??this.archRead;
       this.busy=false;this.writable=result.writable;
-      if(result.ok){this.memory=result.memory;this.pending=null;onSuccess();return;}
+      if(result.ok){this.memory=result.memory;this.pending=null;if(wasPotConfirmed(expected,operation,result))confirmed?.();onSuccess();return;}
       if(result.reason==='conflict'){this.conflict=true;this.warning=T.conflict;if(result.memory.generation!==expected.generation||result.memory.epoch!==expected.epoch){this.resetDraft();this.step=fixedLandGiftSlot(this.place)?'village':result.memory.firstWorkDone?'kept':'welcome';this.warning=T.resetConflict;this.conflict=false;}this.memory=result.memory;this.pending=null;}
       else{this.memory=result.memory;this.pending=null;this.warning=result.reason==='occupied'?T.occupied:result.reason==='limit'?T.limit:result.reason==='readOnly'?T.readOnlyFailure:T.invalidFailure;}
       this.render();

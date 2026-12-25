@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeMsgsLayout, landscapeCompassPosition } from './layout';
+import { computeMsgsLayout, landscapeCompassPosition, computeObservationLayout, type Box } from './layout';
 
 describe('알림·경고(#msgs) 자리 계산', () => {
   const noOverlap = (w: number, tide: { top: number; right: number; bottom: number }, tools: { left: number }) => {
@@ -153,5 +153,37 @@ describe('알림·경고(#msgs) 자리: 작은 해도가 있을 때', () => {
     }
     expect(bad.slice(0, 5)).toEqual([]);
     expect(bad).toHaveLength(0);
+  });
+});
+/* 먹빛 뱃길 M-6: 관측창의 실제 자리 계산. 물때판의 높이/띠를 하드코딩하지 않는다. */
+describe('먹도 관측창과 물때판·조작의 겹침 방지', () => {
+  const box = (left: number, top: number, right: number, bottom: number) => ({left,top,right,bottom});
+  const assertLayout = (w:number,h:number,tide:Box,blocks:Box[])=>{
+    const r=computeObservationLayout(w,h,tide,blocks);
+    expect(r.left).toBeGreaterThanOrEqual(8);
+    expect(r.top).toBeGreaterThanOrEqual(8);
+    expect(r.left+r.width).toBeLessThanOrEqual(w-8);
+    expect(r.top+r.maxHeight).toBeLessThanOrEqual(h-8);
+    expect(r.width).toBeGreaterThanOrEqual(144);
+    expect(r.maxHeight).toBeGreaterThanOrEqual(170);
+    for(const b of [tide,...blocks]) {
+      expect(r.left+r.width<=b.left || r.left>=b.right || r.top+r.maxHeight<=b.top || r.top>=b.bottom).toBe(true);
+    }
+    return r;
+  };
+  it('컴퓨터 화면: 띠가 나타나 물때 카드가 높아져도 그림과 단추는 그 아래에 놓인다',()=>{
+    const tide=box(10,10,254,258);
+    const r=assertLayout(1280,720,tide,[box(980,10,1270,56),box(410,10,870,74),box(620,650,960,705),box(1120,480,1266,704)]);
+    expect(r.left).toBe(10); expect(r.top).toBeGreaterThanOrEqual(tide.bottom+8);
+  });
+  it('폰 세로: 띠, 해도, 안내문, 조이스틱과 모두 겹치지 않는다',()=>{
+    const tide=box(10,10,216,240);
+    const r=assertLayout(412,839,tide,[box(296,10,402,112),box(302,120,402,220),box(12,248,400,317),box(14,673,164,823),box(250,593,398,823)]);
+    expect(r.left).toBe(10); expect(r.top).toBeGreaterThanOrEqual(325);
+  });
+  it('폰 가로: 물때 카드와 스틱 사이에 고정하지 않고 옆 빈 공간을 쓴다',()=>{
+    const tide=box(10,10,222,166);
+    const r=assertLayout(863,360,tide,[box(701,10,853,106),box(230,10,640,86),box(14,220,138,344),box(148,170,206,344),box(615,185,849,344)]);
+    expect(r.left).toBeGreaterThanOrEqual(tide.right+8);
   });
 });

@@ -1,4 +1,4 @@
-import type { Course, Stop, StopId } from './courses';
+import type { ActivityId, Course, Stop, StopId } from './courses';
 import { atStop, ReachTracker, type ReachFrame } from './reach';
 
 export type RunStatus = 'idle' | 'going' | 'complete';
@@ -16,7 +16,7 @@ export class SeawayRun {
   get borrowCompass(): boolean { return this.selected?.rule === 'compass' && this.next?.id === 'soijak-pier'; }
 
   select(course: Course, initial?: ReachFrame): Stop[] {
-    if (course.region !== 'ijak' || course.stops.length < 2) return [];
+    if (course.stops.length < 2 || (course.region === 'deokjeok' && course.id !== 'ink')) return [];
     this.selected = course;
     return this.reset(initial);
   }
@@ -39,6 +39,13 @@ export class SeawayRun {
       return [];
     }
     return this.mark(s => this.tracker.hit(s, f, dt));
+  }
+
+  /** Called only after a successful in-session activity, never on proximity,
+   * opening a draft panel, or loading an existing record. */
+  recordActivity(id: ActivityId): Stop[] {
+    if (this.status !== 'going' || this.selected?.id !== 'ink' || this.selected.region !== 'deokjeok') return [];
+    return this.mark(s => s.kind === 'activity' && s.id === id);
   }
 
   private mark(test: (stop: Stop) => boolean): Stop[] {

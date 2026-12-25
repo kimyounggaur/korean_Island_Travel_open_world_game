@@ -16,6 +16,7 @@ import { MUNGAP_LAND_T, mungapLandActivity, type MungapPanelPlace } from './land
 import { MungapGrowthClock } from './growth-clock';
 import type { GardenOptions } from './garden';
 import type { GameAudio } from '../audio/audio';
+import { changedMungapOwner, type BeginActivity } from '../seaway/activity';
 
 interface AboardOptions {
   store: JournalStore;
@@ -39,6 +40,7 @@ interface AboardOptions {
   archipelago?: boolean;
   shoreDecoration?: boolean;
   openCabin?: () => void;
+  beginPotConfirm?: BeginActivity;
   /** Only integrated, validated game-only walking nodes. Never a real port permission. */
   landHere?: () => MungapRouteNode|null;
   landArea?: (x:number,z:number)=>boolean;
@@ -107,6 +109,7 @@ export class MungapAboard {
       archipelago:options.archipelago?{apply:(expected,op)=>this.applyArch(expected,op),shoreDecoration:options.shoreDecoration!==false,onCabin:options.openCabin}:undefined,
       persistent: options.store.kind === 'idb',
       onClose: ()=>this.closed(),
+      beginPotConfirm:options.beginPotConfirm,
       onRollbook: options.rollbook,
       previewGround: options.terrainSurface,
       getWater: ()=>options.play.lv,
@@ -190,7 +193,7 @@ export class MungapAboard {
         const saved=await this.options.store.saveArchipelago(decoration.expected,{id:op.id,action:'mungap',expected,operation:op,motifs:decoration.motifs});
         this.setMemory(saved.owners.mungap,saved.ownerWritable.mungap,saved);
         const reason:MungapResult['reason']=saved.reason==='conflict'||saved.reason==='missing'?'conflict':saved.reason==='readOnly'?'readOnly':saved.reason==='limit'?'limit':'invalid';
-        return {ok:saved.ok,memory:saved.owners.mungap,writable:saved.ownerWritable.mungap,reason:saved.ok?undefined:reason,result:saved.resultId,archipelago:saved};
+        return {ok:saved.ok,memory:saved.owners.mungap,writable:saved.ownerWritable.mungap,reason:saved.ok?undefined:reason,result:saved.resultId,changed:changedMungapOwner(expected,saved),archipelago:saved};
       }
       const saved=await this.options.store.saveMungap(expected,op);
       if(this.options.archipelago){

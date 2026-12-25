@@ -44,6 +44,12 @@ test('주민 부탁과 수첩 검색 → 해당 기록과 탭 → 검색어·목
   await page.keyboard.press('j');
   const strip=await page.locator('#journal .journal-tabs').evaluate(el=>({width:el.clientWidth,content:el.scrollWidth}));
   expect(strip.content).toBeLessThanOrEqual(strip.width+1);
+  const tabs=page.locator('#journal .journal-tabs button');
+  const boxes=await tabs.evaluateAll(buttons=>buttons.map(button=>{
+    const rect=button.getBoundingClientRect();
+    return {width:rect.width,height:rect.height,clipped:button.scrollWidth>button.clientWidth+1};
+  }));
+  expect(boxes.every(box=>box.width>=44 && box.height>=44 && !box.clipped)).toBe(true);
   await page.locator('[data-j-tab="photos"]').click();
   const wrong=page.locator('#quiz [data-ok="0"]').first();
   await wrong.focus();

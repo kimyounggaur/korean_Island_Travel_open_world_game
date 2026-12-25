@@ -1,19 +1,33 @@
 import type { PierSite, XZ } from '../world/pier-plan';
 
 export type CourseId = 'bar' | 'compass' | 'ink';
-export type StopId = 'bar' | 'buoy' | 'ijak-pier' | 'plaza' | 'soijak-pier' | 'lookout';
-export type StopKind = 'bar' | 'boat' | 'berth' | 'walk';
+export type SpatialStopId = 'bar' | 'buoy' | 'ijak-pier' | 'plaza' | 'soijak-pier' | 'lookout';
+export type ActivityId = 'ink-record' | 'pot-confirm' | 'cabin-open';
+export type StopId = SpatialStopId | ActivityId;
+export type StopKind = 'bar' | 'boat' | 'berth' | 'walk' | 'activity';
 export type MapTarget = { kind: 'bar' | 'spot' | 'pier'; id: string };
 
-export interface Stop extends XZ {
-  id: StopId;
-  kind: StopKind;
+export interface SpatialStop extends XZ {
+  id: SpatialStopId;
+  kind: Exclude<StopKind, 'activity'>;
   radius?: number;
   crest?: number;
   pierId?: string;
   photo: boolean;
   map: MapTarget;
 }
+
+/** Activities are real completed interactions, not spatial destinations.
+ * Existing chart points guide the player but proximity cannot complete them. */
+export interface ActivityStop {
+  id: ActivityId;
+  kind: 'activity';
+  photo: false;
+  map: MapTarget | null;
+}
+
+export type Stop = SpatialStop | ActivityStop;
+export const isSpatialStop = (stop: Stop): stop is SpatialStop => stop.kind !== 'activity';
 
 export interface Course {
   id: CourseId;
@@ -24,7 +38,9 @@ export interface Course {
   stops: Stop[];
 }
 
-interface CoursePlaces {
+export interface CoursePlaces {
+  /** Ijak is the default for older callers. */
+  regionId?: string | null;
   bar?: (XZ & { id: string; crest: number }) | null;
   buoy?: XZ | null;
   plaza?: XZ | null;
@@ -32,12 +48,22 @@ interface CoursePlaces {
   piers: readonly PierSite[];
   seamarkAvailable: boolean;
   inkAvailable?: boolean;
+  /** True only on the enabled Deokjeok build with all three activities available. */
+  inkActive?: boolean;
 }
 const valid = (p: XZ | null | undefined): p is XZ => !!p && Number.isFinite(p.x) && Number.isFinite(p.z);
 const usable = (p: PierSite | undefined): p is PierSite => !!p && valid(p.root) && p.berths.some(b => b.enabled);
 
 /** Resolve each stop from the running game's verified places (never estimated coordinates). */
 export function resolveCourses(p: CoursePlaces): Course[] {
+  if (p.regionId === 'deokjeok') return p.inkActive ? [{
+    id: 'ink', region: 'deokjeok', host: null, rule: 'ink', stops: [
+      { id: 'ink-record', kind: 'activity', photo: false, map: { kind: 'spot', id: 'dj-a' } },
+      { id: 'pot-confirm', kind: 'activity', photo: false, map: { kind: 'spot', id: 'dj-w' } },
+      { id: 'cabin-open', kind: 'activity', photo: false, map: null },
+    ],
+  }] : [];
+  if (p.regionId !== undefined && p.regionId !== 'ijak') return [];
   const ijak = p.piers.find(site => site.id === 'ijak-pier');
   const soijak = p.piers.find(site => site.id === 'soijak-pier');
   const bar: Stop | null = p.bar && valid(p.bar) && Number.isFinite(p.bar.crest) && p.bar.id

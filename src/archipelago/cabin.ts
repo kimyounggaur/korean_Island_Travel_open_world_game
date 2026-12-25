@@ -1,4 +1,5 @@
 import { DJ_ARCH_T } from '../ui/texts';
+import type { BeginActivity } from '../seaway/activity';
 import './cabin.css';
 import type { Journal } from '../journal/journal';
 import type { GameAudio } from '../audio/audio';
@@ -22,6 +23,7 @@ export interface ArchipelagoCabinOptions {
   canOpen:()=>boolean;
   canUseFlag?:()=>boolean;
   onChange:()=>void;
+  beginCabinOpen?:BeginActivity;
   reducedMotion?:()=>boolean;
   /** Suppress the return-song UI and audio without changing drawer records. Defaults to enabled. */
   musicEnabled?:boolean;
@@ -168,11 +170,12 @@ export class ArchipelagoCabin {
   }
   async open():Promise<boolean>{
     if(this.destroyed||this.isOpen||!this.opts.canOpen())return false;
+    const opened=this.opts.beginCabinOpen?.();
     this.life++;this.oldFocus=document.activeElement instanceof HTMLElement?document.activeElement:null;
     this.mode='room';this.message('');
     this.nav.replaceChildren();this.body.replaceChildren(el('p','',DJ_ARCH_T.cabin31));
     try{this.dialog.showModal();}catch{this.oldFocus=null;return false;}
-    this.opts.onChange();this.closeButton.focus();
+    this.opts.onChange();opened?.();this.closeButton.focus();
     if(this.read)this.render();
     await this.refresh();return this.isOpen;
   }

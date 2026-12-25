@@ -1,6 +1,6 @@
 import {SM_SCOPE_T} from './ui/texts';
 import { seawayFlags } from './seaway/flags';
-import { resolveCourses, type Course, type Stop } from './seaway/courses';
+import { resolveCourses, isSpatialStop, type ActivityId, type Course, type Stop } from './seaway/courses';
 import { SeawayRun } from './seaway/run';
 import type { ReachFrame } from './seaway/reach';
 import { barToday, compassToday } from './seaway/today';
@@ -353,7 +353,7 @@ if(DJ_BUILD&&!MUNGAP_ONLY&&!SOYA_TRIAL){
 const archipelagoGuidance={enabled:DJ_INTEGRATED,meok:DJ_MEOK,shore:DJ_SHORE,pottery:DJ_POT,cabin:DJ_INTEGRATED,music:DJ_MUSIC,landDeokjeok:false,landSoya:false,landMungap:false,bridgeNavigation:false,bridgeWalk:false,tidalWalk:false,mappedDowu:false,mappedSoya:false,mappedSoyaLinked:false,mappedMungap:false,mappedBridge:false,seonmi:false};
 const undersea = underseaFeatures(import.meta.env, location.search, MUNGAP_ONLY ? '' : region?.id ?? '');
 if(undersea.depth||undersea.look)sailing.craftAvailable=true;
-const rollbook = new Rollbook({mungap:MUNGAP_ENABLED,sailing,undersea,archipelago:archipelagoGuidance,seaway:seaway.guide},loop);
+const rollbook = new Rollbook({mungap:MUNGAP_ENABLED,sailing,undersea,archipelago:archipelagoGuidance,seaway:seaway.guide&&(region?.id==='ijak'||DJ_INTEGRATED&&DJ_MEOK&&MUNGAP_ENABLED),seawayInk:seaway.ink&&(region?.id==='ijak'||DJ_INTEGRATED&&DJ_MEOK&&MUNGAP_ENABLED)},loop);
 const search = new UnifiedSearch();
 search.getMungapContext=()=>({enabled:MUNGAP_ENABLED,archipelago:archipelagoGuidance});
 // 그래픽 장치가 없어도 롤북과 섬 명부를 검색할 수 있다.
@@ -537,6 +537,7 @@ function closeSheets(): void {
   shutSheets();
   syncLocks();
   refreshMini();
+  if(seawayRun.course?.id==='ink')syncSeawayStrip();
   if (wasOpen) sheetOpener?.focus({ preventScroll: true });
   sheetOpener = null;
   chartReturnFocus = null;
@@ -597,6 +598,7 @@ function openSheet(id: string): void {
   sheetOpener = opener;
   syncSettings();
   syncLocks();
+  if(seawayRun.course?.id==='ink')syncSeawayStrip();
   // 열린 시트 안으로 초점을 옮긴다(키보드·화면 읽기 프로그램 사용자가 시트 밖을 헤매지 않게)
   el.querySelector<HTMLElement>('[data-close]')?.focus({ preventScroll: true });
 }
@@ -1390,7 +1392,7 @@ function syncButtons(): void {
 let seawayPhotos: { input: PhotoInput; view: SeawayPhoto }[] = [];
 let seawayPending: { stop: Stop; waited: number; deadline: number }[] = [];
 let seawayEpoch = 0, seawaySafeTime = 0, seawayBoatTime = 0;
-let seawayAutoOpened = false;
+let seawayAutoOpened = false, seawayInkFinished = false;
 const seawaySpoken = new Set<string>();
 function seawayFrame(extraBlocked = false): ReachFrame | undefined {
   const p = play;
@@ -1398,17 +1400,25 @@ function seawayFrame(extraBlocked = false): ReachFrame | undefined {
   const w = p.walkSupport;
   return { mode:p.mode, x:p.at.x, z:p.at.z, ground:w.y, water:p.lv,
     grounded:p.mode==='walk' && (w.kind==='ground'||w.kind==='promenade'), mooredPierId:p.mooring?.berth.pierId??null,
-    blocked:extraBlocked || loopBlocked() || loopLocked() || !!underseaLook?.isOpen || p.uiLock || p.transferring || clock.skipping || p.warnOn || p.missedOpen || suppressArrival || restFrame || !!rest?.active };
+    blocked:extraBlocked || loopBlocked() || loopLocked() || !!underseaLook?.isOpen || !!mungap?.isOpen || p.uiLock || p.transferring || clock.skipping || p.warnOn || p.missedOpen || suppressArrival || restFrame || !!rest?.active };
 }
 function clearSeawayTransient(): void {
-  seawayEpoch++; seawayPhotos=[]; seawayPending=[]; seawaySafeTime=0; seawayAutoOpened=false;
+  seawayEpoch++; seawayPhotos=[]; seawayPending=[]; seawaySafeTime=0; seawayAutoOpened=false; seawayInkFinished=false;
   seawayBoatTime=0; seawaySpoken.clear(); seawayUi?.resetRun();
 }
+function seawayFinishReady():boolean {
+  return seawayRun.status==='complete' && (seawayRun.course?.id!=='ink'||seawayInkFinished);
+}
+function seawayNextLabel():string|null {
+  const next=seawayRun.next;
+  return next?SEAWAY_T.stops[next.id]:seawayRun.course?.id==='ink'&&!seawayInkFinished?SEAWAY_T.inkFinishWait:null;
+}
 function syncSeawayStrip(): void {
-  const c=seawayRun.course;
-  const active=seaway.guide && c && c.id!=='ink' && seawayRun.status!=='idle';
-  seawayUi?.updateStrip(active ? {title:SEAWAY_T[c.id].title, next:seawayRun.next ? SEAWAY_T.stops[seawayRun.next.id] : null, completed:seawayRun.status==='complete'} : null,
-    !!started && $('pierHud').hidden && !$('tide').classList.contains('sight-clear'));
+  const c=seawayRun.course, next=seawayRun.next;
+  const active=seaway.guide && c && seawayRun.status!=='idle';
+  const compactNext=next?.kind==='activity'?SEAWAY_T.inkShort[next.id]:c?.id==='ink'&&!seawayInkFinished&&!next?SEAWAY_T.inkFinishShort:undefined;
+  seawayUi?.updateStrip(active ? {title:SEAWAY_T[c.id].title, next:seawayNextLabel(), compactNext, completed:seawayFinishReady()} : null,
+    !!started && $('pierHud').hidden && !$('tide').classList.contains('sight-clear') && (c?.id!=='ink'||!seawayFrame()?.blocked));
 }
 function syncSeawayState(wasLent:boolean):void {
   if(wasLent!==seawayLent()) { applySettings(); if(compassOn()) mapSheet?.confirmSeamark(); }
@@ -1431,8 +1441,12 @@ function seawayCards():SeawayCard[] {
     const today=c.id==='bar' ? bar.kind==='now' ? SAILING_T.exposed : bar.kind==='later' ? SAILING_T.emerges(clock.clockText(bar.at)) : SEAWAY_T.barNone
       : c.id==='compass' ? cross.kind==='now' && cross.until!==undefined ? SEAWAY_T.crossNow(clock.clockText(cross.until)) : cross.kind==='later' ? SEAWAY_T.crossLater(clock.clockText(cross.at)) : SEAWAY_T.crossNone
       : SEAWAY_T.otherSeaLine;
-    return {id:c.id,today,now:c.id==='bar'?bar.kind==='now':c.id==='compass'?cross.kind==='now':false,going,done:c.id!=='ink'&&seawayRecords.ids.has(c.id),
-      next:going&&seawayRun.next?SEAWAY_T.stops[seawayRun.next.id]:null,completed:going&&seawayRun.status==='complete',href:c.id==='ink'?'?terrain=deokjeok&deokjeok=0&entry=meok':undefined};
+    const inkPlayable=c.id==='ink'&&c.stops.length>0;
+    return {id:c.id,today:inkPlayable?SEAWAY_T.inkToday:today,now:c.id==='bar'?bar.kind==='now':c.id==='compass'?cross.kind==='now':false,
+      going,done:(c.id!=='ink'||seaway.ink)&&seawayRecords.ids.has(c.id),inkPlayable,
+      next:going?seawayNextLabel():null, completed:going&&seawayFinishReady(), finishReady:going&&seawayFinishReady(),
+      mapAvailable:going&&started&&!!seawayRun.next?.map,
+      href:c.id==='ink'&&!inkPlayable?(seaway.ink?'?terrain=deokjeok&deokjeok=0&entry=meok&preview=seaway-ink&seaway=ink':'?terrain=deokjeok&deokjeok=0&entry=meok'):undefined};
   });
 }
 function acceptSeawayStops(stops:Stop[]):void {
@@ -1445,7 +1459,7 @@ function acceptSeawayStops(stops:Stop[]):void {
 }
 function selectSeaway(id:Course['id']):void {
   const c=seawayCourses.find(x=>x.id===id);
-  if(!c || c.id==='ink') return;
+  if(!c || !c.stops.length) return;
   const wasLent=seawayLent(); clearSeawayTransient();
   closeSheets();
   if(!started) $('go').click();
@@ -1453,15 +1467,25 @@ function selectSeaway(id:Course['id']):void {
   syncSeawayState(wasLent);
   toaster.show(SEAWAY_T.started(SEAWAY_T[c.id].title)+(seaway.guide?' '+SEAWAY_T.startedHint:''),5);
 }
+/** Only a genuine activity completion in the same run may advance M-6. */
+function beginSeawayActivity(id:ActivityId):(()=>void)|undefined {
+  if(!started||!seaway.ink||seawayRun.course?.id!=='ink'||seawayRun.status!=='going')return;
+  const epoch=seawayEpoch;
+  return ()=>{
+    if(epoch!==seawayEpoch||seawayRun.course?.id!=='ink')return;
+    const wasLent=seawayLent(), stops=seawayRun.recordActivity(id);
+    if(stops.length){acceptSeawayStops(stops);syncSeawayState(wasLent);}
+  };
+}
 function openSeawayMap():void {
   const stop=seawayRun.next;
-  if(!stop||!started || !mapSheet || !mapTabs) return;
+  if(!stop?.map||!started || !mapSheet || !mapTabs) return;
   openSheet('seaMap'); mapTabs.show('sea'); refreshMap();
   mapSheet.select(stop.map.kind,stop.map.id,true);
 }
 function seawayEnd():SeawayEnd|null {
   const c=seawayRun.course;
-  if(!seaway.close || !c || c.id==='ink' || seawayRun.status!=='complete') return null;
+  if(!seaway.close || !c || !seawayFinishReady()) return null;
   return {id:c.id, visited:[...seawayRun.visited].map(id=>SEAWAY_T.stops[id]), photos:seawayPhotos.map(p=>p.view), temporary:!seawayRecords.persistent};
 }
 async function keepSeawayPhotos(ids:string[]):Promise<{saved:string[];full:boolean}> {
@@ -1497,9 +1521,24 @@ function tickSeaway(dt:number, forceBlocked=false):void {
       }
     }
   }
+  if(seaway.close&&seawayRun.course?.id==='ink'&&seawayRun.status==='complete'){
+    // The existing safe-stop guard checks explorer form, hull depth, input and transfer state.
+    if(!seawayInkFinished){
+      const safe=!f.blocked&&archSafeStopped();
+      seawaySafeTime=safe?seawaySafeTime+Math.max(0,Math.min(dt,.25)):0;
+      if(seawaySafeTime>=.8){
+        seawayInkFinished=true;
+        seawayRecords.add('ink');
+        if(!seawayRecords.persistent)toaster.showIfIdle(SEAWAY_T.temporary,5);
+        syncSeawayState(before);
+        toaster.showIfQuiet((innerHeight<=480?SEAWAY_T.allDoneLandscape:SEAWAY_T.allDone)(SEAWAY_T.ink.title),6);
+      }
+    }
+    return; // M-6 summary opens only by user action.
+  }
   if(seaway.close && seawayRun.status==='complete' && !seawayAutoOpened){
     const bar=seawayCourses.find(c=>c.id==='bar')?.stops.find(s=>s.id==='bar');
-    const onBar=!!bar&&f.grounded&&Math.hypot(f.x-bar.x,f.z-bar.z)<=350&&f.ground<=(bar.crest??-2)+.1;
+    const onBar=!!bar&&isSpatialStop(bar)&&f.grounded&&Math.hypot(f.x-bar.x,f.z-bar.z)<=350&&f.ground<=(bar.crest??-2)+.1;
     const safe=!f.blocked&&f.mode==='walk'&&f.ground>f.water&&!onBar;
     seawaySafeTime=safe?seawaySafeTime+dt:0;
     if(seawaySafeTime>=1.2&&!seawayPending.length){seawayAutoOpened=true;seawayUi?.openEnd();}
@@ -1509,8 +1548,14 @@ function tickSeaway(dt:number, forceBlocked=false):void {
 function seawayGuide():void {
   const c=seawayRun.course,p=play;
   const f=seawayFrame();
-  if(!seaway.guide || !c || c.id==='ink' || !p || !f || f.blocked || seawayRun.status==='idle')return;
+  if(!seaway.guide || !c || !p || !f || f.blocked || seawayRun.status==='idle')return;
   const said=(key:string,line:string)=>{if(seawaySpoken.has(key)||!toaster.showIfQuiet(line,5))return false;seawaySpoken.add(key);return true;};
+  if(c.id==='ink'){
+    const next=seawayRun.next;
+    if(next?.kind==='activity')said(next.id,SEAWAY_T.inkGuide[next.id]);
+    else if(!seawayInkFinished)said('ink-return',SEAWAY_T.inkFinishWait);
+    return;
+  }
   if(c.id==='bar'){
     if(p.mode==='boat'&&((seawayRun.visited.has('bar')&&seawayRun.visited.has('buoy'))||(barCrest!==null&&p.lv>=barCrest&&seawayRun.visited.has('bar'))))said('barGuide',SEAWAY_T.barGuide);
     return;
@@ -1520,7 +1565,7 @@ function seawayGuide():void {
   const nearDoyun=!!ijak?.residentNear('doyun');
   if(p.mode==='walk'&&visited.has('plaza')&&!visited.has('soijak-pier')&&p.mooring?.berth.pierId==='ijak-pier'){
     const plaza=c.stops.find(s=>s.id==='plaza');
-    const stillNear=!!plaza&&Math.hypot(f.x-plaza.x,f.z-plaza.z)<=12 || p.walkSupport.kind!=='ground';
+    const stillNear=!!plaza&&isSpatialStop(plaza)&&Math.hypot(f.x-plaza.x,f.z-plaza.z)<=12 || p.walkSupport.kind!=='ground';
     if(stillNear){
       if(!seawaySpoken.has('plaza'))said('plaza',nearDoyun?ROUTE_T.attribution(IJAK_CORE_T.doyun,SEAWAY_T.compassPlaza):SEAWAY_T.compassPlaza);
       else if(said('route',nearDoyun?ROUTE_T.attribution(IJAK_CORE_T.doyun,ROUTE_T.directions['soijak-pier'].doyun):ROUTE_T.directions['soijak-pier'].guide)) routeHints?.read('soijak-pier',nearDoyun?'doyun':'guide');
@@ -2284,7 +2329,7 @@ function frame(dt: number,rawDt=dt): void {
   const chartOpen = $('seaMap').classList.contains('open');
   sea.render(dt, !chartOpen);
   if (!chartOpen) updateLabels();
-  tickSeaway(dt);
+  tickSeaway(dt,seawayRun.course?.id==='ink'&&rawDt>.25);
   miniT -= dt;
   if (miniT <= 0) {
     miniT = MINI.interval;
@@ -2746,7 +2791,7 @@ async function init(): Promise<void> {
     () => toaster.show(JT.cleared),
     neighborActivityChanged, canOpenNeighbor,
   );
-  journalUi.configureSeaway({ enabled: seaway.pick, done: () => seaway.close ? [...seawayRecords.ids] : [], clear: () => { seawayRecords.clear(); stopSeaway(); }, open: () => seawayUi?.openPick() });
+  journalUi.configureSeaway({ enabled: seaway.pick&&(region?.id==='ijak'||DJ_INTEGRATED&&DJ_MEOK&&MUNGAP_ENABLED), done: () => seaway.close ? [...seawayRecords.ids].filter(id=>id!=='ink'||seaway.ink) : [], clear: () => { seawayRecords.clear(); stopSeaway(); }, open: () => seawayUi?.openPick() });
   mapSheet.setJournal(jr, bar?.crest);
   const syncChartRecords = () => {
     const state = chartRecordState(jr, region, obsSpots);
@@ -3210,6 +3255,7 @@ async function init(): Promise<void> {
       const mappedArea=(x:number,z:number)=>!!mappedMungap&&pl.mooring?.berth.pierId===mappedMungap.site.id&&mappedWalkable([mappedMungap],null,x,z);
       if(DJ_INTEGRATED||minMungapHullDepth(testStart,level(model,START),playH,hf.size*BOAT_LIMIT_FRAC)>=.95) {
         mungap = new MungapAboard({
+          beginPotConfirm:()=>beginSeawayActivity('pot-confirm'),
           store,scene:sea.scene,boat:actors.boat,terrainSurface:baseMungapGround,navHeight:playH,
           archipelago:DJ_POT,shoreDecoration:DJ_SHORE,openCabin:DJ_INTEGRATED?()=>{void cabin?.open();}:undefined,
           villageRoutes:!!mungapLand&&!!mungapSite,mappedWorkshop:!!mappedMungap,
@@ -3367,7 +3413,7 @@ async function init(): Promise<void> {
     const changed=()=>{void cabin?.refresh();void mungap?.refresh();};
     try{
       const {ArchipelagoCabin}=await import('./archipelago/cabin');
-      cabin=new ArchipelagoCabin({journal:jr,audio,musicEnabled:DJ_MUSIC,canOpen:()=>archSafeStopped()&&cabinStopped>=.8,onChange:archSync,reducedMotion:()=>actors.calm,canUseFlag:()=>!!play&&Math.hypot(play.boat.x+1750,play.boat.z+375)<=45});
+      cabin=new ArchipelagoCabin({beginCabinOpen:()=>beginSeawayActivity('cabin-open'),journal:jr,audio,musicEnabled:DJ_MUSIC,canOpen:()=>archSafeStopped()&&cabinStopped>=.8,onChange:archSync,reducedMotion:()=>actors.calm,canUseFlag:()=>!!play&&Math.hypot(play.boat.x+1750,play.boat.z+375)<=45});
       await cabin.refresh();
       cabinButton=document.createElement('button');cabinButton.type='button';cabinButton.className='btn';cabinButton.textContent=DJ_ARCH_T.cabin27;cabinButton.disabled=true;
       cabinButton.addEventListener('click',()=>{if(!archSafeStopped(true)||cabinStopped<.8)return;closeSheets();void cabin?.open();});
@@ -3379,7 +3425,7 @@ async function init(): Promise<void> {
     if(verified&&DJ_MEOK){
       try{
         const [{MeokGeometry},{MeokObservation},{MeokPanel}]=await Promise.all([import('./archipelago/meok-geometry'),import('./archipelago/meok-observation'),import('./archipelago/meok-panel')]);
-        const geometry=new MeokGeometry(hf);geometry.prepare();meokPanel=new MeokPanel({geometry,observation:new MeokObservation(geometry),read,save,gameMinute:minute,modelRef:modelFingerprint,terrainRev,canOpen:()=>archSafeStopped(),lock:archSync,changed,notify:msg=>toaster.show(msg,4)});
+        const geometry=new MeokGeometry(hf);geometry.prepare();meokPanel=new MeokPanel({beginInkRecord:()=>beginSeawayActivity('ink-record'),geometry,observation:new MeokObservation(geometry),read,save,gameMinute:minute,modelRef:modelFingerprint,terrainRev,canOpen:()=>archSafeStopped(),lock:archSync,changed,notify:msg=>toaster.show(msg,4)});
       }catch(e){console.warn(DJ_ARCH_T.main10,e);}
     }
     if(verified&&DJ_SHORE){
@@ -3422,12 +3468,30 @@ async function init(): Promise<void> {
       : DEOKJEOK_COPY.main_21(TRAVEL_NAMES[handoff.target], handoff.formWasSpeedboat ? DEOKJEOK_COPY.arrivalExplorer : DEOKJEOK_COPY.arrivalSteer);
   }
   if (seaway.pick) {
-    seawayCourses = resolveCourses({bar, buoy: obsSpots.find(s=>s.id==='buoy-keunpulan'), plaza: ijak?.layout.zones.plaza,
+    seawayCourses = resolveCourses({regionId:region?.id??null, inkActive:seaway.ink&&DJ_INTEGRATED&&DJ_MEOK&&MUNGAP_ENABLED&&!!meokPanel&&!!mungap&&!!cabin, bar, buoy: obsSpots.find(s=>s.id==='buoy-keunpulan'), plaza: ijak?.layout.zones.plaza,
       lookout: soijak?.layout.zones.lookout, piers:pierSites, seamarkAvailable:sailing.seamarkAvailable, inkAvailable:DJ_BUILD&&import.meta.env.VITE_DJ_MEOK!=='0'});
+    // Carry only the selection across regions, never partial progress.
+    const handoff=new URLSearchParams(location.search);
+    const wantsInk=seaway.ink&&DJ_INTEGRATED&&djEntry.kind==='meokIntro'&&handoff.getAll('seaway').length===1&&handoff.get('seaway')==='ink';
+    if(wantsInk){
+      handoff.delete('seaway');
+      history.replaceState(history.state,'',location.pathname+'?'+handoff.toString()+location.hash);
+    }
+    if(seawayCourses.length) {
     seawayUi = new SeawayUi({openSheet, closeSheets, getCards: seawayCards, onSelect: selectSeaway, onQuit: () => { stopSeaway(); closeSheets(); toaster.show(SEAWAY_T.quitDone); },
       onMap: openSeawayMap, onFinish: () => { stopSeaway(); closeSheets(); }, onKeep: keepSeawayPhotos,
       getEnd: seawayEnd, onEndOpened:()=>{seawayAutoOpened=true;}, onNotice: msg => toaster.show(msg,5), isStarted: () => started });
     seawayUi.enable();
+    const ink=wantsInk?seawayCourses.find(c=>c.id==='ink'&&c.stops.length):undefined;
+    if(ink){
+      clearSeawayTransient();
+      seawayRun.select(ink);
+      syncSeawayState(false);
+      pendingNotice=SEAWAY_T.started(SEAWAY_T.ink.title)+' '+SEAWAY_T.startedHint;
+    }
+    } else {
+      journalUi.configureSeaway({enabled:false,done:()=>[],clear:()=>{seawayRecords.clear();stopSeaway();},open:()=>{}});
+    }
   }
   applyStart();
 

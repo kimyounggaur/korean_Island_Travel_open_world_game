@@ -47,7 +47,7 @@ export interface MungapMemory {
 }
 export interface MungapRead {memory:MungapMemory; writable:boolean}
 export type MungapReason = 'conflict'|'readOnly'|'invalid'|'limit'|'occupied'|'ineligible'|'noBud'|'operationReused';
-export interface MungapResult extends MungapRead {ok:boolean; reason?:MungapReason; result?:string}
+export interface MungapResult extends MungapRead {ok:boolean; reason?:MungapReason; result?:string; /** True only for a newly applied state change, not an idempotent retry. */ changed?:boolean}
 export type MungapOperation = {id:string} & (
   | {action:'firstWork';design:PotteryDesign;seed?:number}
   | {action:'send';slot:GiftSlot;sourceId:string;sourceRevision:number;budId?:string}
@@ -145,7 +145,7 @@ export function villageStage(memory:MungapMemory):'A'|'B'|'C'|'D'|'E' {
   return n>=5?'E':n>=3?'D':n>=1?'C':memory.gifts.length?'B':'A';
 }
 const newId = (m:MungapMemory, prefix:string):string => `${prefix}:g${m.generation}:e${m.epoch}:v${m.version+1}`;
-const ok = (m:MungapMemory,result?:string):MungapResult => ({ok:true,writable:true,memory:cloneMungap(m),result});
+const ok = (m:MungapMemory,result?:string,changed=false):MungapResult => ({ok:true,writable:true,memory:cloneMungap(m),result,changed});
 const rejected=(m:MungapMemory,reason:MungapReason):MungapResult=>({ok:false,writable:reason!=='readOnly',memory:cloneMungap(m),reason});
 function findPot(m:MungapMemory,id:string,revision:number):MungapPot|undefined { return m.pots.find(p=>p.id===id&&p.revision===revision); }
 const activePlants=(m:MungapMemory):MungapPlant[]=>m.plants.filter(p=>m.pots.some(pot=>pot.plantId===p.id&&pot.location!=='storage'));
@@ -304,5 +304,5 @@ export function applyMungapOperation(current:MungapMemory,expected:MungapMemory,
   if(!underLimit(next))return rejected(current,'limit');
   // 상태 전이 자체도 디코더 조건을 만족해야 한다. 쓰기 전에 깨진 참조를 차단한다.
   if(!decodeMungap(next,next.generation).writable)return rejected(current,'invalid');
-  return ok(next,result);
+  return ok(next,result,true);
 }

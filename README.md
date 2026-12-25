@@ -24,6 +24,7 @@ Node.js 22.12 이상에서 `npm ci`를 한 번 실행하고 `npm run sailing`으
 | `/?preview=seaway-pick` | 주제가 있는 뱃길 고르기 | `VITE_SEAWAY_PICK=1` |
 | `/?preview=seaway` | 뱃길 고르기·가는 중 안내 | `VITE_SEAWAY_PICK=1`, `VITE_SEAWAY_GUIDE=1` |
 | `/?preview=seaway-all` | 뱃길 안내·사진·맺음 | 위 두 값과 `VITE_SEAWAY_CLOSE=1` |
+| `/?preview=seaway-ink` | 먹빛 뱃길 선택·덕적군도 체험·맺음 (통합판 필요) | `VITE_SEAWAY_INK=1`, `VITE_DJ_ARCHIPELAGO=1` |
 
 일반 개발 서버에서 확인하는 주소다. 미리 보기 값이 둘 이상이면 주소 요청을 무시한다. `VITE_SAILING_PREVIEW=0`으로 주소에 의한 시험 활성화도 차단할 수 있다. `/?terrain=practice-sea&preview=mooring`은 본편 경험이 쌓이지 않는 연습 바다다. 게임의 길 설명, 수위와 매듭은 실제 항해에 쓰지 않는다.
 

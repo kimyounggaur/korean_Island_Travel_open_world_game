@@ -1,4 +1,5 @@
 import { DJ_ARCH_T } from '../ui/texts';
+import { wasInkRecorded, type BeginActivity } from '../seaway/activity';
 import type { MeokGeometry, MeokMeasure } from './meok-geometry';
 import { meokRidgePath, type MeokArt } from './meok-art';
 import type { MeokObservation } from './meok-observation';
@@ -11,6 +12,7 @@ interface Options {
  save:(expected:ArchipelagoMemory,op:ArchipelagoOperation)=>Promise<ArchipelagoResult>;
  gameMinute:()=>number; modelRef:()=>string; terrainRev:string;
  canOpen:()=>boolean; lock:()=>void; changed:()=>void; notify:(text:string)=>void;
+ beginInkRecord?:BeginActivity;
 }
 const make=(tag:string,label:string,cls='')=>{const n=document.createElement(tag);n.textContent=label;n.className=cls;return n;};
 function button(label:string,click:()=>void){const b=document.createElement('button');b.type='button';b.className='btn';b.textContent=label;b.onclick=click;return b;}
@@ -93,10 +95,10 @@ export class MeokPanel {
  }
  async store(){
   if(!this.draft||!this.read||this.busy)return;
-  const serial=this.serial;const expected=this.read.memory;this.busy=true;this.render(DJ_ARCH_T.meokPanel22);
+  const serial=this.serial;const expected=this.read.memory;const recorded=this.o.beginInkRecord?.();this.busy=true;this.render(DJ_ARCH_T.meokPanel22);
   try{const r=await this.o.save(expected,{id:this.saveId,action:'addInk',ink:this.draft});this.read=r;this.busy=false;
    if(r.memory.generation!==expected.generation||r.memory.epoch!==expected.epoch){this.read=null;if(serial===this.serial)this.render(DJ_ARCH_T.meokPanel23);return;}
-   if(r.ok){this.discard(false);this.o.changed();if(serial===this.serial){this.close();this.o.notify(r.persisted===false?DJ_ARCH_T.meokTemporary:DJ_ARCH_T.meokSaved);}}
+   if(r.ok){if(wasInkRecorded(expected,r))recorded?.();this.discard(false);this.o.changed();if(serial===this.serial){this.close();this.o.notify(r.persisted===false?DJ_ARCH_T.meokTemporary:DJ_ARCH_T.meokSaved);}}
    else if(serial===this.serial){if(r.reason==='conflict')this.saveId=newArchipelagoOperationId();this.render(r.reason==='limit'?DJ_ARCH_T.meokPanel24:DJ_ARCH_T.meokPanel25);}
   }catch{this.busy=false;if(serial===this.serial)this.render(DJ_ARCH_T.meokPanel26);}
  }

@@ -24,7 +24,7 @@ export function atSandbar(stop: Stop, f: ReachFrame): boolean {
 }
 
 export function atStop(stop: Stop, f: ReachFrame): boolean {
-  if (f.blocked || !Number.isFinite(f.x) || !Number.isFinite(f.z)) return false;
+  if (stop.kind === 'activity' || f.blocked || !Number.isFinite(f.x) || !Number.isFinite(f.z)) return false;
   if (stop.kind === 'berth') return f.mode === 'walk' && !!stop.pierId && f.mooredPierId === stop.pierId;
   if (stop.kind === 'bar') return atSandbar(stop, f);
   const near = Math.hypot(f.x - stop.x, f.z - stop.z) <= (stop.radius ?? 0);
