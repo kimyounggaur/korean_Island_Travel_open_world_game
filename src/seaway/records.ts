@@ -3,8 +3,8 @@ import type { CourseId } from './courses';
 
 export const SEAWAY_DONE_KEY = 'iiv:seaway-done:v1';
 export type DoneCourseId = CourseId;
-const DONE_ORDER: readonly DoneCourseId[] = ['bar', 'compass', 'ink'];
-const doneId = (v: unknown): v is DoneCourseId => v === 'bar' || v === 'compass' || v === 'ink';
+const DONE_ORDER: readonly DoneCourseId[] = ['bar', 'compass', 'ink', 'fog'];
+const doneId = (v: unknown): v is DoneCourseId => v === 'bar' || v === 'compass' || v === 'ink' || v === 'fog';
 
 export function parseDone(raw: string | null): Set<DoneCourseId> {
   try {

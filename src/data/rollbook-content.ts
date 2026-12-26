@@ -10,6 +10,8 @@ import { SOIJAK_FEATURES, type SoijakFeatures } from './soijak-content';
 import type { SailingFeatures } from '../play/sailing-features';
 import type { UnderseaFeatures } from '../play/undersea';
 import { SEAWAY_T } from '../ui/texts';
+import { resolveSeungbongFeatures } from '../seungbong/features';
+const sbFeatures = () => resolveSeungbongFeatures(import.meta.env, typeof location === 'undefined' ? '' : location.search, import.meta.env.DEV, 'ijak');
 
 export interface RollbookCard {
   readonly id: string;
@@ -88,7 +90,11 @@ export function soijakRollbookSection(features: SoijakFeatures): RollbookSection
   };
 }
 
-export function rollbookSections(gimpo: boolean, features: SoijakFeatures, deokjeokTest = isDeokjeokTestEnabled(typeof location === 'undefined' ? '' : location.search)): readonly RollbookSection[] {
+export function rollbookSections(gimpo: boolean, features: SoijakFeatures, deokjeokTest = isDeokjeokTestEnabled(typeof location === 'undefined' ? '' : location.search), seungbong = sbFeatures().harbor, sbWalk = import.meta.env.VITE_SEUNGBONG_WALKWAY !== '0'): readonly RollbookSection[] {
+  const sbListen = seungbong && import.meta.env.VITE_SEUNGBONG_LISTENING !== '0';
+  const sbExhibit = seungbong && import.meta.env.VITE_SEUNGBONG_EXHIBIT !== '0';
+  const sbReply = seungbong && import.meta.env.VITE_SEUNGBONG_REPLY !== '0';
+  const sbConcert = seungbong && import.meta.env.VITE_SEUNGBONG_CONCERT !== '0';
   return [
   {
     id: 'start',
@@ -432,6 +438,25 @@ export function rollbookSections(gimpo: boolean, features: SoijakFeatures, deokj
     ],
   } as const] : []),
   ...(features.remaster ? [soijakRollbookSection(features)] : []),
+
+  ...(seungbong ? [{
+    id: 'seungbong-remaster', title: '승봉도 · 파도가 쉬는 한 박',
+    summary: '승봉도 항구의 마른 자리를 걸으며 바다와 해송을 만나 봅니다.' + (sbListen ? ' 소리를 담을 수 있어요.' : '') + (sbReply ? ' 다음 입항의 소리도 만날 수 있어요.' : ''),
+    cards: [
+      {id:'seungbong-listen',title:'남색 쉼터에서 방향 고르기',caption:sbListen?'카메라를 돌리면 물결과 솔잎의 비율이 달라져요.':'남색 천막 옆의 마른 자리에서 쉬어요.',
+       body:'승봉리항에서 정상적으로 하선한 후 남색 천막 옆의 마른 자리에서 잠깐 멈추세요. '+(sbListen?'바다와 숲을 번갈아 보거나 세 단추와 슬라이더로 비율을 고를 수 있습니다. 소리를 끈 때에도 같은 무늬를 볼 수 있어요.':'새 소리를 담는 기능은 현재 열려 있지 않습니다.'),
+       image:'seungbong-listen.webp',alt:'남색 천막 옆의 여행자가 바다 물결과 해송을 돌아보는 창작 삽화'},
+      {id:'seungbong-card',title:'10초 소리 엽서 간직하기',caption:sbListen?'자연음은 고정한 배합을 다시 들을 수 있습니다.':'보관함의 기존 기록은 삭제되지 않아요.',
+       body:(sbListen?'이대로 담기를 누르고 엽서로 간직하기를 선택하세요. 끝까지 미리듣지 않아도 됩니다.':'새 엽서 만들기는 현재 열려 있지 않습니다.')+' '+(sbExhibit?'꾸미기에서 실제 저장한 사진, 소이작도 그림 엽서 표지, 대이작도 인사를 선택해 연결할 수 있습니다. 원본이 바뀌거나 없어지면 기본 그림과 자연음으로 돌아갑니다. 안전한 정박 상태의 독립 3D 선실에서는 엽서의 양면을 펼치고 접으며 라디오로 보관한 소리를 들을 수 있어요.':'꾸미기와 연결된 자료 전시는 현재 열려 있지 않습니다.'),
+       image:'seungbong-card.webp',alt:'기본 해변 그림과 물결 솔잎 무늬 열 칸이 놓인 소리 엽서'},
+      {id:'seungbong-return',title:'배를 타고 나갔다 돌아오기',caption:sbReply&&sbConcert?'다음 입항에 무대 앞 빈 박에서 한 소절을 마쳐요.':'정상적인 승하선과 항해를 우선해요.',
+       body:'정상적으로 승선하고 실제 항해한 뒤 다시 승봉도에 정상 하선하세요. '+(sbReply?'남색 쉼터 또는 무대 앞에서 예전 소리를 다시 만납니다. ':'새 답례는 현재 열려 있지 않습니다. ')+(sbConcert?(sbReply?'무대에서 잠시 멈추거나 함께 듣기를 누르면 한 줄의 자수를 남길 수 있어요. ':'')+'공연 계절을 고를 수 있어요.':'계절 공연은 현재 열려 있지 않습니다.'),
+       image:'seungbong-return.webp',alt:'배로 돌아온 여행자와 마림바 무대, 마지막 한 칸이 빈 연주 무늬'},
+      {id:'seungbong-safety',title:'물때를 보고 내 배 찾기',caption:'소리보다 승하선과 위험 경고를 먼저 살펴요.',
+       body:'공방 전면과 흔들의자·그네의 안내 위치에서 활동할 수 있습니다. 착석 중 이동 키 또는 Esc로 일어나며, 흔들림 줄이기를 켜면 정지합니다. '+(sbWalk?'해송 숲 입구부터 부두치 해변 전망까지 게임용 729m 산책로가 열려 있습니다. 물때 시계 아래 남은 거리, 예상 시각과 귀환 거리를 확인하세요. 전망에서 사진을 찍고 같은 길로 돌아올 수 있습니다. ':'장거리 산책로는 현재 닫혀 있으니 항구 구역에서 쉬세요. ')+ '물때 경고와 복귀 안내가 보이면 활동을 멈추고 원래 사다리로 돌아가세요. 게임의 물때는 현실의 통행 여부를 판단하는 데 쓰면 안 됩니다.',
+       image:'seungbong-safety.webp',alt:'물때 시계와 구명환 표지를 보며 선착장 배로 돌아가는 여행자'},
+    ],
+  } as const] : []),
   ] as const;
 }
 export const ROLLBOOK_SECTIONS = rollbookSections(enableGimpoObservation, SOIJAK_FEATURES);
@@ -641,6 +666,7 @@ export interface MungapRollbookOptions {
   readonly archipelago?: ArchipelagoRollbookOptions;
   readonly seaway?: boolean;
   readonly seawayInk?: boolean;
+  readonly seawayFog?: boolean;
   /** 실제 육상 경로 검수 완료 후에만 true로 제공한다. */
   readonly land?: boolean;
 }
@@ -719,7 +745,7 @@ const guidance=sailingGuidance(base,options.sailing).map(section=>({
     })
   }));
   const voyages = options.seaway ? guidance.map(section => ({...section, cards: section.cards.map(card =>
-    card.id === 'local-map' ? {...card, body: `${card.body}\n\n${SEAWAY_T.rollbook}${options.seawayInk?'\n\n'+SEAWAY_T.inkRollbook:''}`} : card)})) : guidance;
+    card.id === 'local-map' ? {...card, body: `${card.body}\n\n${SEAWAY_T.rollbook}${options.seawayInk?'\n\n'+SEAWAY_T.inkRollbook:''}${options.seawayFog?'\n\n'+SEAWAY_T.fogRollbook:''}`} : card)})) : guidance;
   return [...voyages, { ...MUNGAP_ROLLBOOK_SECTION, cards },
     ...(options.archipelago ? archipelagoRollbookSections(options.archipelago) : [])];
 }

@@ -7,7 +7,7 @@ import { extremeAfter, forecastAt } from '../tide/reading';
 import type { Berth } from '../world/pier-plan';
 
 export type RestSeat = 'plaza' | 'largeBeach';
-export type RestKind = ExtremeKind | 'board';
+export type RestKind = ExtremeKind | 'board' | 'fog';
 export type BoatReading = 'ready' | 'stillReady' | 'grounded' | 'shallow' | 'blocked';
 type Departure = (berth: Berth, water: number) => boolean;
 // nextExtreme uses a 2-minute bracket and 24 bisections.
@@ -48,10 +48,12 @@ interface RestInputs {
   berth: Berth | null;
   meters: number | null;
   clear: Departure;
+  /** Predicted end of the current game-only dawn event; absent when disabled or already clear. */
+  fogClearTarget?: number | null;
 }
 
 /** Forecast only. Do not test ladder proximity or move the walker to make a future boarding possible. */
-export function restMenu({model, clock, crest, berth, meters, clear}: RestInputs) {
+export function restMenu({model, clock, crest, berth, meters, clear, fogClearTarget}: RestInputs) {
   const { t, comp } = clock;
   const forecast = forecastAt(model, t, crest);
   const local = berth?.pierId === 'ijak-pier' ? berth : null;
@@ -79,6 +81,11 @@ export function restMenu({model, clock, crest, berth, meters, clear}: RestInputs
         else shortWindow = {start, minutes};
       }
     }
+  }
+  if (fogClearTarget != null && Number.isFinite(fogClearTarget) && fogClearTarget > t) {
+    const nextWater = level(model, fogClearTarget);
+    choices.push({ kind: 'fog', target: fogClearTarget, enabled: true, water: nextWater,
+      ...(local && { boat: boatReading(local, nextWater, ready, clear) }) });
   }
   return { choices, shortWindow, comp, berth };
 }

@@ -13,7 +13,15 @@ export class SeawayRun {
   get visited(): ReadonlySet<StopId> { return this.reached; }
   get next(): Stop | null { return this.selected?.stops.find(s => !this.reached.has(s.id)) ?? null; }
   get status(): RunStatus { return this.selected ? (this.next ? 'going' : 'complete') : 'idle'; }
-  get borrowCompass(): boolean { return this.selected?.rule === 'compass' && this.next?.id === 'soijak-pier'; }
+  /** The fog renderer reads the current phase; all progress remains owned by the route. */
+  get fogSegment(): 'outbound' | 'return' | null {
+    if (this.selected?.id !== 'fog') return null;
+    return this.next?.id === 'buoy' ? 'outbound'
+      : this.next?.id === 'ijak-pier' ? 'return' : null;
+  }
+  get borrowCompass(): boolean {
+    return this.fogSegment !== null || (this.selected?.rule === 'compass' && this.next?.id === 'soijak-pier');
+  }
 
   select(course: Course, initial?: ReachFrame): Stop[] {
     if (course.stops.length < 2 || (course.region === 'deokjeok' && course.id !== 'ink')) return [];
@@ -24,7 +32,9 @@ export class SeawayRun {
   reset(initial?: ReachFrame): Stop[] {
     this.reached.clear();
     this.tracker.reset();
-    return initial ? this.mark(s => atStop(s, initial)) : [];
+    // Selecting a fog route while already moored or near the buoy cannot count
+    // as a completed live observation or return.
+    return initial && this.selected?.id !== 'fog' ? this.mark(s => atStop(s, initial)) : [];
   }
 
   quit(): void {
@@ -37,6 +47,12 @@ export class SeawayRun {
     if (f.blocked) {
       this.tracker.reset();
       return [];
+    }
+    // Only fog is ordered. The original routes still accept out-of-order stops.
+    // A berth visit must not be counted in the same frame as the buoy.
+    if (this.selected?.id === 'fog') {
+      const next = this.next;
+      return next ? this.mark(s => s === next && this.tracker.hit(s, f, dt)) : [];
     }
     return this.mark(s => this.tracker.hit(s, f, dt));
   }

@@ -3,6 +3,8 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import type { SeaUniforms } from './sea-scene';
 import { fenderMaterial } from './fender-material';
 import { WALK } from '../play/walk';
+import { TravelerSeatRig } from './traveler-seat';
+import type { SeatedPose } from '../seungbong/seat';
 
 export const MODEL_NAMES = [
   'coastal_boat', 'traveler', 'observation_buoy', 'observation_post',
@@ -192,11 +194,13 @@ export class WalkerAnimation {
   private x = NaN;
   private z = NaN;
   private wasVisible = false;
+  private readonly seatRig:TravelerSeatRig;
 
   constructor(model: GLTF) {
     this.mixer = new THREE.AnimationMixer(model.scene);
     for (const clip of model.animations) this.actions[clip.name] = this.mixer.clipAction(clip);
     this.actions.Camera.setLoop(THREE.LoopOnce,1).clampWhenFinished = true;
+    this.seatRig=new TravelerSeatRig(model.scene);
   }
 
   raiseCamera() {
@@ -207,18 +211,26 @@ export class WalkerAnimation {
   /** 실제로 재생 중인 동작 이름(시험 통로용). */
   get clip(): string { return this.playing; }
 
-  update(dt: number, p: THREE.Vector3, visible: boolean, depth: number, calm: boolean) {
+  get supportsSeating():boolean{return this.seatRig.ready;}
+
+  update(dt: number, p: THREE.Vector3, visible: boolean, depth: number, calm: boolean, seat?:SeatedPose|null) {
     const step = this.wasVisible ? Math.hypot(p.x-this.x,p.z-this.z) : 0;
     this.x = p.x;
     this.z = p.z;
     this.wasVisible = visible;
+    if(seat&&visible&&this.seatRig.ready){
+      if(this.playing!=='Seat')this.mixer.stopAllAction();
+      this.playing='Seat';this.cameraTime=0;this.seatRig.apply(seat);return;
+    }
+    const leaving=this.playing==='Seat';
+    if(leaving){this.seatRig.reset();this.playing='';}
     if (!visible) {
       this.cameraTime = 0;
       return;
     }
     this.cameraTime -= dt;
     // 느린 기기에서 정상 이동을 순간 이동으로 오판하지 않는다.
-    const moving = dt > 0 && step > .0001 && step < Math.max(.65, dt * 13);
+    const moving = !leaving && dt > 0 && step > .0001 && step < Math.max(.65, dt * 13);
     const speed = step / Math.max(dt, .001);
     const line = (WALK.speed + WALK.runSpeed) / 2;
     // 실제 속도로 고르고, 경계에서 ±.2m/s만큼 지금 동작을 지킨다.

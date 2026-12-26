@@ -23,7 +23,7 @@ void main(){
 const FRAG = `
 precision highp float;
 uniform vec3 uFogC,uSkyZ;
-uniform float uLight,uInk;
+uniform float uLight,uInk,uFogHorizon;
 varying float vY;
 varying float vTop;
 ${OUTF}
@@ -32,7 +32,7 @@ void main(){
   float k=clamp(vY/vTop,0.,1.);
   vec3 ink=mix(uSkyZ,vec3(.12,.25,.32)*uLight,.55);
   vec3 c=mix(uFogC,ink,uInk*smoothstep(0.,.6,k));
-  gl_FragColor=vec4(outc(c),1.);
+  gl_FragColor=vec4(outc(c),uFogHorizon);
 }`;
 
 /** 층마다 먹색을 섞는 세기: 먼 섬은 옅게, 가까운 섬은 짙게 */
@@ -70,7 +70,7 @@ export class HorizonBand {
       const mat = new THREE.ShaderMaterial({
         vertexShader: VERT,
         fragmentShader: FRAG,
-        uniforms: { uFogC: U.uFogC, uSkyZ: U.uSkyZ, uLight: U.uLight, uLin: U.uLin, uInk: { value: INK[Math.min(k, INK.length - 1)] } },
+        uniforms: { uFogC: U.uFogC, uSkyZ: U.uSkyZ, uLight: U.uLight, uLin: U.uLin, uFogHorizon: U.uFogHorizon, uInk: { value: INK[Math.min(k, INK.length - 1)] } },
         side: THREE.DoubleSide,
         // 물(renderOrder 2)보다 나중에 그려서 바다 끝의 안개 위에 올리고, 깊이는 쓰지 않는다(가까운 땅·나무·배가 앞에서 가린다)
         transparent: true,

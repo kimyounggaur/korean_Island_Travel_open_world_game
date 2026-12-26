@@ -4,6 +4,7 @@ import type { PlaySession } from '../play/session';
 import { level, rate, type TideModel } from '../tide/model';
 import { describeReading, phaseAt } from '../tide/reading';
 import { RestPanel } from '../ui/rest-panel';
+import {FOG_T} from '../ui/texts';
 import { REST_T } from '../ui/texts';
 import type { Berth } from '../world/pier-plan';
 import { bearingDir } from '../world/places';
@@ -26,6 +27,8 @@ interface RestDependencies {
   tone: () => void;
   release: () => void;
   onEnd: () => void;
+  /** No new wait option while practice fog is disabled or already cleared. */
+  fogClearTarget?: () => number | null;
   /** Capture the generation before time advances. Cancelling must not grant the experience. */
   captureCompletion?: () => () => void;
 }
@@ -82,7 +85,7 @@ export class RestController {
     const { clock, model, crest } = this.d;
     const berth = p.mooring?.berth ?? null;
     const meters = berth?.pierId === 'ijak-pier' && this.current ? this.walkDistance(p, this.current, berth) : null;
-    return restMenu({clock, model, crest, berth, meters, clear:(b,y) => p.clearDeparture(b,y)});
+    return restMenu({clock, model, crest, berth, meters, clear:(b,y) => p.clearDeparture(b,y), fogClearTarget: this.d.fogClearTarget?.()});
   }
 
   private describe() {
@@ -187,7 +190,7 @@ export class RestController {
       }
     }
     running.onComplete?.();
-    this.d.toast(REST_T.finished[running.kind]);
+    this.d.toast(running.kind === 'fog' ? FOG_T.cleared : REST_T.finished[running.kind]);
     try { this.d.tone(); } catch { /* optional audio */ }
   }
 

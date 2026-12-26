@@ -1,6 +1,7 @@
 import type { ClearSpace } from './sailing-sight';
 import * as THREE from 'three';
 import { HARBOR } from '../world/harbor';
+import { seaFogLabelOpacity, type FogRange } from '../fog/weather';
 
 export interface LabelSpec {
   name: string;
@@ -25,10 +26,13 @@ export function shelterLabelSpecs(shelters: readonly { name: string; x: number; 
   return shelters.map((s) => ({ name: s.name, x: s.x, y: s.floorY + HARBOR.SHELTER_H + PLACE_LIFT, z: s.z, kind: 'place' as const }));
 }
 
-export function labelOpacity(dist: number, f: { nearOut: number; nearIn: number; farIn: number; farOut: number } = LABEL_FADE): number {
+export type LabelFogRange = FogRange & { strength: number };
+
+export function labelOpacity(dist: number, f: { nearOut: number; nearIn: number; farIn: number; farOut: number } = LABEL_FADE, fog?: LabelFogRange): number {
   const up = Math.min(1, Math.max(0, (dist - f.nearOut) / (f.nearIn - f.nearOut)));
   const down = Math.min(1, Math.max(0, (f.farOut - dist) / (f.farOut - f.farIn)));
-  return Math.min(up, down);
+  const base = Math.min(up, down);
+  return fog ? base * seaFogLabelOpacity(dist, fog.near, fog.far, fog.strength) : base;
 }
 
 /**
@@ -62,12 +66,12 @@ export class IslandLabels {
     return this.items.filter((it) => it.fade === PLACE_FADE).length;
   }
 
-  update(camera: THREE.Camera, w: number, h: number, clear?: readonly ClearSpace[]): void {
+  update(camera: THREE.Camera, w: number, h: number, clear?: readonly ClearSpace[], fog?: LabelFogRange): void {
     for (const it of this.items) {
       const d = camera.position.distanceTo(it.pos);
       this.v.copy(it.pos).project(camera);
       const behind = this.v.z > 1 || this.v.z < -1;
-      const op = behind ? 0 : labelOpacity(d, it.fade);
+      const op = behind ? 0 : labelOpacity(d, it.fade, fog);
       it.el.style.opacity = op < 0.02 ? '0' : op.toFixed(2);
       if (op < 0.02) continue;
       const x=(this.v.x*.5+.5)*w;

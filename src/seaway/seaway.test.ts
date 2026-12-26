@@ -97,6 +97,20 @@ describe('seaway courses',()=>{
     expect(resolveCourses({piers:[],bar:null,plaza,lookout,seamarkAvailable:true}).map(c=>c.id)).toEqual(['ink']);
     expect(resolveCourses({piers:[],seamarkAvailable:false,inkAvailable:false})).toEqual([]);
   });
+  it('offers the fourth fog course only with verified buoy, berth, compass and grant',()=>{
+    const fogPlaces = {...places, fogAvailable:true};
+    expect(resolveCourses(fogPlaces).map(c=>c.id)).toEqual(['bar','compass','ink','fog']);
+    const fog=resolveCourses(fogPlaces).find(c=>c.id==='fog')!;
+    expect(fog.rule).toBe('fog');
+    expect(fog.region).toBe('ijak');
+    expect(fog.stops.map(stop=>stop.id)).toEqual(['buoy','ijak-pier']);
+    expect(fog.stops.every(stop=>!stop.photo)).toBe(true);
+    for (const unavailable of [
+      {fogAvailable:false}, {seamarkAvailable:false}, {buoy:null},
+      {piers:[destination]}, {piers:[{...origin,berths:[]}]}, {regionId:'deokjeok'},{regionId:'practice'},
+    ]) expect(resolveCourses({...fogPlaces,...unavailable}).some(c=>c.id==='fog')).toBe(false);
+    expect(resolveCourses({...fogPlaces,regionId:'deokjeok',inkActive:true}).map(c=>c.id)).toEqual(['ink']);
+  });
 });
 
 describe('seaway reach and run',()=>{
@@ -151,6 +165,47 @@ describe('seaway reach and run',()=>{
     expect(run.status).toBe('idle');
     expect(run.select(inkCourse)).toEqual([]);
     expect(run.status).toBe('idle');
+  });
+  it('requires live ordered buoy observation and actual harbor return for fog',()=>{
+    const fog = resolveCourses({...places,fogAvailable:true}).find(c=>c.id==='fog')!;
+    const run = new SeawayRun();
+    const harbor = frame({mooredPierId:origin.id});
+    const atBuoy = frame({mode:'boat',x:buoyStop.x,z:buoyStop.z});
+    expect(run.select(fog,harbor)).toEqual([]);
+    expect(run.fogSegment).toBe('outbound');
+    expect(run.borrowCompass).toBe(true);
+    expect(run.tick(harbor,2)).toEqual([]);
+    expect(run.tick(atBuoy,.39)).toEqual([]);
+    expect(run.tick({...atBuoy,blocked:true},1)).toEqual([]);
+    expect(run.tick(atBuoy,.2)).toEqual([]);
+    expect(run.tick(atBuoy,.2).map(s=>s.id)).toEqual(['buoy']);
+    expect(run.fogSegment).toBe('return');
+    expect(run.borrowCompass).toBe(true);
+    expect(run.tick(frame({x:pierStop.x,z:pierStop.z,mooredPierId:null}),2)).toEqual([]);
+    expect(run.tick({...harbor,blocked:true},1)).toEqual([]);
+    expect(run.tick(harbor,0).map(s=>s.id)).toEqual(['ijak-pier']);
+    expect(run.status).toBe('complete');
+    expect([...run.visited]).toEqual(['buoy','ijak-pier']);
+    expect(run.fogSegment).toBeNull();
+    expect(run.borrowCompass).toBe(false);
+  });
+  it('does not complete fog on selection or restart and releases compass on quit or switch',()=>{
+    const fog=resolveCourses({...places,fogAvailable:true}).find(c=>c.id==='fog')!;
+    const run=new SeawayRun();
+    const atBuoy=frame({mode:'boat',x:buoyStop.x,z:buoyStop.z});
+    expect(run.select(fog,atBuoy)).toEqual([]);
+    expect(run.tick(atBuoy,.4).map(s=>s.id)).toEqual(['buoy']);
+    expect(run.fogSegment).toBe('return');
+    expect(run.reset(atBuoy)).toEqual([]);
+    expect(run.fogSegment).toBe('outbound');
+    run.quit();
+    expect(run.status).toBe('idle');
+    expect(run.fogSegment).toBeNull();
+    expect(run.borrowCompass).toBe(false);
+    run.select(fog);
+    run.select(barCourse);
+    expect(run.fogSegment).toBeNull();
+    expect(run.borrowCompass).toBe(false);
   });
 });
 
@@ -215,5 +270,19 @@ describe('seaway completed-course storage',()=>{
     expect([...blocked.ids]).toEqual(['compass']);
     expect(blocked.clear()).toBe(false);
     expect(blocked.ids.size).toBe(0);
+  });
+  it('shares deduplicated fog records with all existing route IDs and supports explicit cross-tab clear',()=>{
+    let raw:string|null='["ink","bar"]';
+    const store={getItem:(k:string)=>{expect(k).toBe(SEAWAY_DONE_KEY);return raw;},setItem:(k:string,v:string)=>{expect(k).toBe(SEAWAY_DONE_KEY);raw=v;}};
+    const ijak=new SeawayRecords(store), other=new SeawayRecords(store);
+    expect(ijak.add('fog')).toBe(true);
+    ijak.add('fog');
+    expect(raw).toBe('["bar","ink","fog"]');
+    expect([...other.ids]).toEqual(['bar','ink','fog']);
+    other.add('compass');
+    expect([...ijak.ids]).toEqual(['bar','compass','ink','fog']);
+    ijak.clear();
+    expect([...other.ids]).toEqual([]);
+    expect([...parseDone('["fog","fog","ink",1]')]).toEqual(['fog','ink']);
   });
 });

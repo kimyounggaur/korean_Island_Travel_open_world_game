@@ -23,6 +23,10 @@ import { SOIJAK_JOURNAL_T } from '../ui/texts';
 import { SoyaBook } from '../soya/memory';
 import type { ArchipelagoRead,ArchipelagoMemory,ArchipelagoOperation,ArchipelagoResult } from '../archipelago/memory';
 import type { SeonmiRead,SeonmiStamp,SeonmiOperation,SeonmiResult } from '../seonmi/model';
+import {
+  applySeungbong, cloneSeungbong, decodeSeungbong, defaultSeungbong, resolveSoundGreeting, resolveSoundPhoto, resolveSoijakCover,
+  type SeungbongAction, type SeungbongExpected, type SeungbongMemory, type SeungbongStatus, type SeungbongWriteResult,
+} from '../seungbong/memory';
 
 /** 사진은 모두 합쳐 이 장수까지 저장한다 */
 export { MAX_PHOTOS } from './store';
@@ -110,6 +114,9 @@ export class Journal {
   private djWritable = true;
   private soijak = emptySoijak();
   private soijakCanWrite = true;
+  private soundMemory: SeungbongMemory = defaultSeungbong();
+  private soundWritable = true;
+  private soundTemporary = false;
   private temporary = false;
   private life = 0;
   private clearing = false;
@@ -135,12 +142,12 @@ export class Journal {
       this.emit();
     });
     if (store.kind === 'idb' && typeof window !== 'undefined') {
-      window.addEventListener('focus', () => void this.refreshIjak());
+      window.addEventListener('focus', () => void this.refreshSeungbong());
       if (typeof BroadcastChannel === 'undefined') return;
       try {
         this.channel = new BroadcastChannel('iiv-journal:ijak');
         this.channel.onmessage = e => {
-          if (e.data === 'changed') void this.refreshIjak();
+          if (e.data === 'changed' || e.data?.kind === 'seungbong-changed') void this.refreshSeungbong();
           else if (e.data === 'seamanship' && this.seamanshipActive) void this.refreshSeamanship();
         };
       } catch { /* 저장소 CAS가 다른 탭의 중복 쓰기를 계속 막는다. */ }
@@ -420,6 +427,58 @@ export class Journal {
   get photos(): PhotoView[] { return availablePhotos(this,this.underseaPairsEnabled); }
   get ijakWritable(): boolean { return this.ijakEnabled && this.memoryWritable; }
   get ijakPersistent(): boolean { return !this.temporary && this.store.kind === 'idb'; }
+  get seungbongMemory(): SeungbongMemory { return cloneSeungbong(this.soundMemory); }
+  get seungbongWritable(): boolean { return this.soundWritable && this.memoryWritable && !this.clearing; }
+  get seungbongPersistent(): boolean { return !this.soundTemporary && this.store.kind === 'idb'; }
+  get soijakSoundSource(): unknown { return this.soijak ? structuredClone(this.soijak) : undefined; }
+
+  /** 채널이 없는 환경에서도 화면 복귀·편집·재생 전에 최신 버전/세대를 다시 확인한다. */
+  async refreshSeungbong(): Promise<void> {
+    if (this.clearing) return;
+    if (!this.temporary || this.seamanshipActive) { await this.refreshIjak(); return; }
+    // 기존 사진 등의 일시 보관과 승봉도 CAS는 독립적이다. 저장소에 다시
+    // 접근할 수 있다면 소리의 최신 자료와 삭제 세대를 확인하되, 같은 세대의
+    // 아직 저장 못 한 기존 사진을 덮어쓰지 않는다.
+    try {
+      await this.writeChain;
+      const life = this.life, mutation = this.mutation;
+      const saved = await this.store.load();
+      if (this.clearing || life !== this.life || mutation !== this.mutation) return;
+      const ijak = decodeIjak(saved.ijak);
+      if (ijak.memory.generation < this.memory.generation) return;
+      const changedGeneration = ijak.memory.generation !== this.memory.generation;
+      if (changedGeneration) {
+        this.resetForGeneration(ijak.memory.generation);
+        this.memory = ijak.memory;
+        this.memoryWritable = ijak.writable;
+        this.readSeamanship(saved.seamanship,true);
+        const village = decodeVillage(saved.village, ijak.memory.generation);
+        this.village = village.memory; this.villageCanWrite = village.writable;
+        const dj = decodeDeokjeok(saved.deokjeok, ijak.memory.generation);
+        this.djMemory = dj.memory; this.djWritable = dj.writable && this.memoryWritable;
+        this.reconcilePhotos(saved.photos);
+        this.stamps.load(saved.stamps);
+        this.quiz = saved.quiz;
+        this.temporary = false;
+      }
+      const sound = decodeSeungbong(saved.seungbong, ijak.memory.generation);
+      if (changedGeneration || (!this.soundTemporary && (!sound.writable || sound.memory.version >= this.soundMemory.version))) {
+        this.soundMemory = sound.memory;
+        this.soundWritable = sound.writable && ijak.writable;
+      }
+      // Source changes must be observed even if the sound postcard has not changed.
+      // An initially unavailable store can recover; only a new shared generation
+      // may replace the temporary postcard collection.
+      const so = decodeSoijak(saved.soijak, ijak.memory.generation);
+      if (changedGeneration || !so.writable || so.memory.version >= this.soijak.version) {
+        this.removeDeletedDiaryEntries(so.memory);
+        this.soijak = so.memory;
+        this.soijakCanWrite = so.writable;
+      }
+      this.emit();
+    } catch { /* 다음 읽기나 쓰기에서 다시 검증한다. */ }
+  }
+
   /** 다른 탭의 저장/삭제를 확인해 오래된 답례를 재생하지 않는다. */
   async refreshIjak(): Promise<void> {
     if (this.clearing || (this.temporary && !this.seamanshipActive)) return;
@@ -452,6 +511,12 @@ export class Journal {
       this.removeDeletedDiaryEntries(so.memory);
       this.soijak = so.memory;
       this.soijakCanWrite = so.writable;
+      const sound = decodeSeungbong(saved.seungbong, memory.generation);
+      if (newGeneration || (!this.soundTemporary && (!sound.writable || sound.memory.version >= this.soundMemory.version))) {
+        this.soundMemory = sound.memory;
+        this.soundWritable = sound.writable && this.memoryWritable;
+        if (newGeneration) this.soundTemporary = false;
+      }
       if (newGeneration) this.life++;
       // 같은 사진 인스턴스의 주소를 계속 쓰고, 지워지거나 교체된 기록만 새로 만든다.
       this.reconcilePhotos(saved.photos);
@@ -491,7 +556,7 @@ export class Journal {
     }
     for (const p of old.values()) URL.revokeObjectURL(p.url);
   }
-  private announce(message: 'changed' | 'seamanship' = 'changed'): void {
+  private announce(message: 'changed' | 'seamanship' | { kind: 'seungbong-changed'; generation: number; version: number } = 'changed'): void {
     try {
       if (this.channel) this.channel.postMessage(message);
       // 다른 권역에서 기록을 지워도 활성화된 대이작도 탭은 알아야 한다. 구독은 만들지 않는다.
@@ -657,6 +722,80 @@ export class Journal {
     await task;
   }
 
+  async updateSeungbong(action: SeungbongAction, expected: SeungbongExpected = this.seungbongMemory): Promise<SeungbongWriteResult> {
+    const life = this.life;
+    const fail = (status: SeungbongStatus): SeungbongWriteResult =>
+      ({ ok: false, persisted: false, status, memory: this.seungbongMemory });
+    if (this.clearing) return fail('generation');
+    if (!this.seungbongWritable) return fail('readonly');
+    this.mutation++;
+    const patch = structuredClone(action);
+    const baseline = { generation: expected.generation, version: expected.version };
+    const task = this.writeChain.then(async (): Promise<SeungbongWriteResult> => {
+      if (life !== this.life || this.clearing) return fail('generation');
+      if (!this.seungbongWritable) return fail('readonly');
+      const current = patch.type === 'edit' ? this.soundMemory.cards.find(c => c.id === patch.id) : undefined;
+      const newCover = patch.type === 'edit' && JSON.stringify(current?.cover) !== JSON.stringify(patch.cover) ? patch.cover : undefined;
+      const newGreeting = patch.type === 'edit' && JSON.stringify(current?.greetingRef) !== JSON.stringify(patch.greetingRef) ? patch.greetingRef : undefined;
+      let pin: PinCheck | undefined;
+      if (patch.type === 'edit' && newCover?.kind === 'pinned') {
+        const ref = newCover;
+        const view = availablePhotos(this).find(p => p.id === ref.id && proposedTagMatches(p, ref.tag));
+        if (!view) return fail('invalid');
+        const { url: _url, ...record } = view;
+        pin = { expected: record, tag: ref.tag };
+      }
+      if (this.soundTemporary || !this.store.saveSeungbong) {
+        // 초기 저장소 열기 실패만 세션 보관으로 대체한다. 사용 중 저장 공간 부족은 실패로 남긴다.
+        if (!this.soundTemporary && this.store.kind === 'idb') return fail('storage-error');
+        if (patch.type === 'edit') {
+          if (newCover?.kind === 'slot' && !resolveSoundPhoto(newCover, availablePhotos(this))) return fail('invalid');
+          if (newCover?.kind === 'soijak' && (newCover.generation !== this.memory.generation || !resolveSoijakCover(newCover, this.soijak))) return fail('invalid');
+          if (newGreeting && !resolveSoundGreeting(newGreeting, this.memory)) return fail('invalid');
+        }
+        const changed = applySeungbong(this.soundMemory, baseline, patch);
+        if (changed.status !== 'saved' && changed.status !== 'unchanged') return fail(changed.status);
+        this.soundMemory = changed.memory;
+        if (pin) {
+          const view = availablePhotos(this).find(p => p.id === pin!.expected.id && proposedTagMatches(p, pin!.tag));
+          if (view) {
+            view.displayTag = pin.tag;
+            const raw = this.photoRecords.find(p => p.id === view.id); if (raw) raw.displayTag = pin.tag;
+          }
+        }
+        this.emit();
+        return { ok: true, persisted: false, status: changed.status, memory: this.seungbongMemory };
+      }
+      try {
+        const stored = await this.store.saveSeungbong(baseline, patch, pin);
+        if (life !== this.life || this.clearing) return fail('generation');
+        if (stored.memory.generation !== this.memory.generation) {
+          this.resetForGeneration(stored.memory.generation);
+          this.temporary = false;
+        }
+        this.soundWritable = stored.writable;
+        this.soundMemory = stored.memory;
+        if (stored.ok && pin) {
+          const view = availablePhotos(this).find(p => p.id === pin!.expected.id && proposedTagMatches(p, pin!.tag));
+          if (view) {
+            view.displayTag = pin.tag;
+            const raw = this.photoRecords.find(p => p.id === view.id); if (raw) raw.displayTag = pin.tag;
+          }
+        }
+        this.emit();
+        if (!stored.ok) { void this.refreshIjak(); return fail(stored.status); }
+        if (stored.status === 'saved' && this.seungbongPersistent) {
+          this.announce({ kind: 'seungbong-changed', generation: this.soundMemory.generation, version: this.soundMemory.version });
+        }
+        return { ok: true, persisted: this.seungbongPersistent, status: stored.status, memory: this.seungbongMemory };
+      } catch {
+        return fail(life !== this.life || this.clearing ? 'generation' : 'storage-error');
+      }
+    });
+    this.writeChain = task.then(() => {}, () => {});
+    return task;
+  }
+
   private async normalizeIjak(): Promise<void> {
     if (!this.ijakWritable) return;
     const expected = this.ijakMemory;
@@ -688,6 +827,7 @@ export class Journal {
             this.memory = defaultIjak(this.memory.version, this.memory.generation);
             this.djMemory=defaultDeokjeok(this.memory.generation);this.djWritable=false;
             this.soijak = emptySoijak(this.memory.generation);
+            this.soundMemory = defaultSeungbong(this.memory.generation); this.soundWritable = false;
             this.emit();
             void this.refreshIjak();
           }
@@ -711,6 +851,7 @@ export class Journal {
       saved = await this.store.load();
     } catch {
       this.temporary = true;
+      this.soundTemporary = true;
       this.warnOnce();
       return;
     }
@@ -724,6 +865,9 @@ export class Journal {
     this.djMemory=dj.memory;this.djWritable=dj.writable && this.memoryWritable;
     const so=decodeSoijak(saved.soijak,this.memory.generation);
     this.soijak=so.memory; this.soijakCanWrite=so.writable;
+    const sound = decodeSeungbong(saved.seungbong, this.memory.generation);
+    this.soundMemory = sound.memory;
+    this.soundWritable = sound.writable && this.memoryWritable;
     const earned = this.stamps.all().filter((s) => !saved.stamps.some((x) => x.id === s.id));
     this.stamps.load([...saved.stamps, ...earned]);
     for (const s of earned) {
@@ -847,6 +991,7 @@ export class Journal {
     this.djMemory = defaultDeokjeok(generation);
     this.djWritable = false;
     this.soijak = emptySoijak(generation);
+    this.soundMemory = defaultSeungbong(generation); this.soundWritable = false; this.soundTemporary = false;
   }
 
   /** 지우기 시작 즉시 사진·연주를 무효화한다. 실제 저장소 삭제 실패는 성공으로 보고하지 않는다. */
@@ -862,6 +1007,7 @@ export class Journal {
     this.craft=emptySeamanship(this.memory.generation,true);
     this.djMemory=defaultDeokjeok(this.memory.generation);this.djWritable=false;
     this.soijak = emptySoijak(this.memory.generation);
+    this.soundMemory = defaultSeungbong(this.memory.generation);
     this.emit();
     const task = this.writeChain.then(async () => {
       try {
@@ -873,6 +1019,9 @@ export class Journal {
         this.soyaBook.finishClear(next.generation, true);
         this.memoryWritable = true;
         this.soijak = emptySoijak(next.generation); this.soijakCanWrite=true;
+        this.soundMemory = defaultSeungbong(next.generation);
+        this.soundWritable = true;
+        this.soundTemporary = false;
         this.temporary = false;
         this.announce();
         return true;
@@ -888,10 +1037,12 @@ export class Journal {
           const dj=decodeDeokjeok(saved.deokjeok,a.memory.generation);
           this.djMemory=dj.memory; this.djWritable=dj.writable && a.writable;
           this.soijak=b.memory; this.soijakCanWrite=b.writable;
+          const sound=decodeSeungbong(saved.seungbong,a.memory.generation);
+          this.soundMemory = sound.memory; this.soundWritable = sound.writable && a.writable; this.soundTemporary = false;
           this.reconcilePhotos(saved.photos); this.stamps.load(saved.stamps); this.quiz=saved.quiz;
           this.temporary=false;
         } catch {
-          this.temporary=true; this.memoryWritable=false; this.soijakCanWrite=false; this.djWritable=false;
+          this.temporary=true; this.memoryWritable=false; this.soijakCanWrite=false; this.djWritable=false; this.soundWritable=false;
           this.notice(SOIJAK_JOURNAL_T.clearAll_task);
         }
         this.soyaBook.finishClear(this.memory.generation, false);

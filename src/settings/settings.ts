@@ -22,11 +22,12 @@ export interface Settings {
   runToggle: boolean;
   seamarkEnabled: boolean;
   mooringEnabled: boolean;
+  fogEnabled: boolean;
 }
 
 export const COMP_CHOICES: readonly number[] = [30, 60, 120];
 export const SETTINGS_KEY = 'iiv-settings-v1';
-export const DEFAULT_SETTINGS: Readonly<Settings> = { comp: 60, sound: true, calm: false, perf: false, bigText: false, miniMap: true, lever: false, camFollow: true, runToggle: false, seamarkEnabled: false, mooringEnabled: false };
+export const DEFAULT_SETTINGS: Readonly<Settings> = { comp: 60, sound: true, calm: false, perf: false, bigText: false, miniMap: true, lever: false, camFollow: true, runToggle: false, seamarkEnabled: false, mooringEnabled: false, fogEnabled: true };
 
 /** 저장소 중 쓰는 부분만(시험에서 바꿔 끼운다) */
 export interface KeyValueStore {
@@ -56,12 +57,13 @@ export function parseSettings(raw: string | null | undefined): Settings {
   if (typeof r.camFollow === 'boolean') out.camFollow = r.camFollow;
   if (typeof r.seamarkEnabled === 'boolean') out.seamarkEnabled = r.seamarkEnabled;
   if (typeof r.mooringEnabled === 'boolean') out.mooringEnabled = r.mooringEnabled;
+  if (typeof r.fogEnabled === 'boolean') out.fogEnabled = r.fogEnabled;
   if (typeof r.runToggle === 'boolean') out.runToggle = r.runToggle;
   return out;
 }
 
 export const serializeSettings = (s: Settings): string =>
-  JSON.stringify({ comp: s.comp, sound: s.sound, calm: s.calm, perf: s.perf, bigText: s.bigText, miniMap: s.miniMap, lever: s.lever, camFollow: s.camFollow, runToggle: s.runToggle, seamarkEnabled: s.seamarkEnabled, mooringEnabled: s.mooringEnabled });
+  JSON.stringify({ comp: s.comp, sound: s.sound, calm: s.calm, perf: s.perf, bigText: s.bigText, miniMap: s.miniMap, lever: s.lever, camFollow: s.camFollow, runToggle: s.runToggle, seamarkEnabled: s.seamarkEnabled, mooringEnabled: s.mooringEnabled, fogEnabled: s.fogEnabled });
 
 /** 기기 저장소를 안전하게 얻는다(접근만 해도 예외가 나는 환경이 있다). 못 얻으면 null */
 export function deviceStore(win: Pick<Window, 'localStorage'> | undefined = typeof window === 'undefined' ? undefined : window): KeyValueStore | null {

@@ -1,0 +1,19 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><title>승봉도 참조 모델 검토</title><style>html,body{margin:0;background:transparent}canvas{display:block}</style><canvas width="512" height="512"></canvas><script type="module">
+import * as T from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+const renderer=new T.WebGLRenderer({canvas:document.querySelector('canvas'),alpha:true,antialias:true,preserveDrawingBuffer:true});
+renderer.setPixelRatio(1);renderer.setSize(512,512,false);renderer.setClearColor(0x000000,0);renderer.outputColorSpace=T.SRGBColorSpace;
+const scene=new T.Scene(), camera=new T.OrthographicCamera(-1,1,1,-1,.01,100);
+const sun=new T.DirectionalLight(0xffefd6,2.5);sun.position.set(4,6,4);const fill=new T.DirectionalLight(0xe1edff,1);fill.position.set(-5,3,-4);
+scene.add(sun,fill,new T.HemisphereLight(0xe8f8ff,0x948273,2));
+const loader=new GLTFLoader();let old;
+window.previewModel=async(file)=>{
+ if(!/^sb_[A-Za-z]+\.glb$/.test(file))throw Error('Invalid model name');
+ if(old){scene.remove(old);old.traverse(o=>{if(o.isMesh){o.geometry.dispose();for(const m of [o.material].flat())m.dispose();}});}
+ old=(await loader.loadAsync('/art/seungbong/'+file)).scene;scene.add(old);old.updateMatrixWorld(true);
+ const bounds=new T.Box3().setFromObject(old), center=bounds.getCenter(new T.Vector3()), size=bounds.getSize(new T.Vector3());
+ const span=Math.max(size.x,size.y,size.z)*.84;camera.left=-span;camera.right=span;camera.top=span;camera.bottom=-span;
+ camera.position.copy(center).add(new T.Vector3(1,.64,1.2).normalize().multiplyScalar(Math.max(3,span*5)));camera.lookAt(center);camera.updateProjectionMatrix();renderer.render(scene,camera);
+ return renderer.domElement.toDataURL('image/png').split(',')[1];
+};
+</script></html>

@@ -150,3 +150,44 @@ describe('rest scene timeline', () => {
     }
   });
 });
+
+describe('안개가 걷힐 때까지 안전한 자리에 앉아 기다리기', () => {
+  const withFog = (t: number, target?: number | null) =>
+    restMenu({ model, clock: { t, comp: 60 }, crest: -2, berth: local, meters: plaza,
+      clear: () => true, fogClearTarget: target });
+
+  it('안개가 있을 때만 기존 쉬어 가기 선택 뒤에 한 칸을 붙인다', () => {
+    const before = withFog(5);
+    for (const bad of [undefined, null, NaN, Infinity, 4, 5])
+      expect(withFog(5, bad)).toEqual(before);
+    const withChoice = withFog(5, 7.5);
+    expect(withChoice.choices.slice(0, -1)).toEqual(before.choices);
+    expect(withChoice.choices.at(-1)).toMatchObject({ kind: 'fog', enabled: true, target: 7.5 });
+    expect(withChoice.choices.at(-1)?.water).toBeTypeOf('number');
+  });
+
+  it('확인 시 목표를 다시 확인하며 이미 끝났거나 바뀌었으면 진행하지 않는다', () => {
+    const before = withFog(6, 7.5);
+    expect(confirmedTarget(before, withFog(6.1, 7.5), 'fog')).toBe(7.5);
+    expect(confirmedTarget(before, withFog(6.1, 8), 'fog')).toBeNull();
+    expect(confirmedTarget(before, withFog(7.5, 7.5), 'fog')).toBeNull();
+    expect(confirmedTarget(before, withFog(6.1), 'fog')).toBeNull();
+  });
+
+  it('쉬는 동안은 기존 GameClock과 동일한 시간 이동 및 취소를 사용한다', () => {
+    const clock = new GameClock(5, 60);
+    const plan = restPlan(model, 5, 7.5, 'fog')!;
+    const scene = new RestScene(clock, plan);
+    scene.advance(plan.duration);
+    expect(scene.done).toBe(true);
+    expect(clock.t).toBe(7.5);
+    expect(clock.skipping).toBe(false);
+    const c2 = new GameClock(5, 60), s2 = new RestScene(c2, plan);
+    s2.advance(1.5);
+    const current = c2.t;
+    s2.cancel();
+    s2.advance(100);
+    expect(c2.t).toBe(current);
+    expect(c2.skipping).toBe(false);
+  });
+});

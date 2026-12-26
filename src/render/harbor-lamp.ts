@@ -67,16 +67,20 @@ export function blinkLevel(t: number, sec: number): number {
 }
 
 /** 지금 불빛의 밝기(0~1). 밤낮, 깜빡임, 흔들림 줄이기를 모두 합친 값이다 */
-export function lampLevel(uLight: number, t: number, sec: number, calm: boolean): number {
-  const fade = nightFade(nightOf(uLight));
+export function lampLevel(uLight: number, t: number, sec: number, calm: boolean, practiceFog = 0): number {
+  // During practice fog it is possible to see the lighthouse's signal in
+  // daylight. Only the envelope changes; the individual blink period stays.
+  const fog = clamp01(practiceFog);
+  const fade = Math.max(nightFade(nightOf(uLight)), fog) * (1 - 0.25 * fog);
   if (fade <= 0) return 0;
   return fade * (calm ? LAMP.calm : blinkLevel(t, sec));
 }
 
 /** 거리(게임 m)에 따른 불빛 지름(게임 m). 1400 m 밖은 0(끔) */
-export function lampDiameter(dist: number): number {
+export function lampDiameter(dist: number, practiceFog = 0): number {
   if (dist > LAMP.farOut) return 0;
-  return dist <= LAMP.scaleFrom ? LAMP.diameter : (LAMP.diameter * dist) / LAMP.scaleFrom;
+  const diameter = dist <= LAMP.scaleFrom ? LAMP.diameter : (LAMP.diameter * dist) / LAMP.scaleFrom;
+  return diameter * (1 + 2 * clamp01(practiceFog));
 }
 
 const VERT = /* glsl */ `
@@ -188,9 +192,9 @@ export class HarborLamp {
    * 한 장면마다 한 번. simT는 화면 시간(실제 초), uLight는 sea.U.uLight.value, viewH는 그리는 면의 세로 픽셀이다.
    * 불빛마다 거리에 맞춰 지름을 바꾸고, 낮이거나 모두 1400 m 밖이면 그리기를 끈다.
    */
-  update(cam: THREE.PerspectiveCamera, simT: number, uLight: number, calm: boolean, viewH: number): void {
+  update(cam: THREE.PerspectiveCamera, simT: number, uLight: number, calm: boolean, viewH: number, practiceFog = 0): void {
     const night = nightOf(uLight);
-    const base = this.points ? lampLevel(uLight, simT, this.lights[0].sec, calm) : 0;
+    const base = this.points ? lampLevel(uLight, simT, this.lights[0].sec, calm, practiceFog) : 0;
     let any = false;
     let maxPx = 0;
     if (this.points && this.size && this.level && base > 0) {
@@ -198,9 +202,9 @@ export class HarborLamp {
       const k = viewH / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2));
       for (let i = 0; i < this.lights.length; i++) {
         const l = this.lights[i];
-        const lv = lampLevel(uLight, simT, l.sec, calm);
+        const lv = lampLevel(uLight, simT, l.sec, calm, practiceFog);
         const dist = this.tmp.set(l.x, l.lampY, l.z).distanceTo(cam.position);
-        const dia = lv > 0 ? lampDiameter(dist) : 0;
+        const dia = lv > 0 ? lampDiameter(dist, practiceFog) : 0;
         const px = Math.min(LAMP.maxPx, (dia * k) / Math.max(dist, 0.3));
         this.size.setX(i, px);
         this.level.setX(i, dia > 0 ? lv : 0);

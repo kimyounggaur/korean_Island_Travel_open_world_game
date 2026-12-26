@@ -1,6 +1,6 @@
 import type { PierSite, XZ } from '../world/pier-plan';
 
-export type CourseId = 'bar' | 'compass' | 'ink';
+export type CourseId = 'bar' | 'compass' | 'ink' | 'fog';
 export type SpatialStopId = 'bar' | 'buoy' | 'ijak-pier' | 'plaza' | 'soijak-pier' | 'lookout';
 export type ActivityId = 'ink-record' | 'pot-confirm' | 'cabin-open';
 export type StopId = SpatialStopId | ActivityId;
@@ -33,7 +33,7 @@ export interface Course {
   id: CourseId;
   region: 'ijak' | 'deokjeok';
   host: 'haneul' | 'doyun' | null;
-  rule: 'slow' | 'compass' | 'ink';
+  rule: 'slow' | 'compass' | 'ink' | 'fog';
   /** An empty ink course is intentionally a card-only, different-sea entry. */
   stops: Stop[];
 }
@@ -48,6 +48,8 @@ export interface CoursePlaces {
   piers: readonly PierSite[];
   seamarkAvailable: boolean;
   inkAvailable?: boolean;
+  /** Fog is an optional fourth route, enabled only with the live M-3 guide. */
+  fogAvailable?: boolean;
   /** True only on the enabled Deokjeok build with all three activities available. */
   inkActive?: boolean;
 }
@@ -86,5 +88,9 @@ export function resolveCourses(p: CoursePlaces): Course[] {
   if (p.seamarkAvailable && compassStops.length >= 2)
     courses.push({ id: 'compass', region: 'ijak', host: 'doyun', rule: 'compass', stops: compassStops });
   if (p.inkAvailable !== false) courses.push({ id: 'ink', region: 'deokjeok', host: null, rule: 'ink', stops: [] });
+  // Use both existing, verified game landmarks; never fabricate a route or allow a one-stop exercise.
+  if (p.fogAvailable && p.seamarkAvailable && buoy && ijakPier) {
+    courses.push({ id: 'fog', region: 'ijak', host: 'doyun', rule: 'fog', stops: [{ ...buoy, photo: false }, ijakPier] });
+  }
   return courses;
 }

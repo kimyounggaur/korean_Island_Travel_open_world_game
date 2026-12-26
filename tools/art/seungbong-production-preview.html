@@ -1,0 +1,46 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Asset QA</title></head><body style="margin:0;background:transparent"><canvas></canvas><script type="module">
+import * as T from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+const renderer=new T.WebGLRenderer({canvas:document.querySelector('canvas'),alpha:true,antialias:true,preserveDrawingBuffer:true});
+renderer.setPixelRatio(1);renderer.setClearColor(0,0);renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.22;
+const scene=new T.Scene(), camera=new T.OrthographicCamera(-1,1,1,-1,.001,200);
+const sun=new T.DirectionalLight(0xffedd4,3.1);sun.position.set(5,6,4);
+const fill=new T.DirectionalLight(0xe0f2ff,1.9);fill.position.set(-4,2,-4);
+scene.add(sun,fill,new T.HemisphereLight(0xe4f3ff,0x9b7f67,2));
+const loader=new GLTFLoader();let old,mixer,clips=[];
+const dirs={iso:[1,.84,1.25],front:[0,.006,1],side:[1,.006,0],back:[0,.006,-1],mobile:[1,.60,1.2]};
+function draw(root,view,w,h){
+ renderer.setSize(w,h,false);root.updateMatrixWorld(true);const bb=new T.Box3().setFromObject(root,true);const center=bb.getCenter(new T.Vector3()),size=bb.getSize(new T.Vector3()),span=Math.max(size.x,size.y,size.z)*.76,dir=new T.Vector3(...dirs[view]).normalize();
+ const sw=span*Math.max(1,w/h),sh=span*Math.max(1,h/w);camera.left=-sw;camera.right=sw;camera.top=sh;camera.bottom=-sh;
+ camera.position.copy(center).add(dir.multiplyScalar(Math.max(span*4,2)));camera.lookAt(center);camera.updateProjectionMatrix();renderer.render(scene,camera);
+ return {data:renderer.domElement.toDataURL('image/png').split(',')[1],bounds:[...size.toArray()]};
+}
+window.loadModel=async(file)=>{
+ if(!/^sb_\d{2}_[a-z_]+\.glb$/.test(file))throw Error('Invalid filename');
+ if(old){if(mixer)mixer.stopAllAction();scene.remove(old);old.traverse(o=>{if(o.isMesh){o.geometry.dispose();for(const m of [o.material].flat()){for(const v of Object.values(m))if(v?.isTexture)v.dispose();m.dispose()}}})}
+ const g=await loader.loadAsync('/art/seungbong/production/'+file);old=g.scene;scene.add(old);old.updateMatrixWorld(true);mixer=new T.AnimationMixer(old);clips=g.animations;
+ const info={meshes:0,skinned:0,triangles:0,materials:new Set(),nodes:[],actions:g.animations.map(a=>({name:a.name,duration:a.duration}))};
+ old.traverse(o=>{info.nodes.push(o.name);if(o.isMesh){info.meshes++;if(o.isSkinnedMesh)info.skinned++;info.triangles+=(o.geometry.index?o.geometry.index.count:o.geometry.attributes.position.count)/3;for(const m of [o.material].flat())info.materials.add(m.name);}});
+ info.materials=[...info.materials];
+ return info;
+}
+window.raster=({view,w,h})=>draw(old,view,w,h);
+window.sampleMotion=()=>{
+ const result=[];
+ for(const clip of clips){
+  mixer.stopAllAction();const a=mixer.clipAction(clip).reset().setLoop(T.LoopOnce,1);a.clampWhenFinished=true;a.play();
+  const transforms=()=>{old.updateMatrixWorld(true);const v=[];old.traverse(o=>v.push(...o.matrixWorld.elements));return v;};
+  mixer.setTime(0);const first=transforms();let peak=0;
+  for(const p of [.15,.35,.5,.65,.85,.99]){
+   mixer.setTime(clip.duration*p);const next=transforms();peak=Math.max(peak,...next.map((v,i)=>Math.abs(v-first[i])));
+  }
+  if(!Number.isFinite(peak)||peak<1e-5)throw Error('Clip produced no world-matrix change: '+clip.name);
+  result.push({clip:clip.name,duration:clip.duration,sampleCount:7,maxMatrixChange:+peak.toFixed(6)});
+ }
+ return result;
+}
+window.svgRaster=async(content,w,h)=>{
+ const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;const context=canvas.getContext('2d');const img=new Image();
+ img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(content);await img.decode();context.drawImage(img,0,0,w,h);return canvas.toDataURL().split(',')[1];
+}
+</script></body></html>

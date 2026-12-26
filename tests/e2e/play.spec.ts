@@ -118,8 +118,23 @@ test('W를 누르면 배가 나아가고, 화면을 끌면 둘러본다 (컴퓨�
     return { x: q.play.boat.x, z: q.play.boat.z };
   });
   await page.keyboard.down('KeyW');
-  await page.waitForTimeout(2500);
-  await page.keyboard.up('KeyW');
+  try {
+    await page.waitForTimeout(2500);
+    // A software-rendered frame can take longer than the fixed key hold.
+    // Keep real input active until actual movement is observed, as in the phone test.
+    // Hardware timing, distance and velocity acceptance criteria stay unchanged.
+    if (process.env.PW_SWIFTSHADER === '1') {
+      await expect.poll(async () => {
+        const at = await page.evaluate(() => {
+          const b = (window.__iiv as unknown as Iiv).play.boat;
+          return { x: b.x, z: b.z };
+        });
+        return Math.hypot(at.x - before.x, at.z - before.z);
+      }, { timeout: 120_000 }).toBeGreaterThan(0.2);
+    }
+  } finally {
+    await page.keyboard.up('KeyW');
+  }
   const after = await page.evaluate(() => {
     const q = window.__iiv as unknown as Iiv;
     return { x: q.play.boat.x, z: q.play.boat.z, v: q.play.boat.v };

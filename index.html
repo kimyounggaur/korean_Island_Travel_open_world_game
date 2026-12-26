@@ -38,6 +38,10 @@
     <button class="ib" id="bJournal" type="button" aria-label="항해록 열기"><svg viewBox="0 0 24 24"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/></svg><b id="jBadge">0</b></button>
     <button class="ib" id="bSettings" type="button" aria-label="설정 열기"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </div>
+  <div id="fogHud" class="fog-hud" hidden aria-label="게임 속 안개 신호">
+    <div id="fogHudStatus" role="status"></div>
+    <div id="fogSignals" aria-label="뱃머리 기준 소리 방향"></div>
+  </div>
   <button id="miniMap" type="button" aria-label="작은 해도. 누르면 해도가 열려요"><canvas id="miniCv" aria-hidden="true"></canvas></button>
   <div id="msgs"><div id="toast" class="card" role="status" aria-live="polite"></div><div id="warn" role="alert"></div></div>
   <div id="portFade" aria-hidden="true" hidden></div>
@@ -241,6 +245,7 @@
   <p id="seawayIntro"></p>
   <div id="seawayCards"></div>
   <div id="seawaySwitch" hidden></div>
+  <button class="btn wide" id="fogWait" type="button" hidden>안개가 걷힐 때까지</button>
   <nav id="seawayLinks"></nav>
   <p id="seawayNote"></p>
 </aside>
@@ -274,6 +279,10 @@
   <div id="seamarkChoice" hidden>
     <div class="row"><span>물표 보고 가기</span><button class="tg" id="tgSeamark" type="button" role="switch" aria-checked="false" aria-label="물표 보고 가기" aria-describedby="seamarkNote"></button></div>
     <p class="small" id="seamarkNote"></p>
+  </div>
+  <div id="fogChoice" hidden>
+    <div class="row"><span>연습 안개</span><button class="tg" id="tgFog" type="button" role="switch" aria-checked="true" aria-label="연습 안개" aria-describedby="fogNote"></button></div>
+    <p id="fogNote" class="small">새벽 안개가 바다에 앉았다가 걷혀요. 실제 날씨가 아니에요. 끄면 안개 뱃길도 끝나요.</p>
   </div>
   <div id="mooringChoice" hidden>
     <div class="row"><span>손으로 배 매기</span><button class="tg" id="tgMooring" type="button" role="switch" aria-checked="false" aria-label="손으로 배 매기" aria-describedby="mooringNote"></button></div>

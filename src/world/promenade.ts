@@ -17,6 +17,8 @@ export interface PromenadePlan {
   /** Use exactly these triangles to render the surface and test foot height. */
   triangles: PromenadeTriangle[];
   maxGrade: number;
+  /** Optional observation deck ending in a transverse rail, not an exit. */
+  closedEnd?: boolean;
 }
 export type PromenadeResult = { plan: PromenadePlan; reason: null } | { plan: null; reason: string };
 
@@ -86,6 +88,7 @@ function railDistance(plan: PromenadePlan, p: XZ): number {
     const a = plan.sections[i - 1], b = plan.sections[i];
     best = Math.min(best, distanceToSegment(p, a.left, b.left), distanceToSegment(p, a.right, b.right));
   }
+  if(plan.closedEnd){const end=plan.sections.at(-1)!;best=Math.min(best,distanceToSegment(p,end.left,end.right));}
   return best;
 }
 function canOccupy(plan: PromenadePlan, p: XZ): boolean {
@@ -93,9 +96,13 @@ function canOccupy(plan: PromenadePlan, p: XZ): boolean {
 }
 function gateCross(plan: PromenadePlan, from: XZ, to: XZ, entering: boolean): XZ | null {
   // Only the transverse lines at the two ends have no railing.
-  for (const end of [0, plan.sections.length - 1]) {
+  for (const end of plan.closedEnd ? [0] : [0, plan.sections.length - 1]) {
     const a = plan.sections[end], b = plan.sections[end === 0 ? 1 : end - 1];
-    const inside = unit(dx(b.center, a.center));
+    const transverse = dx(a.right, a.left);
+    const normal = unit(norm(transverse));
+    // A mitered opening may not be perpendicular to the center segment.
+    // Intersect the actual transverse rail opening, then orient inward.
+    const inside = dot(normal,dx(b.center,a.center))>0?normal:scale(normal,-1);
     const f = dot(dx(from, a.center), inside), t = dot(dx(to, a.center), inside);
     if (entering ? (f > EPS || t <= EPS) : (f < -EPS || t >= -EPS)) continue;
     const p = lerp(from, to, f / (f - t));
@@ -127,7 +134,7 @@ export function promenadeStep(plan: PromenadePlan, ground: HeightAt, previous: S
   // walk under/through a side rail or jump up to a high deck from the side.
   const seam = gateCross(plan, from, to, true);
   if (!seam || !canOccupy(plan, to)) {
-    const atEnd = [plan.sections[0], plan.sections.at(-1)!].some(e =>
+    const atEnd = (plan.closedEnd?[plan.sections[0]]:[plan.sections[0], plan.sections.at(-1)!]).some(e =>
       distanceToSegment(to, e.left, e.right) <= EPS && railDistance(plan, to) >= PIER.PERSON_R - EPS);
     if (atEnd && Math.abs(ground(to.x, to.z) - promenadeSurface(plan, to.x, to.z)!) <= PROMENADE.SEAM_STEP + EPS)
       return { kind: 'ground', y: ground(to.x, to.z) };

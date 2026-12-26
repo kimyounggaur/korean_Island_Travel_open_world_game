@@ -57,3 +57,30 @@ describe('장소 이름표(대합실, F-4-3)', () => {
     expect(shelterLabelSpecs([])).toEqual([]);
   });
 });
+
+describe('연습 안개와 섬·장소 이름표', () => {
+  it('안개를 끄거나 인수를 전달하지 않으면 기존 투명도와 정확히 같다', () => {
+    for (const d of [0, 4, 20, 75, 110, 400, 1100, 1800, 2500])
+      for (const fade of [LABEL_FADE, PLACE_FADE])
+        expect(labelOpacity(d, fade, { near: 7.2, far: 120, strength: 0 })).toBe(labelOpacity(d, fade));
+  });
+
+  it('멀리서 지형이 사라진 거리의 이름표는 없어지고 가까운 곳은 기존 투명도를 유지한다', () => {
+    const dawn = { near: 27, far: 450, strength: 1 };
+    expect(labelOpacity(20, PLACE_FADE, dawn)).toBe(labelOpacity(20, PLACE_FADE));
+    expect(labelOpacity(300, LABEL_FADE, dawn)).toBeGreaterThan(0);
+    expect(labelOpacity(300, LABEL_FADE, dawn)).toBeLessThan(labelOpacity(300));
+    expect(labelOpacity(450, LABEL_FADE, dawn)).toBe(0);
+    expect(labelOpacity(900, LABEL_FADE, dawn)).toBe(0);
+    const deep = { near: 7.2, far: 120, strength: 1 };
+    expect(labelOpacity(140, LABEL_FADE, deep)).toBe(0);
+    expect(labelOpacity(25, PLACE_FADE, deep)).toBeGreaterThan(0);
+  });
+
+  it('안개가 조금 앉을 때 멀리 떠 있던 이름표도 튀지 않고 점차 흐려진다', () => {
+    const first = labelOpacity(1800, LABEL_FADE, { near: 440, far: 1650, strength: 0.001 });
+    const next = labelOpacity(1800, LABEL_FADE, { near: 420, far: 1580, strength: 0.1 });
+    expect(first).toBeCloseTo(labelOpacity(1800), 4);
+    expect(next).toBeLessThan(first);
+  });
+});

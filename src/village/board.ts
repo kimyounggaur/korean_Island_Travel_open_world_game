@@ -34,6 +34,7 @@ interface Options {
   syncLocks: () => void;
   walkGate: (x:number,z:number,toX:number,toZ:number) => string;
   neap: () => boolean;
+  fogNote?: () => boolean;
   label: () => string;
   map: (id:HintId) => void;
   card: (id:BoardId) => void;
@@ -79,7 +80,7 @@ export class VillageController {
     this.sites = Object.values(d.boards).filter(b => b.valid && boardNotes(b.id,this.state).length);
     this.models = new BoardModels(d.scene,this.sites);
     this.panel = new BoardPanel({
-      syncLocks:d.syncLocks, neap:d.neap,
+      syncLocks:d.syncLocks, neap:d.neap, fogNote:d.fogNote,
       route:this.state.route,
       read:n => this.read(n),
       map:n => {

@@ -1,8 +1,9 @@
 import { SEAWAY_T as T } from '../ui/texts';
+import type { CourseId } from './courses';
 import './seaway.css';
 
 export type SeawayCard = {
-  id:'bar'|'compass'|'ink';
+  id:CourseId;
   today:string;
   now?:boolean;
   going?:boolean;
@@ -275,10 +276,10 @@ export class SeawayUi {
       photos.append(tile);
     }
     if(end.photos.length)body.append(photos);
-    body.append(node('h3',T.visited),node('p',end.visited.join(' → ')),node('p',end.id==='bar'?T.barHost:end.id==='compass'?T.compassHost:T.hostInk));
+    body.append(node('h3',T.visited),node('p',end.visited.join(' → ')),node('p',end.id==='bar'?T.barHost:end.id==='compass'?T.compassHost:end.id==='fog'?T.hostFog:T.hostInk));
     // Ink, pottery and cabin records already belong to the existing journal.
     // Never offer imaginary route photos for the M-6 activity summary.
-    if(end.id!=='ink'||end.photos.length)actions.append(keep);
+    if((end.id!=='ink'&&end.id!=='fog')||end.photos.length)actions.append(keep);
     actions.append(finish);
     body.append(actions);
     const notice=node('p',this.endNotice,'seaway-end-notice');

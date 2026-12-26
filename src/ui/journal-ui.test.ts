@@ -4,7 +4,7 @@ import { StampBook } from '../journal/stamps';
 import { MemoryStore } from '../journal/store';
 import { esc, hoursText, isNeighborPair, JournalUi, JT } from './journal-ui';
 import * as NeighborData from '../data/neighbors';
-import { JOURNAL_NEIGHBOR_T, SEAWAY_T } from './texts';
+import { JOURNAL_NEIGHBOR_T, SEAWAY_T, FOG_T } from './texts';
 import { saveCard, deleteCard, placeCard } from '../soijak/cards';
 import { blankDraft } from '../soijak/postcard';
 import { noteText } from '../village/notes';
@@ -54,6 +54,32 @@ it('뱃길 선택은 켜진 때만 찾은 것에 표시하고, 완료한 번호�
   expect(body.innerHTML).not.toContain(SEAWAY_T.doneH);
   expect(body.innerHTML).toContain('id="jSeaway"');
   expect(journal.unseen).toBe(0);
+});
+
+it('완주한 안개 뱃길 한 기록을 발견·일기·뱃사람 수첩에 함께 보이고 끄거나 지우면 없앤다', async () => {
+  const journal = new Journal(new MemoryStore(), new StampBook(), () => {});
+  await journal.init();
+  const body = {innerHTML:'',addEventListener:vi.fn(),closest:()=>null};
+  const ui = new JournalUi(journal,()=>[],body as unknown as HTMLElement,()=>{});
+  const options = { enabled:true, done:()=>['fog','fog'] as const, open:vi.fn(), clear:vi.fn() };
+  await ui.configureLoop({tabs:true,board:false,tides:false,noteText:()=>''});
+  ui.configureSeaway(options);
+  ui.render();
+  expect(body.innerHTML.match(/data-seaway-done="fog"/g)).toHaveLength(1);
+  expect(body.innerHTML).toContain('data-j-tab="diary"');
+  expect(body.innerHTML).toContain('data-j-tab="boat"');
+  expect(body.innerHTML).toContain(FOG_T.skill);
+  expect(body.innerHTML).toContain(SEAWAY_T.done.fog);
+  expect(journal.unseen).toBe(0);
+  ui.configureSeaway({...options,enabled:false});
+  ui.render();
+  expect(body.innerHTML).not.toContain(FOG_T.skill);
+  expect(body.innerHTML).not.toContain(SEAWAY_T.done.fog);
+  ui.configureSeaway({...options,done:()=>[]});
+  ui.render();
+  expect(body.innerHTML).not.toContain('data-seaway-done="fog"');
+  expect(body.innerHTML).not.toContain('data-j-tab="diary"');
+  expect(body.innerHTML).not.toContain('data-j-tab="boat"');
 });
 
 it('항해록 기록 지우기를 확인하면 뱃길이 꺼져 있어도 완료 번호를 함께 지운다', async () => {

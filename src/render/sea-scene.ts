@@ -10,6 +10,7 @@ import type { Scenery } from '../world/coastal-plan';
 import { hasMeokCoast, MeokBirds, planMeokRelief } from './meok-coast';
 import { HorizonBand } from './horizon-band';
 import type { HorizonData } from '../world/horizon-data';
+import { resolveSeaFogRange, seaFogSky, type FogRange, type SeaFogSample } from '../fog/weather';
 
 const TAU = Math.PI * 2;
 const sm = (x: number) => {
@@ -38,6 +39,9 @@ function makeUniforms() {
     uFogC: { value: new THREE.Vector3(0.8, 0.9, 0.91) },
     uFogN: { value: 300 },
     uFogF: { value: 1100 },
+    /** 바다의 연습 안개에 따라 하늘 색을 섞고 먼 섬 띠를 가린다. 기본은 기존과 같음. */
+    uFogSky: { value: 0 },
+    uFogHorizon: { value: 1 },
     uSkyH: { value: new THREE.Vector3(0.8, 0.9, 0.91) },
     uSkyZ: { value: new THREE.Vector3(0.3, 0.6, 0.77) },
     uLight: { value: 1 },
@@ -158,6 +162,8 @@ export class SeaScene {
     const fog = this.scene.fog as THREE.Fog;
     this.U.uFogN.value = fog.near = L * 0.15;
     this.U.uFogF.value = fog.far = L * 0.56;
+    this.U.uFogSky.value = 0;
+    this.U.uFogHorizon.value = 1;
   }
 
   /**
@@ -180,6 +186,7 @@ export class SeaScene {
     if (data) {
       this.horizon = new HorizonBand(this.U, data, this.size);
       this.horizon.follow(this.camera.position);
+      this.horizon.group.visible = this.U.uFogHorizon.value > 0;
       this.scene.add(this.horizon.group);
     }
     this.U.uRidge.value = data ? 0 : 1;
@@ -270,12 +277,21 @@ export class SeaScene {
     this.hemi.intensity = 0.45 + 1.33 * day;
   }
 
-  /** Mild fog for the island walk, reset to the original distances on departure. */
-  setIslandFog(factor = 1): void {
-    const f = Math.max(.75, Math.min(1, factor));
+  /** Compose the existing island mist and practice sea fog once per frame. */
+  setIslandFog(factor = 1, practice?: SeaFogSample): void {
+    const range = resolveSeaFogRange(this.size, factor, practice);
     const fog = this.scene.fog as THREE.Fog;
-    this.U.uFogN.value = fog.near = this.size * .15 * f;
-    this.U.uFogF.value = fog.far = this.size * .56 * f;
+    this.U.uFogN.value = fog.near = range.near;
+    this.U.uFogF.value = fog.far = range.far;
+    const sky = practice ? seaFogSky(practice) : { haze: 0, horizon: 1 };
+    this.U.uFogSky.value = sky.haze;
+    this.U.uFogHorizon.value = sky.horizon;
+    if (this.horizon) this.horizon.group.visible = sky.horizon > 0;
+  }
+
+  /** The same range can be read by world-label overlays (not HUD controls). */
+  fogRange(): FogRange {
+    return { near: this.U.uFogN.value, far: this.U.uFogF.value };
   }
 
   resize(): void {

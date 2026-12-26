@@ -1,0 +1,15 @@
+.fog-hud[hidden],#fogWait[hidden],#fogChoice[hidden]{display:none!important}
+.fog-hud{position:absolute;pointer-events:none!important;left:50%;top:56%;transform:translate(-50%,-50%);z-index:4;text-align:center;width:260px;color:#fff8ea}
+#fogHudStatus{margin:auto;max-width:238px;width:max-content;padding:5px 9px;background:#062a33dc;border:1px solid #f3ddb066;border-radius:12px;font-size:12px;font-weight:700}
+#fogSignals{position:relative;margin:4px auto;width:220px;height:104px}
+#fogSignals:empty{display:none}
+.fog-signal{position:absolute;left:calc(50% + var(--sx)*68px);top:calc(50% + var(--sy)*34px);transform:translate(-50%,-50%);white-space:nowrap;text-shadow:0 1px 2px #03212a}
+.fog-wave{display:block;font-size:26px;font-weight:800;line-height:20px;color:#fff2c7;filter:drop-shadow(0 1px 2px #062a33)}
+.fog-signal-name{font-size:11px;background:#062a33e8;border-radius:7px;padding:2px 5px;display:block}
+body:has(.sheet.open) .fog-hud,body:has(#warn.on) .fog-hud,body:has(#missed.on) .fog-hud{visibility:hidden}
+@media(max-height:480px){
+ .fog-hud{width:190px;top:55%}
+ #fogSignals{width:160px;height:80px}
+ .fog-signal{left:calc(50% + var(--sx)*45px);top:calc(50% + var(--sy)*26px)}
+ .fog-signal-name{font-size:10px}
+}

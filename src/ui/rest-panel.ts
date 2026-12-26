@@ -1,5 +1,6 @@
 import type { RestChoice, RestKind, RestMenu } from '../ijak/rest';
 import type { GameClock } from '../play/clock';
+import {FOG_T} from './texts';
 import { REST_T as T } from './texts';
 import { fmtLevel } from './tide-card';
 import './rest.css';
@@ -58,6 +59,14 @@ export class RestPanel {
     button.dataset.restKind = c.kind;
     button.disabled = !c.enabled;
     const title = element('strong');
+    if (c.kind === 'fog') {
+      title.textContent = c.target === null ? FOG_T.wait : FOG_T.waitAt(this.clock.clockText(c.target));
+      button.append(title, element('span', '', FOG_T.restNote));
+      if (c.water !== undefined) button.append(element('span', '', T.level(fmtLevel(c.water))));
+      if (c.boat) button.append(element('span', '', T.boat[c.boat]));
+      button.onclick = () => this.select(c.kind);
+      return button;
+    }
     if (c.target !== null) title.textContent = T.until(c.kind, this.clock.clockText(c.target));
     button.append(title);
     const line = (s: string) => button.append(element('span', '', s));

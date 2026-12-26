@@ -51,6 +51,8 @@ export interface PierAccess {
   terrainSurface: (x: number, z: number) => number;
   /** Elevated island walking route, never a mooring or underwater height. */
   promenade?: PromenadePlan | null;
+  /** Additional dry-land paths with their own retained support IDs. */
+  walkPromenades?:readonly PromenadePlan[];
 }
 
 export interface Mooring {
@@ -182,7 +184,7 @@ export class PlaySession {
     if (x === this.pl.x && z === this.pl.z) return this.lv - this.walkSupport.y;
     if ((!this.cfg.pier && !this.cfg.bridge) || this.mode !== 'walk') return this.depthAt(x, z);
     const resolved = resolveWalkSupport(this.cfg.pier?.sites ?? [], this.cfg.pier?.terrainSurface ?? this.cfg.heightAt,
-      this.walkSupport, this.pl, { x, z }, this.cfg.pier?.promenade, this.cfg.bridge);
+      this.walkSupport, this.pl, { x, z }, this.cfg.pier?.promenade, this.cfg.bridge,this.cfg.pier?.walkPromenades);
     return resolved ? this.lv - resolved.y : Infinity;
   };
 
@@ -257,7 +259,7 @@ export class PlaySession {
       if (d >= DRY_DEPTH) return d;
       const bridge = this.cfg.bridge;
       if (bridge && bridge.sweep({x:fx,z:fz,h:this.boat.h},{x,z,h:this.boat.h},lv,this.bridgeHull)!=='clear') return 99;
-      return this.cfg.noLanding?.(x, z) || this.onPier(x, z) || promenadeContains(this.cfg.pier?.promenade, x, z) || blocked?.(fx, fz, x, z, lv) ||
+      return this.cfg.noLanding?.(x, z) || this.onPier(x, z) || promenadeContains(this.cfg.pier?.promenade, x, z) || this.cfg.pier?.walkPromenades?.some(p=>promenadeContains(p,x,z)) || blocked?.(fx, fz, x, z, lv) ||
         this.pierSegmentBlocked(fx, fz, x, z) ? 99 : d;
     };
   }
@@ -574,7 +576,7 @@ export class PlaySession {
           if (x === x0 && z === z0) return this.lv - previous.y;
           to.x = x;
           to.z = z;
-          nextSupport = resolveWalkSupport(this.cfg.pier?.sites ?? [], this.cfg.pier?.terrainSurface ?? this.cfg.heightAt, previous, { x: x0, z: z0 }, to, this.cfg.pier?.promenade,this.cfg.bridge);
+          nextSupport = resolveWalkSupport(this.cfg.pier?.sites ?? [], this.cfg.pier?.terrainSurface ?? this.cfg.heightAt, previous, { x: x0, z: z0 }, to, this.cfg.pier?.promenade,this.cfg.bridge,this.cfg.pier?.walkPromenades);
           return nextSupport ? this.lv - nextSupport.y : Infinity;
         } : this.depthAt;
         const mv = this.uiLock ? null : moveVector(this.pl.yaw + moveYaw, inp);
@@ -684,6 +686,23 @@ export class PlaySession {
       return { ...a, action: null, reason: 'locked' };
     }
     return a;
+  }
+
+  /** Read-only physical berth assessment for a stationary cabin viewer.
+   * UI locking must not turn an unsafe berth into a valid one, or vice versa. */
+  stationaryBerthAssessment(): Assessment | null {
+    if(this.mode!=='boat'||this.boat.push||this.boat.grounded||this.transferring||
+      this.warnOn||this.missedOpen||this.cfg.clock.skipping)return null;
+    return this.assessBoatBerth(this.boat,this.lv,this.cfg.clock.t,this.preferredBerth??undefined);
+  }
+
+  /** An anchored viewer must still have a fully floating, unblocked hull. */
+  stationaryHullSafe(): boolean {
+    const pose=this.boat,water=this.lv,{pier,heightAt,pathBlocked,bridge}=this.cfg;
+    if(![pose.x,pose.z,pose.h,water].every(Number.isFinite))return false;
+    if(pierBoatCollision(pier?.sites??[],pose)||harborHullBlocked(pose,pose,water,pathBlocked)||
+      (!!bridge&&bridge.check(pose,water,BRIDGE_HULLS.survey)!=='clear'))return false;
+    return water-maxBoatBottom(pose,heightAt,this.limit(),true)>=PIER.MIN_DEPTH-1e-6;
   }
 
   /** 실제 접안과 항구 이동 후보에 공통으로 쓰는 판정. 후보 검사에서는 이전 접안 선호를 쓰지 않는다. */

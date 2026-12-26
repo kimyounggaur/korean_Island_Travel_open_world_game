@@ -7,6 +7,9 @@ import { MASTER_GAIN, seaNoise, shutterNoise, toneNotes } from './synth';
 import { concertEvents, isConcertMotif, type ConcertMotif } from '../deokjeok/concert';
 import { returnEvents, type ReturnTimbre } from '../archipelago/music';
 import { SOIJAK_PHRASE } from '../soijak/ambience';
+import { isSoundRecipe, mixGains, type SoundRecipe, type Weather } from '../seungbong/listen';
+import { renderAmbience, renderRecipe, renderNote } from '../seungbong/sound';
+import type { ScoreNote } from '../seungbong/score';
 import { GREETING, greetingEvents, isNoteKey, type GreetingEvent, type GreetingTimbre } from '../ijak/greeting';
 
 /** 시험에서 바꿔 끼울 수 있게 Web Audio 중 쓰는 부분만 적은 모양 */
@@ -39,7 +42,7 @@ export interface SrcLike extends NodeLike {
   onended?: (() => void) | null;
   buffer: unknown;
   loop: boolean;
-  start(t?: number): void;
+  start(t?: number, offset?: number): void;
   stop?(t?: number): void;
 }
 export interface CtxLike {
@@ -67,6 +70,14 @@ interface GreetingVoice {
   until: number;
 }
 
+interface SeungbongVoice {
+  src: SrcLike;
+  gain: GainLike;
+  kind: 'sea' | 'air' | 'recipe' | 'note';
+  until: number;
+  response: boolean;
+}
+const SB_MAX_VOICES = 8;
 const speedGain = (mix: number, q: number): number => {
   const unit = (v: number) => Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0;
   return 0.75 * unit(mix) * unit(q);
@@ -89,6 +100,15 @@ export class GameAudio {
   private ctx: CtxLike | null = null;
   private master: GainLike | null = null;
   private waveG: GainLike | null = null;
+  private sbVoices = new Set<SeungbongVoice>();
+  private sbNoteCache = new Map<string, BufLike>();
+  private sbRecipeVoice: SeungbongVoice | null = null;
+  private sbAmbience: { sea: SeungbongVoice; air: SeungbongVoice } | null = null;
+  private sbGain = 0;
+  private requestedWave = 0;
+  private sbScoreBase: number | null = null;
+  private sbDucked = false;
+  private sbAmbientWeather: Weather = 'clear';
   private seaBuf: BufLike | null = null;
   private speedG: GainLike | null = null;
   private speedTarget = 0;
@@ -208,6 +228,7 @@ export class GameAudio {
       this.stopFormBeats();
       this.cancelGreeting();
       this.cancelSoijak();
+      this.cancelSeungbong();
     }
     if (this.master && this.ctx) {
       const now = this.ctx.currentTime;
@@ -667,14 +688,181 @@ export class GameAudio {
     }
   }
 
-  /** 파도 소리 크기(0~1). 물가 가까이일수록 크게 */
+  /** 파도 소리 크기(0~1). 물가 가까이일수록 크게. 승봉도와 바닥음을 함께 틀지 않는다. */
   setWave(level: number): void {
-    if (!this.ctx || !this.waveG || !Number.isFinite(level)) return;
-    try {
-      this.waveG.gain.setTargetAtTime(Math.max(0, level), this.ctx.currentTime, 0.4);
-    } catch {
-      /* 소리가 안 나도 놀이는 계속 */
+    this.requestedWave = Number.isFinite(level) ? Math.max(0, level) : 0;
+    if (!this.ctx || !this.waveG) return;
+    try { this.waveG.gain.setTargetAtTime(this.requestedWave * (1 - this.sbGain), this.ctx.currentTime, 0.4); } catch { /* 소리가 안 나도 놀이는 계속 */ }
+  }
+
+  private sbAvailable(): boolean {
+    return !!this.ctx && !!this.master && this.ctx.state === 'running' && this.on && !this.hidden;
+  }
+  private sbBuffer(samples: Float32Array): BufLike {
+    const c = this.ctx!;
+    const buffer = c.createBuffer(1, samples.length, c.sampleRate);
+    buffer.getChannelData(0).set(samples);
+    return buffer;
+  }
+  private releaseSb(v: SeungbongVoice, stop: boolean): void {
+    if (!this.sbVoices.has(v)) return;
+    this.sbVoices.delete(v);
+    const now = this.ctx?.currentTime ?? 0;
+    try { v.src.onended = null; } catch { /* unavailable on older nodes */ }
+    if (stop) {
+      try {
+        v.gain.gain.cancelScheduledValues?.(now);
+        v.gain.gain.setValueAtTime(0, now);
+        v.src.stop?.(now);
+      } catch { /* already ended; still disconnect below */ }
     }
+    try { v.src.disconnect?.(); } catch { /* already detached */ }
+    try { v.gain.disconnect?.(); } catch { /* already detached */ }
+    if (v === this.sbRecipeVoice) {
+      this.sbRecipeVoice = null;
+      if (!this.sbAmbience) this.suppressWave(0);
+    }
+  }
+  private suppressWave(share: number): void {
+    this.sbGain = Math.min(1, Math.max(0, share));
+    this.setWave(this.requestedWave);
+  }
+  private pruneSb(): void {
+    if (!this.ctx) return;
+    for (const v of this.sbVoices) if (v.until <= this.ctx.currentTime) this.releaseSb(v, false);
+  }
+  private sbVoice(buffer: BufLike, kind: SeungbongVoice['kind'], loop: boolean,
+    vol: number, start: number, length: number, response = false, offset = 0): SeungbongVoice {
+    const c = this.ctx!;
+    this.pruneSb();
+    if (this.sbVoices.size >= SB_MAX_VOICES) {
+      // Keep the natural sound and scheduled response. Prefer retiring an old instrumental tail.
+      const oldest = [...this.sbVoices].find(v => v.kind === 'note' && !v.response);
+      if (oldest) this.releaseSb(oldest, true);
+    }
+    if (this.sbVoices.size >= SB_MAX_VOICES) throw new Error('Seungbong voice budget');
+    const src = c.createBufferSource(), gain = c.createGain();
+    const voice: SeungbongVoice = {src,gain,kind,response,until: loop ? Infinity : start + length - offset};
+    this.sbVoices.add(voice);
+    try {
+      src.buffer = buffer; src.loop = loop; gain.gain.value = vol;
+      src.connect(gain); gain.connect(this.master!);
+      src.onended = () => this.releaseSb(voice, false);
+      src.start(start, offset);
+      return voice;
+    } catch (e) { this.releaseSb(voice, true); throw e; }
+  }
+  private stopSbAmbience(): void {
+    if (!this.sbAmbience) return;
+    const {sea,air}=this.sbAmbience;
+    this.sbAmbience = null;
+    this.releaseSb(sea, true); this.releaseSb(air, true);
+  }
+
+  /** Live directional sea/air mix. Proximity is 0..1, fading in from the 12m edge. */
+  setSeungbongAmbience(seaPct: number, proximity: number, weather: Weather = 'clear'): boolean {
+    if (this.sbRecipeVoice) return true; // one owner of the nature layer
+    if (!this.sbAvailable() || !Number.isFinite(proximity) || proximity <= 0) {
+      this.stopSbAmbience(); this.suppressWave(0);
+      return false;
+    }
+    const c = this.ctx!;
+    try {
+      if (this.sbAmbience && this.sbAmbientWeather !== weather) this.stopSbAmbience();
+      if (!this.sbAmbience) {
+        const ambient = renderAmbience(c.sampleRate, weather);
+        const sea = this.sbVoice(this.sbBuffer(ambient.sea), 'sea', true, 0, c.currentTime, 10);
+        try {
+          const air = this.sbVoice(this.sbBuffer(ambient.air), 'air', true, 0, c.currentTime, 10);
+          this.sbAmbience = { sea, air };
+        } catch (e) {
+          this.releaseSb(sea,true); throw e;
+        }
+        this.sbAmbientWeather = weather;
+      }
+      const p = Math.min(1, Math.max(0, proximity));
+      const {seaGain,airGain}=mixGains(seaPct);
+      const mix = p * .50 * (this.sbDucked ? Math.SQRT1_2 : 1);
+      const {sea,air}=this.sbAmbience;
+      sea.gain.gain.setTargetAtTime(mix*seaGain,c.currentTime,.18);
+      air.gain.gain.setTargetAtTime(mix*airGain,c.currentTime,.18);
+      this.suppressWave(p);
+      return true;
+    } catch {
+      this.cancelSeungbong();
+      return false;
+    }
+  }
+
+  /** Explicit preview/radio or returned sound. No synthesis when locked/muted.
+   * Replaying with a positive offset resumes only unelapsed material. */
+  playSeungbongRecipe(recipe: SoundRecipe, loop = false, offset = 0): boolean {
+    this.cancelSeungbong();
+    if (!this.sbAvailable() || !isSoundRecipe(recipe) || !Number.isFinite(offset) || offset < 0 || offset >= 10) return false;
+    const c=this.ctx!;
+    try {
+      const buffer=this.sbBuffer(renderRecipe(recipe,c.sampleRate));
+      this.sbRecipeVoice=this.sbVoice(buffer,'recipe',loop,1,c.currentTime,10,false,offset);
+      this.suppressWave(1);
+      return true;
+    } catch { this.cancelSeungbong(); return false; }
+  }
+
+  /** The nature layer is only ducked by 3dB while instruments are present. */
+  setSeungbongDucking(ducked: boolean): void {
+    if (this.sbDucked === ducked) return;
+    this.sbDucked = ducked;
+    if (this.sbRecipeVoice && this.ctx) {
+      try { this.sbRecipeVoice.gain.gain.setTargetAtTime(ducked ? Math.SQRT1_2 : 1,this.ctx.currentTime,ducked ? .04 : .35); }
+      catch { /* output still follows master settings */ }
+    }
+  }
+  /** Score notes are scheduled on the existing context, from an anchored base.
+   * One premixed voice per note; no far-future bell reservation. */
+  playSeungbongNotes(notes: readonly ScoreNote[]): boolean {
+    if (!this.sbAvailable() || !notes.length || notes.length > 8) return false;
+    const c=this.ctx!;
+    for (const note of notes) {
+      if (!Number.isFinite(note.delay) || note.delay<0 || note.delay>(note.response ? .051 : .101) ||
+          !Number.isFinite(note.gain) || note.gain<0 || note.gain>.20 ||
+          !Number.isFinite(note.time) || note.time<0 || note.time>10 ||
+          !Number.isInteger(note.midi) || note.midi<48 || note.midi>84 ||
+          !['marimba','handbell','pluck'].includes(note.instrument)) return false;
+    }
+    try {
+      if (this.sbScoreBase === null) this.sbScoreBase=c.currentTime+notes[0].delay-notes[0].time;
+      this.pruneSb();
+      for (const n of notes) {
+        const key=n.instrument+':'+n.midi;
+        let buffer=this.sbNoteCache.get(key);
+        const length=n.instrument==='handbell'?2:n.instrument==='marimba'?1.04:.66;
+        if (!buffer) {
+          buffer=this.sbBuffer(renderNote(n.midi,n.instrument,c.sampleRate));
+          if (this.sbNoteCache.size>=12) this.sbNoteCache.delete(this.sbNoteCache.keys().next().value!);
+          this.sbNoteCache.set(key,buffer);
+        }
+        const at=this.sbScoreBase+n.time;
+        // If the audio clock was suspended or drifted, only future events survive.
+        if (at<c.currentTime-.08) continue;
+        this.sbVoice(buffer,'note',false,n.gain,Math.max(c.currentTime,at),length,n.response);
+      }
+      return true;
+    } catch { this.cancelSeungbong(); return false; }
+  }
+
+  cancelSeungbongBell(): void {
+    for (const v of this.sbVoices) if (v.response) this.releaseSb(v,true);
+  }
+  get seungbongVoiceCount(): number {
+    this.pruneSb();
+    return this.sbVoices.size;
+  }
+  /** Idempotent cancellation, also for hidden tabs and locked/muted scenes. */
+  cancelSeungbong(): void {
+    this.sbAmbience=null; this.sbRecipeVoice=null;
+    for (const v of this.sbVoices) this.releaseSb(v,true);
+    this.sbNoteCache.clear(); this.sbScoreBase=null; this.sbDucked=false;
+    this.suppressWave(0);
   }
 
   /** 변신 배의 물 가르는 소리. 기존 바다 잡음에서 높은 대역만 한 번 더 통과시킨다. */
@@ -751,6 +939,7 @@ export class GameAudio {
       this.stopFormBeats();
       this.cancelGreeting();
       this.cancelSoijak();
+      this.cancelSeungbong();
       void c.suspend().catch(() => undefined);
     }
     else if (this.on) void c.resume().catch(() => undefined);

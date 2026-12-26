@@ -111,8 +111,17 @@ function accessStep(sites: readonly PierSite[], terrain: HeightAt, previous: Sup
 /** Check small pieces of the movement so a large frame cannot skip an edge. */
 export function walkSupport(
   sites: readonly PierSite[], terrain: HeightAt, previous: Support, from: XZ, to: XZ,
-  promenade?: PromenadePlan | null, bridge?: BridgeSafety | null,
+  promenade?: PromenadePlan | null, bridge?: BridgeSafety | null, walkPromenades?:readonly PromenadePlan[],
 ): Support | null {
+  const plans=walkPromenades?.length?(promenade?[promenade,...walkPromenades]:walkPromenades):promenade?[promenade]:[];
+  const elevatedStep=(prior:Support,a:XZ,p:XZ):Support|null|undefined=>{
+    if(prior.kind==='promenade'){
+      const retained=plans.find(plan=>plan.id===prior.pathId);
+      return retained?promenadeStep(retained,terrain,prior,a,p):undefined;
+    }
+    for(const plan of plans){const next=promenadeStep(plan,terrain,prior,a,p);if(next!==undefined)return next;}
+    return undefined;
+  };
   const n = Math.max(1, Math.ceil(Math.hypot(to.x - from.x, to.z - from.z) / .10));
   let prior: Support = previous;
   let a = from;
@@ -120,7 +129,7 @@ export function walkSupport(
     const p = { x: from.x + (to.x - from.x) * i / n, z: from.z + (to.z - from.z) * i / n };
     const connector = accessStep(sites,terrain,prior,a,p);
     const bridgeStep = connector === undefined ? bridge?.walkStep(terrain, prior, a, p) : connector;
-    const elevated = bridgeStep !== undefined ? bridgeStep : promenade ? promenadeStep(promenade, terrain, prior, a, p) : undefined;
+    const elevated = bridgeStep !== undefined ? bridgeStep : elevatedStep(prior,a,p);
     const next = elevated === undefined ? singleStep(sites, terrain, prior, a, p) : elevated;
     if (!next) return null;
     prior = next;

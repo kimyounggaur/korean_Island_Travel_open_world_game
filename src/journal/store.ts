@@ -27,6 +27,11 @@ import { ARCHIPELAGO_MEMORY_KEY, ARCHIPELAGO_CHANNEL, applyArchipelago, decodeAr
 import { reconcileReferences } from '../archipelago/references';
 import { SEONMI_MEMORY_KEY, decodeSeonmi, applySeonmi, type SeonmiRead, type SeonmiStamp, type SeonmiOperation, type SeonmiResult } from '../seonmi/model';
 import { sourceChoices } from '../seonmi/links';
+import {
+  applySeungbong, cloneSeungbong, decodeSeungbong, resolveSoundGreeting, resolveSoundPhoto, resolveSoijakCover,
+  SEUNGBONG_MEMORY_KEY, type SeungbongExpected, type SeungbongMemory,
+  type SeungbongAction, type SeungbongStatus,
+} from '../seungbong/memory';
 
 export type PhotoSlot = 'low' | 'high' | 'free';
 
@@ -67,6 +72,7 @@ export interface Saved {
   deokjeok?: unknown;
   soijak?: unknown;
   soya?: unknown;
+  seungbong?: unknown;
 }
 
 export interface JournalStore {
@@ -91,6 +97,7 @@ export interface JournalStore {
   saveSeonmi(expected:SeonmiStamp,operation:SeonmiOperation):Promise<SeonmiResult>;
   loadArchipelago(): Promise<ArchipelagoRead>;
   saveArchipelago(expected:ArchipelagoMemory,operation:ArchipelagoOperation):Promise<ArchipelagoResult>;
+  saveSeungbong?(expected: SeungbongExpected, action: SeungbongAction, pin?: PinCheck): Promise<StoreSeungbongResult>;
   clear(): Promise<IjakMemory>;
 }
 
@@ -143,6 +150,40 @@ function updateDeokjeokRecord(raw:unknown, ijak:unknown, soijak:unknown, photos:
   // No Seungbong owner records in this baseline: never synthesize a new stitch.
   if(action.type==='saveFlag' && action.design.stitchRef && !memory.flags.some(f=>sameDeokjeokValue(f.stitchRef,action.design.stitchRef)))return {ok:false,memory,writable,reason:'missing'};
   return {...result,writable,changed:result.memory.version!==memory.version};
+}
+export interface StoreSeungbongResult { ok: boolean; memory: SeungbongMemory; writable: boolean; status: SeungbongStatus }
+function changeSound(
+  raw: unknown, ijakRaw: unknown, soijakRaw: unknown, expected: SeungbongExpected, action: SeungbongAction,
+  photos: readonly PhotoRecord[], pin?: PinCheck,
+): { result: StoreSeungbongResult; pinned?: PhotoRecord } {
+  const decodedIjak = decodeIjak(ijakRaw);
+  const ijak = decodedIjak.memory;
+  const { memory, writable: decodedWritable } = decodeSeungbong(raw, ijak.generation);
+  const writable = decodedWritable && decodedIjak.writable;
+  const fail = (status: SeungbongStatus) => ({ result: { ok: false, memory, writable, status } });
+  if (memory.generation !== expected.generation) return fail('generation');
+  if (!writable) return fail('readonly');
+  const changed = applySeungbong(memory, expected, action);
+  if (changed.status !== 'saved' && changed.status !== 'unchanged') return fail(changed.status);
+  let pinned: PhotoRecord | undefined;
+  // 새 참조만 검사한다. 변경·삭제된 기존 원본은 그대로 보존하고 표시 때 기본 그림을 보여 준다.
+  if (action.type === 'edit') {
+    const current = memory.cards.find(c => c.id === action.id);
+    const cover = JSON.stringify(current?.cover) === JSON.stringify(action.cover) ? undefined : action.cover;
+    if (cover?.kind === 'pinned' || cover?.kind === 'slot') {
+      // Match the surface-photo collection exposed by the Seungbong editor.
+      // Undersea comparison frames are a separate owner and are not silently substituted.
+      const surfacePhotos = photos.filter(p => !p.undersea);
+      if (!resolveSoundPhoto(cover, surfacePhotos)) {
+        if (cover.kind !== 'pinned' || !pin || pin.tag !== cover.tag || pin.expected.id !== cover.id) return fail('invalid');
+        pinned = matchingPin(surfacePhotos.find(p => p.id === cover.id), pin) ?? undefined;
+        if (!pinned) return fail('invalid');
+      }
+    }
+    if (cover?.kind === 'soijak' && (cover.generation !== ijak.generation || !resolveSoijakCover(cover, soijakRaw))) return fail('invalid');
+    if (action.greetingRef && JSON.stringify(current?.greetingRef) !== JSON.stringify(action.greetingRef) && !resolveSoundGreeting(action.greetingRef, ijak)) return fail('invalid');
+  }
+  return { result: { ok: true, memory: changed.memory, writable, status: changed.status }, pinned };
 }
 export class StaleJournalError extends Error {}
 function checkGeneration(raw: unknown, generation: number | undefined): void {
@@ -415,6 +456,7 @@ export class MemoryStore implements JournalStore {
   private photos = new Map<string, PhotoRecord>();
   private quiz: QuizAnswer | null = null;
   private ijak: unknown;
+  private seungbong: unknown;
   private deokjeok: unknown;
   private mungap: unknown;
   private soijak: unknown;
@@ -425,7 +467,7 @@ export class MemoryStore implements JournalStore {
   async load(): Promise<Saved> {
     return structuredClone({
       stamps: [...this.stamps.values()], photos: [...this.photos.values()], quiz: this.quiz,
-      village: this.village, ijak: this.ijak, deokjeok: this.deokjeok, soijak: this.soijak, soya: this.soya,
+      village: this.village, ijak: this.ijak, seungbong: this.seungbong, deokjeok: this.deokjeok, soijak: this.soijak, soya: this.soya,
       seamanship:this.seamanship,
     });
   }
@@ -557,6 +599,14 @@ export class MemoryStore implements JournalStore {
     }
     return result;
   }
+  async saveSeungbong(expected: SeungbongExpected, action: SeungbongAction, pin?: PinCheck): Promise<StoreSeungbongResult> {
+    const { result, pinned } = changeSound(this.seungbong, this.ijak, this.soijak, expected, action, [...this.photos.values()], pin);
+    if (result.ok && result.status === 'saved') {
+      if (pinned) this.photos.set(pinned.id, pinned);
+      this.seungbong = cloneSeungbong(result.memory);
+    }
+    return result;
+  }
   async clear(): Promise<IjakMemory> {
     const next = nextDeletion(this.ijak, this.village, this.seamanship);
     this.deokjeok=undefined;
@@ -569,6 +619,7 @@ export class MemoryStore implements JournalStore {
     this.mungap = undefined;
     this.seamanship = emptySeamanship(next.generation,true);
     this.village = emptyVillage(next.generation);
+    this.seungbong = undefined;
     this.ijak = cloneIjak(next);
     this.soijak = emptySoijak(next.generation);
     return next;
@@ -656,18 +707,19 @@ class IdbStore implements JournalStore {
 
   async load(): Promise<Saved> {
     const tx = this.db.transaction([S_STAMPS, S_PHOTOS, S_META], 'readonly');
-    const [stamps, photos, quiz, ijak, deokjeok, soijak, soya, village, seamanship] = await Promise.all([
+    const [stamps, photos, quiz, ijak, seungbong, deokjeok, soijak, soya, village, seamanship] = await Promise.all([
       asPromise(tx.objectStore(S_STAMPS).getAll() as IDBRequest<Stamp[]>),
       asPromise(tx.objectStore(S_PHOTOS).getAll() as IDBRequest<PhotoRecord[]>),
       asPromise(tx.objectStore(S_META).get('quiz') as IDBRequest<{ key: string; ok: boolean; pick: string } | undefined>),
       asPromise(tx.objectStore(S_META).get(IJAK_MEMORY_KEY)),
+      asPromise(tx.objectStore(S_META).get(SEUNGBONG_MEMORY_KEY)),
       asPromise(tx.objectStore(S_META).get(DEOKJEOK_MEMORY_KEY)),
       asPromise(tx.objectStore(S_META).get(SOIJAK_MEMORY_KEY)),
       asPromise(tx.objectStore(S_META).get(SOYA_MEMORY_KEY)),
       asPromise(tx.objectStore(S_META).get(VILLAGE_MEMORY_KEY)),
       asPromise(tx.objectStore(S_META).get(SEAMANSHIP_MEMORY_KEY)),
     ]);
-    return { stamps, photos, quiz: quiz ? { ok: quiz.ok, pick: quiz.pick } : null, ijak, deokjeok, soijak, soya, village, seamanship };
+    return { stamps, photos, quiz: quiz ? { ok: quiz.ok, pick: quiz.pick } : null, ijak, seungbong, deokjeok, soijak, soya, village, seamanship };
   }
   async loadSeamanship(): Promise<Pick<Saved, 'ijak' | 'seamanship'>> {
     const meta=this.db.transaction(S_META,'readonly').objectStore(S_META);
@@ -867,6 +919,32 @@ class IdbStore implements JournalStore {
       }
       await done;if(arch)notifyArchipelago(arch);
       return { ...change, writable: decoded.writable };
+    } catch (e) {
+      try { tx.abort(); } catch { /* 이미 종료 */ }
+      await done.catch(() => {});
+      throw e;
+    }
+  }
+
+  async saveSeungbong(expected: SeungbongExpected, action: SeungbongAction, pin?: PinCheck): Promise<StoreSeungbongResult> {
+    // 세대와 버전·원본 참조·메타 쓰기를 기존 항해록과 같은 트랜잭션에서 처리한다.
+    const tx = this.db.transaction([S_META, S_PHOTOS], 'readwrite');
+    const done = txDone(tx);
+    const meta = tx.objectStore(S_META), photos = tx.objectStore(S_PHOTOS);
+    try {
+      const [raw, ijakRaw, soijakRaw, records] = await Promise.all([
+        asPromise(meta.get(SEUNGBONG_MEMORY_KEY)), asPromise(meta.get(IJAK_MEMORY_KEY)),
+        asPromise(meta.get(SOIJAK_MEMORY_KEY)),
+        action.type === 'edit' && action.cover && (action.cover.kind === 'pinned' || action.cover.kind === 'slot')
+          ? asPromise(photos.getAll() as IDBRequest<PhotoRecord[]>) : Promise.resolve([] as PhotoRecord[]),
+      ]);
+      const { result, pinned } = changeSound(raw, ijakRaw, soijakRaw, expected, action, records, pin);
+      if (result.ok && result.status === 'saved') {
+        if (pinned) photos.put(pinned);
+        meta.put({ key: SEUNGBONG_MEMORY_KEY, ...result.memory });
+      }
+      await done;
+      return result;
     } catch (e) {
       try { tx.abort(); } catch { /* 이미 종료 */ }
       await done.catch(() => {});

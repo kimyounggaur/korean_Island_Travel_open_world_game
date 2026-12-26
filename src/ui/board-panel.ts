@@ -1,3 +1,4 @@
+import {FOG_T} from './texts';
 import { VILLAGE_COPY } from "./texts";
 import {noteTarget,type NoteId,type VillageMemory,type RouteProfile} from '../journal/record-box';
 import { noteAuthor, noteState, noteText, type BoardId } from '../village/notes';
@@ -6,6 +7,7 @@ import './board.css';
 
 interface PanelActions {
   route?:RouteProfile;
+  fogNote?: () => boolean;
   read: (n: NoteId) => Promise<boolean>;
   map: (n: NoteId) => void;
   card: (n: NoteId) => void;
@@ -30,6 +32,7 @@ export class BoardPanel {
   private readonly dialog = node('dialog');
   private readonly title = node('h2');
   private readonly list = node('div', '', 'vb-list');
+  private readonly fogNote = node('p',FOG_T.board,'vb-message');
   private readonly past = node('div','','vb-list vb-past');
   private readonly more = node('button',VILLAGE_COPY.board_panel.text01);
   private rows = new Map<NoteId,{badge:HTMLElement;map:HTMLButtonElement;card:HTMLButtonElement;paper:HTMLElement;toggle:HTMLButtonElement;detail:HTMLElement;fill:()=>void;state:'unread'|'read'|'visited'}>();
@@ -51,7 +54,7 @@ export class BoardPanel {
       this.past.hidden=!this.past.hidden;
       this.refreshMore();
     });
-    dialog.append(header,this.list,this.more,this.past,node('footer',T.boardNote));
+    dialog.append(header,this.fogNote,this.list,this.more,this.past,node('footer',T.boardNote));
     dialog.addEventListener('cancel', ev => { ev.preventDefault(); this.close(); });
     dialog.addEventListener('keydown', ev => {
       ev.stopPropagation();
@@ -72,6 +75,7 @@ export class BoardPanel {
   open(id: BoardId, notes: NoteId[], memory: VillageMemory,restore?:BoardSnapshot): void {
     if (this.isOpen || !notes.length) return;
     this.title.textContent = T.titles[id];
+    this.fogNote.hidden = id!=='daeijak' || !this.actions.fogNote?.();
     const ordered=[...notes].sort((a,b)=>Number(noteState(a,memory,this.actions.route)!=='unread')-
       Number(noteState(b,memory,this.actions.route)!=='unread')||a-b);
     const order=restore? [...restore.order.filter(n=>notes.includes(n)),...ordered.filter(n=>!restore.order.includes(n))]:ordered;

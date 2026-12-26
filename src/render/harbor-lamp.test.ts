@@ -171,3 +171,31 @@ describe('HarborLamp(장면 객체, 화면 없이)', () => {
     expect(() => lamp.dispose()).not.toThrow();
   });
 });
+
+describe('연습 안개 속 등대', () => {
+  it('낮에 안개가 끼면 순서대로 밝혀지고, 걷히면 기존 그림으로 돌아간다', () => {
+    expect(lampLevel(1, 0.5, 5, false, 0)).toBe(0);
+    expect(lampLevel(1, 0.5, 5, false, 0.5)).toBeCloseTo(0.4375);
+    expect(lampLevel(1, 0.5, 5, false, 1)).toBeCloseTo(0.75);
+    expect(lampLevel(1, 3, 5, false, 1)).toBeCloseTo(0.75 * LAMP.idle);
+    expect(lampLevel(1, 5.5, 5, false, 1)).toBeCloseTo(lampLevel(1, 0.5, 5, false, 1));
+    expect(lampLevel(1, 3, 5, true, 1)).toBeCloseTo(0.75 * LAMP.calm);
+  });
+
+  it('불빛 번짐은 커져도 같은 점·그리기 횟수이며 기존 최대 거리는 준수한다', () => {
+    const lamp = new HarborLamp([spec(0, 0)]);
+    const c = new THREE.PerspectiveCamera(55, 1, 0.3, 3000);
+    c.position.set(140, 8, 0);
+    // 밤과 짙은 연습 안개를 같은 거리에서 비교
+    lamp.update(c, .5, .35, false, 720, 0);
+    const before = lamp.state().px;
+    lamp.update(c, .5, 1, false, 720, 1);
+    expect(lamp.points?.geometry.getAttribute('position').count).toBe(1);
+    expect(lamp.state().px).toBeCloseTo(before * 3);
+    expect(lamp.state().drawn).toBe(true);
+    lamp.update(c, .5, 1, false, 720, 0);
+    expect(lamp.state().drawn).toBe(false);
+    expect(lampDiameter(1400.01, 1)).toBe(0);
+    lamp.dispose();
+  });
+});

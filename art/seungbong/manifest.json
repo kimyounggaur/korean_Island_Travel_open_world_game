@@ -1,0 +1,161 @@
+{
+  "units": "metres",
+  "up": "+Y",
+  "source": "verified current procedural reference meshes",
+  "models": [
+    {
+      "id": "stage",
+      "file": "sb_stage.glb",
+      "triangles": 1548,
+      "dimensionsM": [
+        3.8,
+        2.158,
+        5.2
+      ],
+      "status": "runtime-fallback-static-reference"
+    },
+    {
+      "id": "workshop",
+      "file": "sb_workshop.glb",
+      "triangles": 420,
+      "dimensionsM": [
+        2,
+        2.495,
+        2.5
+      ],
+      "status": "runtime-fallback-static-reference"
+    },
+    {
+      "id": "canopy",
+      "file": "sb_canopy.glb",
+      "triangles": 3700,
+      "dimensionsM": [
+        4.4,
+        2.601,
+        3.217
+      ],
+      "status": "runtime-fallback-static-reference"
+    },
+    {
+      "id": "bench",
+      "file": "sb_bench.glb",
+      "triangles": 108,
+      "dimensionsM": [
+        1.5,
+        0.86,
+        0.493
+      ],
+      "status": "runtime-fallback-static-reference"
+    },
+    {
+      "id": "forestBench",
+      "file": "sb_forestBench.glb",
+      "triangles": 108,
+      "dimensionsM": [
+        1.5,
+        0.86,
+        0.493
+      ],
+      "status": "runtime-fallback-static-reference"
+    },
+    {
+      "id": "rockingChair",
+      "file": "sb_rockingChair.glb",
+      "triangles": 432,
+      "dimensionsM": [
+        0.692,
+        0.913,
+        0.759
+      ],
+      "status": "runtime-fallback-static-reference"
+    },
+    {
+      "id": "swing",
+      "file": "sb_swing.glb",
+      "triangles": 196,
+      "dimensionsM": [
+        2.65,
+        2.325,
+        2.04
+      ],
+      "status": "runtime-fallback-static-reference"
+    },
+    {
+      "id": "returnSign",
+      "file": "sb_returnSign.glb",
+      "triangles": 504,
+      "dimensionsM": [
+        0.8,
+        1.495,
+        0.174
+      ],
+      "status": "runtime-fallback-static-reference"
+    },
+    {
+      "id": "waitingSign",
+      "file": "sb_waitingSign.glb",
+      "triangles": 504,
+      "dimensionsM": [
+        0.8,
+        1.495,
+        0.174
+      ],
+      "status": "runtime-fallback-static-reference"
+    },
+    {
+      "id": "baram",
+      "file": "sb_baram.glb",
+      "triangles": 1824,
+      "dimensionsM": [
+        0.727,
+        1.735,
+        1.165
+      ],
+      "status": "runtime-fallback-static-reference"
+    },
+    {
+      "id": "haesol",
+      "file": "sb_haesol.glb",
+      "triangles": 1752,
+      "dimensionsM": [
+        0.606,
+        1.735,
+        0.408
+      ],
+      "status": "runtime-fallback-static-reference"
+    },
+    {
+      "id": "yeoul",
+      "file": "sb_yeoul.glb",
+      "triangles": 1752,
+      "dimensionsM": [
+        0.606,
+        1.735,
+        0.428
+      ],
+      "status": "runtime-fallback-static-reference"
+    },
+    {
+      "id": "morae",
+      "file": "sb_morae.glb",
+      "triangles": 1760,
+      "dimensionsM": [
+        0.298,
+        0.518,
+        0.748
+      ],
+      "status": "runtime-fallback-static-reference"
+    },
+    {
+      "id": "gureum",
+      "file": "sb_gureum.glb",
+      "triangles": 1536,
+      "dimensionsM": [
+        0.216,
+        0.446,
+        0.561
+      ],
+      "status": "runtime-fallback-static-reference"
+    }
+  ]
+}

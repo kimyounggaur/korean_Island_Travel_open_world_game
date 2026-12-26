@@ -65,6 +65,7 @@ export class Rollbook {
     this.dialog.addEventListener('keydown', (e) => e.stopPropagation());
     this.sections.forEach((section, i) => {
       const b = el('button', 'rb-toc-item');
+      b.dataset.sectionId = section.id;
       b.type = 'button';
       b.append(el('span', 'rb-toc-index', String(i + 1).padStart(2, '0')), el('span', '', section.title));
       b.addEventListener('click', () => this.select(i));

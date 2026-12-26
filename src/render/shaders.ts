@@ -113,7 +113,8 @@ void main(){
     float caus=smoothstep(1.02,1.5,cz);
     lit+=lk*smoothstep(0.,.5,-ab)*(1.-smoothstep(5.,9.,-ab))*caus*uSunCol*.30;
   }
-  float haze=.17*smoothstep(38.,uFogN,fd);
+  // Deep optional fog can have a near distance below 38 m. Keep edge0 < edge1.
+  float haze=.17*smoothstep(min(38.,uFogN*.85),uFogN,fd);
   lit=mix(tmap(lit),uFogC,mix(haze,1.,smoothstep(uFogN,uFogF,fd)));
   gl_FragColor=vec4(outc(lit),1.);
 }`;
@@ -213,8 +214,8 @@ void main(){vD=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(positi
 
 export const SKY_FRAG = `
 precision highp float;
-uniform vec3 uSkyH,uSkyZ,uSun,uSunCol,uMoon;
-uniform float uMoonI,uLight,uTime,uCalm,uWater,uRidge;
+uniform vec3 uSkyH,uSkyZ,uSun,uSunCol,uMoon,uFogC;
+uniform float uMoonI,uLight,uTime,uCalm,uWater,uRidge,uFogSky,uFogHorizon;
 varying vec3 vD;
 ${NOISE}
 ${OUTF}
@@ -253,15 +254,17 @@ void main(){
   c=mix(c,pearl,density*.94);
   // 원경의 겹섬은 수평선에서 시작한다. 방위각 대신 방향 벡터로 이음새를 없앤다.
   // 진짜 먼 섬 띠(horizon-band)가 있는 권역에서는 uRidge가 0이라 이 가짜 무늬를 그리지 않는다.
-  if(uRidge>.5 && e<.12){
+  if(uRidge>.5 && e<.12 && uFogHorizon>0.){
     vec2 ring=normalize(d.xz);
     float ridge=nz(ring*4.2)+.32*nz(ring*13.)+.08*nz(ring*57.);
     float outer=.097*(ridge-.59);
     float inner=.073*(nz(ring*7.+3.)+.37*nz(ring*17.)-.73);
     vec3 ink=mix(uSkyZ,vec3(.12,.25,.32)*uLight,.55);
-    float air=(.48+.52*smoothstep(0.,.012,e))*(1.-smoothstep(12.,93.,cameraPosition.y-uWater));
+    float air=(.48+.52*smoothstep(0.,.012,e))*(1.-smoothstep(12.,93.,cameraPosition.y-uWater))*uFogHorizon;
     c=mix(c,ink,.37*air*(1.-smoothstep(outer-.003,outer+.003,e)));
     c=mix(c,ink,.52*air*(1.-smoothstep(inner-.002,inner+.002,e)));
   }
+  // Sea fog blends into the horizon without an extra full-screen pass.
+  c=mix(c,uFogC,uFogSky*(1.-.8*smoothstep(0.,.72,e)));
   gl_FragColor=vec4(outc(c),1.);
 }`;

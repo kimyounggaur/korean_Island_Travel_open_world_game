@@ -11,7 +11,8 @@ import { getNeighbor } from '../data/neighbors';
 import { NeighborCard } from './neighbor-card';
 import { esc } from './html';
 import { fmtLevel } from './tide-card';
-import { JOURNAL_T, JOURNAL_NEIGHBOR_T, JOURNAL_TABS_T as TABS, UNDERSEA_PAIR_T as UT, SEAWAY_T } from './texts';
+import { JOURNAL_T, JOURNAL_NEIGHBOR_T, JOURNAL_TABS_T as TABS, UNDERSEA_PAIR_T as UT, SEAWAY_T, FOG_T } from './texts';
+import type { CourseId } from '../seaway/courses';
 import { noteIds, noteTargets, villageStampId, type NoteId, type HintId, type RouteProfile } from '../journal/record-box';
 import './journal-tabs.css';
 
@@ -38,7 +39,7 @@ interface JournalLoop {
 
 export interface JournalSeaway {
   enabled: boolean;
-  done(): readonly ('bar' | 'compass' | 'ink')[];
+  done(): readonly CourseId[];
   clear(): void;
   open(): void;
 }
@@ -414,7 +415,8 @@ export class JournalUi {
     const memory=this.journal.villageMemory;
     const showPeople=this.loop?.asks || (this.loop?.chain && memory.chain.state!=='hidden') ||
       (this.loop?.tunes && memory.tunes.heard.length);
-    const content: Pages = {diary:this.diaryHtml(),found:this.foundHtml(),photos:this.photosHtml(),boat:this.boat?.render(this.body),
+    const fogSkill = this.hasFogCompletion() ? '<section class="boat-page"><h3 tabindex="-1" id="jFogSkill">'+esc(FOG_T.skill)+'</h3><p>'+esc(SEAWAY_T.done.fog)+'</p></section>' : '';
+    const content: Pages = {diary:this.diaryHtml(),found:this.foundHtml(),photos:this.photosHtml(),boat:this.boat ? this.boat.render(this.body)+fogSkill : fogSkill || undefined,
       people:showPeople?this.loop?.peopleHtml?.():undefined,
       notebook:this.loop?.book?this.loop.notebookHtml?.():undefined};
     this.tabs = TABS.order.map(([id]) => id).filter(id => !!content[id]);
@@ -489,7 +491,7 @@ export class JournalUi {
       : `<p>${JT.stampsEmpty}</p>`;
     if (rows) h += `<h3>${TABS.visited}</h3><ul class="journal-visits">${rows}</ul>`;
     if (this.seaway?.enabled) {
-      const complete = [...new Set(this.seaway.done())].filter(id => id === 'bar' || id === 'compass' || id === 'ink');
+      const complete = [...new Set(this.seaway.done())].filter(id => id === 'bar' || id === 'compass' || id === 'ink' || id === 'fog');
       if (complete.length) {
         h += `<h3>${esc(SEAWAY_T.doneH)}</h3><ul class="journal-visits">${complete.map(id =>
           `<li data-seaway-done="${id}"><strong>${esc(SEAWAY_T[id].title)}</strong>${esc(SEAWAY_T.done[id])}</li>`).join('')}</ul>`;
@@ -499,11 +501,16 @@ export class JournalUi {
     return h;
   }
 
+  private hasFogCompletion(): boolean {
+    return !!this.seaway?.enabled && this.seaway.done().includes('fog');
+  }
+
   private diaryHtml(): string {
     const cards=this.journal.soijakMemory.cards;
-    if (!cards.length) return '';
+    const diaryFog=this.hasFogCompletion() ? '<h3 tabindex="-1">'+esc(FOG_T.title)+'</h3><p>'+esc(SEAWAY_T.done.fog)+'</p>' : '';
+    if (!cards.length) return diaryFog;
     const copy=TABS.diary;
-    return `<h3 tabindex="-1">${esc(copy.title)}</h3><div class="journal-diary">${[...cards].reverse().map(card=>{
+    return diaryFog + `<h3 tabindex="-1">${esc(copy.title)}</h3><div class="journal-diary">${[...cards].reverse().map(card=>{
       const faces=[card.cover,card.cover==='A'?'B':'A'] as const;
       return `<article data-diary-card="${esc(card.id)}"><div class="journal-diary-faces">${faces.map((key,index)=>{
         const label=index?copy.reverse:copy.cover;

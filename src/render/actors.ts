@@ -1,3 +1,4 @@
+import type { SeatedPose } from '../seungbong/seat';
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { BoatFormPose, MovingModel, WalkerAnimation, type ModelId } from './model-library';
@@ -65,6 +66,7 @@ export class Actors {
   private readonly formEuler = new THREE.Euler();
   private readonly formRotation = new THREE.Quaternion();
   private walker?: WalkerAnimation;
+  private seatPose:SeatedPose|null=null;
   private photoMode = false;
   private wantPerson = false;
   /** 흔들림 줄이기: 켜면 배와 부표가 출렁이지 않는다(높이만 물을 따라간다) */
@@ -189,10 +191,11 @@ export class Actors {
 
   animate(cam: THREE.Vector3, dt: number, time: number, depth: number): void {
     for (const m of this.models) m.update(cam, time, this.calm);
-    this.walker?.update(dt, this.person.position, this.person.visible, depth, this.calm);
+    this.walker?.update(dt, this.person.position, this.person.visible, depth, this.calm,this.seatPose);
   }
 
   /** 아직 모델이 없으면 빈 이름을 돌려준다. */
+  get hasSeatedRig():boolean{return !!this.walker?.supportsSeating;}
   get personClip(): string { return this.walker?.clip ?? ''; }
 
   poseForPhoto(): void {
@@ -237,7 +240,13 @@ export class Actors {
   }
 
   /** 사람을 놓는다. 걷는 방향 angle(라디안). 돌려준 값이 사람의 발 높이. */
-  placePerson(x: number, z: number, angle: number, level: number, groundY: number): number {
+  placePerson(x: number, z: number, angle: number, level: number, groundY: number,seat?:SeatedPose|null): number {
+    this.seatPose=this.hasSeatedRig?seat??null:null;
+    if(this.seatPose){
+      const p=this.seatPose;this.person.position.set(p.pelvis.x,p.pelvis.y,p.pelvis.z);
+      this.person.rotation.set(p.tilt,p.yaw,0,'YXZ');return p.cameraY;
+    }
+    this.person.rotation.x=0;this.person.rotation.z=0;
     const y = Math.max(groundY, level - 0.3);
     this.person.position.set(x, y, z);
     if (!Number.isNaN(angle)) this.person.rotation.y = angle;
