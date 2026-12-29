@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { LightSpec } from '../world/harbor-plan';
+import { isPostTarget, SRGB_TO_LINEAR_GLSL } from './gfx/post-chain';
 
 /**
  * 등대 불빛(항구 상세 설계서 6-5).
@@ -106,6 +107,8 @@ const FRAG = /* glsl */ `
   precision highp float;
   varying float vLevel;
   uniform vec3 uColor;
+  uniform float uPostLinear;
+  ${SRGB_TO_LINEAR_GLSL}
   void main(){
     vec2 q = gl_PointCoord * 2. - 1.;
     float r = length(q);
@@ -114,7 +117,11 @@ const FRAG = /* glsl */ `
     float core = pow(1. - r, 3.);
     float halo = pow(1. - r, 1.6) * .55;
     vec3 col = uColor * (halo + core * .9) + vec3(.55) * core * .6;
-    gl_FragColor = vec4(col * vLevel, 1.);
+    vec3 lit = col * vLevel;
+    // The old screen/photo shader emitted display RGB. Only new post targets
+    // need linear RGB before their final explicit sRGB encoding.
+    if(uPostLinear>0.5) lit=gfxLinear(lit);
+    gl_FragColor = vec4(lit, 1.);
   }
 `;
 
@@ -171,6 +178,7 @@ export class HarborLamp {
       fragmentShader: FRAG,
       uniforms: {
         uColor: { value: new THREE.Vector3(...color) },
+        uPostLinear: { value: 0 },
         uPull: { value: LAMP.pull },
         uDia: { value: LAMP.diameter },
         uScaleFrom: { value: LAMP.scaleFrom },
@@ -183,6 +191,7 @@ export class HarborLamp {
     });
     this.points = new THREE.Points(geo, mat);
     this.points.name = 'harbor-lamp';
+    this.points.onBeforeRender=(renderer)=>{mat.uniforms.uPostLinear.value=Number(isPostTarget(renderer.getRenderTarget()));};
     this.points.frustumCulled = false;
     this.points.visible = false;
     this.points.renderOrder = 5;

@@ -1,7 +1,21 @@
 import * as THREE from 'three';
+import { gfxFlags, gfxQuery, type GfxFlags, type GfxTier } from './gfx/gfx-flags';
+import { autoTier, gfxStorageKey, savedQuality, profiles, type GfxPreference, type GfxScale } from './gfx/quality';
+import { Governor } from './gfx/governor';
+import { PostChain, makePhotoOutput, type PostLook } from './gfx/post-chain';
+import { waveGrid, type WaveInput } from './gfx/waves';
+import { DetailTextures } from './gfx/detail-tex';
+import { FoamField, type FoamBoat } from './gfx/foam-field';
+import { Spray, type SprayInput } from './gfx/spray';
+import { SkyLight } from './gfx/sky-light';
+import { FrameBudget } from './gfx/frame-budget';
+import { FarShadow } from './gfx/far-shadow';
+import { SeaMirror } from './gfx/sea-mirror';
+import { TerrainTiles } from './gfx/terrain-tiles';
+import { FrameInfoMeter } from './gfx/frame-info';
 import { coastalGrid } from './coastal-grid';
 import { shoreMaterial } from './shore-light';
-import { SKY_FRAG, SKY_VERT, TERRAIN_FRAG, TERRAIN_VERT, WATER_FRAG, WATER_VERT } from './shaders';
+import { gfxShaderSources, SKY_FRAG, SKY_VERT, TERRAIN_FRAG, TERRAIN_VERT, WATER_FRAG, WATER_VERT } from './shaders';
 import type { Heightfield } from '../world/heightfield';
 import type { PierPlan, TreeSpec } from '../world/props-plan';
 import { IslandProps } from './island-props';
@@ -10,6 +24,7 @@ import type { Scenery } from '../world/coastal-plan';
 import { hasMeokCoast, MeokBirds, planMeokRelief } from './meok-coast';
 import { HorizonBand } from './horizon-band';
 import type { HorizonData } from '../world/horizon-data';
+import { SET_T } from '../ui/texts';
 import { resolveSeaFogRange, seaFogSky, type FogRange, type SeaFogSample } from '../fog/weather';
 
 const TAU = Math.PI * 2;
@@ -54,6 +69,10 @@ function makeUniforms() {
     uMoon: { value: new THREE.Vector3(0, 1, 0) },
     uMoonI: { value: 0 },
     uLin: { value: 0 },
+    uHdr:{value:0},uSea:{value:0},uRip:{value:null as THREE.Texture|null},uLand:{value:null as THREE.Texture|null},uRockK:{value:1},
+    uFoam:{value:null as THREE.Texture|null},uFoamCenter:{value:new THREE.Vector2()},
+    uMirror:{value:null as THREE.Texture|null},uMirrorMat:{value:new THREE.Matrix4()},uMirrorK:{value:.045},
+
     // CSS viewport coordinates are converted to drawing-buffer pixels by setUnderseaLens.
     uLens: { value: new THREE.Vector3(0, 0, 0) },
     uLensOn: { value: 0 },
@@ -76,6 +95,39 @@ export class SeaScene {
   readonly camera = new THREE.PerspectiveCamera(55, 1, 0.3, 3000);
   readonly U = makeUniforms();
   private terrain: THREE.Mesh | null = null;
+  private tiles: TerrainTiles | null = null;
+  private useTiles = false;
+  readonly flags: GfxFlags;
+  private readonly query: ReturnType<typeof gfxQuery>;
+  private readonly touch:boolean;
+  private readonly initialTier:GfxTier;
+  private readonly governor:Governor;
+  private readonly baseDpr:number;
+  private scale:GfxScale=1;
+  tier:GfxTier='mid';
+  private preference:GfxPreference='auto';
+  private hf:Heightfield|null=null;
+  private detail:DetailTextures|null=null;
+  post:PostChain|null=null;
+  foam:FoamField|null=null;
+  spray:Spray|null=null;
+  skyLight:SkyLight|null=null;
+  farShadow:FarShadow|null=null;
+  mirror:SeaMirror|null=null;
+  private readonly frameBudget=new FrameBudget();
+  private hour=12;
+  private look:PostLook|undefined;
+  private suppressLook=false;
+  private boat:THREE.Object3D|undefined;
+  private boatPoint:FoamBoat|null=null;
+  private failures=new Set<string>();
+  private lastFailureDetail:string|undefined;
+  private profileApplied=false;
+  private lastTask='none';
+  private waveEnabled=false;
+  private lensCircle:{x:number;y:number;diameter:number}|null=null;
+  private lensAmount=0;
+
   private water: THREE.Mesh | null = null;
   private heightTex: THREE.DataTexture | null = null;
   private props: IslandProps | null = null;
@@ -89,6 +141,7 @@ export class SeaScene {
   private readonly waterMat: THREE.ShaderMaterial;
   private rt: THREE.WebGLRenderTarget | null = null;
   private contextLost = false;
+  private readonly frameInfo = new FrameInfoMeter();
   private readonly onContextLost = (e: Event): void => {
     e.preventDefault();
     this.contextLost = true;
@@ -96,14 +149,30 @@ export class SeaScene {
   private readonly onContextRestored = (): void => {
     this.contextLost = false;
     if (this.heightTex) this.heightTex.needsUpdate = true;
+    this.detail?.restore();
+    if(this.profileApplied){this.clearGfxResources();this.failures.clear();
+      if(this.flags.quality&&!this.query.fixed){this.governor.tier=this.governor.tier==='high'?'mid':'low';this.governor.scale=.85;this.tier=this.governor.tier;this.scale=this.governor.scale;}
+      this.applyProfile();this.rememberQuality();}
     this.resize();
   };
   /** 그림자 영역의 가운데. null이면 카메라 자리 */
   private shadowFocus: THREE.Vector3 | null = null;
   size = 2000;
 
-  constructor(canvas: HTMLCanvasElement, pixelRatio = Math.min(devicePixelRatio || 1, 2)) {
+  constructor(canvas: HTMLCanvasElement, pixelRatio = Math.min(devicePixelRatio || 1, 2), flags=gfxFlags({},''), query=gfxQuery(''), preference:GfxPreference='auto') {
+    this.flags=flags;this.query=query;this.baseDpr=pixelRatio;this.touch=typeof matchMedia!=='undefined'&&matchMedia('(pointer: coarse)').matches;
+    this.preference=preference;this.look=query.look;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.info.autoReset = false;
+    const hdr=this.renderer.extensions.has('EXT_color_buffer_float')||this.renderer.extensions.has('EXT_color_buffer_half_float');
+    const nav=typeof navigator==='undefined'?undefined:navigator as Navigator&{deviceMemory?:number};
+    this.initialTier=flags.quality?autoTier(this.touch,nav?.deviceMemory,nav?.hardwareConcurrency,hdr,this.renderer.capabilities.maxSamples):'mid';
+    let learned:ReturnType<typeof savedQuality>=null;
+    if(flags.quality&&preference==='auto'&&!query.tier){try{learned=savedQuality(localStorage.getItem(gfxStorageKey));}catch{/* private mode */}}
+    const start=learned?.tier==='high'&&this.touch?'mid':learned?.tier;
+    this.tier=query.tier??(flags.quality&&preference!=='auto'?preference:start??this.initialTier);
+    this.scale=query.fixed?1:(learned?.scale??1);
+    this.governor=new Governor(this.tier,this.touch?'mid':'high',query.tier??preference,this.scale,query.fixed);
     this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored);
     this.renderer.setPixelRatio(pixelRatio);
@@ -125,11 +194,14 @@ export class SeaScene {
     this.sky.renderOrder = -1;
     this.scene.add(this.sky);
     this.camera.position.set(140, 110, -460);
+    this.useTiles=flags.tiles;
+    if(Object.values(flags).some(Boolean))this.applyProfile();
   }
 
   /** 물 깊이 텍스처와 같은 원본 해안선을 그린다. */
   setHeightfield(hf: Heightfield): void {
     this.disposeWorld();
+    this.hf=hf;
     this.U.uLensOn.value = 0;
     const L = hf.size;
     this.size = L;
@@ -140,6 +212,7 @@ export class SeaScene {
     const g = coastalGrid(hf);
     this.terrain = new THREE.Mesh(g, this.terrainMat);
     this.scene.add(this.terrain);
+    if(this.useTiles)this.setTiles(true);
 
     const half = new Uint16Array(hf.n * hf.n);
     for (let i = 0; i < half.length; i++) half[i] = THREE.DataUtils.toHalfFloat(hf.data[i]);
@@ -164,6 +237,117 @@ export class SeaScene {
     this.U.uFogF.value = fog.far = L * 0.56;
     this.U.uFogSky.value = 0;
     this.U.uFogHorizon.value = 1;
+    if(this.profileApplied)this.applyProfile();
+  }
+
+  get wavesActive(){return this.waveEnabled;}
+  get foamActive(){return !!this.foam;}
+  get sprayActive(){return !!this.spray;}
+  get qualityNote(){return SET_T.gfxCurrent(SET_T.gfxTier[this.tier],Math.round(this.scale*100));}
+  get qualityEnabled(){return this.flags.quality;}
+  gfxState(){return {tier:this.tier,scale:this.scale,flags:{...this.flags},actual:{waves:this.wavesActive,foam:this.foamActive,spray:this.sprayActive,post:!!this.post,ibl:!!this.skyLight,shadow2:!!this.farShadow,mirror:!!this.mirror},task:this.lastTask,failures:[...this.failures],detail:import.meta.env.DEV?this.lastFailureDetail:undefined,draw:this.drawSize(),iblUpdates:this.skyLight?.updates??0,shadowUpdates:this.farShadow?.updates??0,mirrorUpdates:this.mirror?.updates??0,mirrorCost:this.mirror?.cost,mirrorNames:this.mirror?.selectedNames,postPasses:this.post?.last};}
+  setBoat(boat:THREE.Object3D){this.boat=boat;}
+  setLook(look:PostLook|undefined){this.look=look;}
+  setInkLook(active:boolean){this.suppressLook=active;}
+  setPreference(pref:GfxPreference){
+    this.preference=pref;
+    if(!this.flags.quality||this.query.tier)return;
+    if(this.governor.setPreference(pref,this.initialTier)){this.syncQuality();}
+  }
+  observeFrame(raw:number,visible:boolean){
+    if(this.flags.quality&&this.governor.add(raw,visible&&!this.contextLost)){this.syncQuality();this.rememberQuality();}
+  }
+  private syncQuality(){
+    const changed=this.tier!==this.governor.tier;this.tier=this.governor.tier;this.scale=this.governor.scale;
+    if(changed)this.applyProfile();else this.resize();
+  }
+  private rememberQuality(){
+    if(!this.flags.quality||this.preference!=='auto'||this.query.tier||this.query.fixed)return;
+    try{localStorage.setItem(gfxStorageKey,JSON.stringify({tier:this.tier,scale:this.scale}));}catch{/* private mode */}
+  }
+  drawSize(){return this.post?{width:this.post.target.width,height:this.post.target.height}:{width:this.renderer.domElement.width,height:this.renderer.domElement.height};}
+  waveInput(time:number,water:number,heightAt:(x:number,z:number)=>number):WaveInput{
+    return {time,water,heightAt,sea:this.U.uSea.value,calm:!!this.U.uCalm.value,cameraX:this.camera.position.x,cameraZ:this.camera.position.z};
+  }
+  advanceWaterEffects(time:number,dt:number,boat:FoamBoat|null,input:SprayInput|null){
+    this.boatPoint=boat;
+    this.foam?.stamps.update(time,dt,boat);
+    if(input)this.spray?.update(input);else this.spray?.clear();
+  }
+  private clearGfxResources(){
+    this.detail?.dispose();this.detail=null;this.U.uRip.value=this.U.uLand.value=null;
+    this.foam?.dispose();this.foam=null;this.U.uFoam.value=null;
+    if(this.spray){this.spray.points.removeFromParent();this.spray.dispose();this.spray=null;}
+    this.post?.dispose();this.post=null;
+    this.skyLight?.dispose();this.skyLight=null;
+    this.farShadow?.dispose();this.farShadow=null;this.mirror?.dispose();this.mirror=null;this.U.uMirror.value=null;
+  }
+  private applyProfile(){
+    this.profileApplied=true;
+    const f=this.flags, high=this.tier==='high', rich=this.tier!=='low', p=profiles[this.tier];
+    if(!rich&&this.post){this.post.dispose();this.post=null;}
+    if(rich&&f.post&&!this.failures.has('post')&&(!this.post||this.post.quality!==this.tier)){
+      this.post?.dispose();this.post=null;
+      try{this.post=new PostChain(this.renderer,this.tier as 'mid'|'high');}catch{this.failures.add('post');}
+    }
+    const detail=rich&&(f.ripples||f.rock||f.foam);
+    if(detail){this.detail??=new DetailTextures(this.renderer.capabilities.getMaxAnisotropy());this.detail.setTier(this.tier);this.U.uRip.value=this.detail.rip;this.U.uLand.value=this.detail.land;}
+    else if(this.detail){this.detail.dispose();this.detail=null;this.U.uRip.value=this.U.uLand.value=null;}
+    if(f.foam&&p.foam){if(!this.foam||this.foam.resolution!==p.foam){this.foam?.dispose();this.foam=new FoamField(p.foam as 512|1024);}
+      this.U.uFoam.value=this.foam.texture;this.U.uFoamCenter.value=this.foam.center;}
+    else{this.foam?.dispose();this.foam=null;this.U.uFoam.value=null;}
+    if(f.spray&&p.spray){
+      if(!this.spray||this.spray.particles.capacity!==p.spray){if(this.spray){this.spray.points.removeFromParent();this.spray.dispose();}
+        const gl=this.renderer.getContext();const max=gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1];
+        this.spray=new Spray(p.spray as 128|384,this.U,max);this.scene.add(this.spray.points);}
+    }else if(this.spray){this.spray.points.removeFromParent();this.spray.dispose();this.spray=null;}
+    if(f.ibl&&rich)this.skyLight??=new SkyLight(this.renderer,this.scene,this.U,this.hemi);
+    else{this.skyLight?.dispose();this.skyLight=null;}
+    if(f.shadow2&&rich&&this.hf)this.farShadow??=new FarShadow(this.renderer,this.hf);
+    else{this.farShadow?.dispose();this.farShadow=null;}
+    if(!high||!f.mirror||!this.hf){this.mirror?.dispose();this.mirror=null;this.U.uMirror.value=null;}
+    const shadowSize=f.shadow2?p.nearShadow:1024;
+    if(this.sunL.shadow.mapSize.x!==shadowSize){this.sunL.shadow.mapSize.set(shadowSize,shadowSize);this.sunL.shadow.map?.dispose();this.sunL.shadow.map=null;this.sunL.shadow.needsUpdate=true;}
+    if(this.water&&(this.waveEnabled!==f.waves||f.waves)){
+      this.water.geometry.dispose();
+      if(f.waves)this.water.geometry=waveGrid(this.tier,this.size);
+      else{const g=new THREE.PlaneGeometry(this.size*1.7,this.size*1.7,1,1);g.rotateX(-Math.PI/2);this.water.geometry=g;this.water.position.x=this.water.position.z=0;}
+      this.water.frustumCulled=!f.waves;
+    }
+    if(f.waves&&!this.waveEnabled)this.U.uSea.value=1;
+    else if(!f.waves)this.U.uSea.value=0;
+    this.waveEnabled=f.waves;
+    this.setTiles(f.tiles);
+    this.updateShaders();
+    if(high&&f.mirror&&this.hf&&!this.mirror){
+      this.mirror=new SeaMirror(this.renderer,this.scene,this.hf,this.terrainMat,this.U);
+      Object.assign(this.waterMat.uniforms,this.mirror.uniforms);
+    }
+    this.resize();
+  }
+  private updateShaders(){
+    const f=this.flags,rich=this.tier!=='low',high=this.tier==='high';
+    const src=gfxShaderSources({waves:f.waves,sss:f.sss,ripples:rich&&f.ripples,skyrefl:rich&&f.skyrefl,foam:!!this.foam,rock:rich&&f.rock,rockHigh:high,mirror:high&&f.mirror,hdr:!!this.post});
+    const update=(m:THREE.ShaderMaterial,v:string,frag:string,water:boolean)=>{
+      const n=shoreMaterial(this.U,v,frag,water,{farShadow:this.farShadow?.uniforms});
+      m.vertexShader=n.vertexShader;m.fragmentShader=n.fragmentShader;
+      // Keep renderer-owned light uniform wrappers: unchanged program signatures may reuse cached lighting.
+      Object.assign(m.uniforms,this.U,this.farShadow?.uniforms);
+      if(!this.farShadow)for(const name of ['uFarMap','uFarMat','uFarK'])delete m.uniforms[name];
+      m.needsUpdate=true;n.dispose();
+    };
+    update(this.terrainMat,src.terrainVert,src.terrainFrag,false);
+    update(this.waterMat,src.waterVert,src.waterFrag,true);
+    if(this.mirror)Object.assign(this.waterMat.uniforms,this.mirror.uniforms);
+    const sky=this.sky.material as THREE.ShaderMaterial;sky.vertexShader=src.skyVert;sky.fragmentShader=src.skyFrag;sky.needsUpdate=true;
+  }
+
+  setTiles(on:boolean):void{
+    this.useTiles=on;
+    if(!this.terrain)return;
+    if(on&&!this.tiles){this.tiles=new TerrainTiles(this.terrain.geometry,this.size,this.terrainMat);this.scene.add(this.tiles.group);}
+    this.terrain.visible=!on;
+    if(this.tiles)this.tiles.group.visible=on;
   }
 
   /**
@@ -204,6 +388,7 @@ export class SeaScene {
 
   /** Convert a CSS screen-space circle (top-left origin) into drawing-buffer pixels. */
   setUnderseaLens(circle: { x: number; y: number; diameter: number } | null, amount = 1): void {
+    this.lensCircle=circle;this.lensAmount=amount;
     if (!circle || !Number.isFinite(amount) || amount <= 0 || circle.diameter <= 0) {
       this.U.uLensOn.value = 0;
       return;
@@ -213,8 +398,9 @@ export class SeaScene {
       this.U.uLensOn.value = 0;
       return;
     }
-    const sx = this.renderer.domElement.width / rect.width;
-    const sy = this.renderer.domElement.height / rect.height;
+    const size=this.drawSize();
+    const sx = size.width / rect.width;
+    const sy = size.height / rect.height;
     this.U.uLens.value.set(
       (circle.x - rect.left) * sx,
       (rect.bottom - circle.y) * sy,
@@ -239,6 +425,7 @@ export class SeaScene {
   /** 하루 중 시각(0~24시)과 달 밝기(0~1)로 해·달·하늘 색을 맞춘다. 0단계 시안과 같은 식. */
   setTimeOfDay(hour: number, moonI: number): void {
     const hr = ((hour % 24) + 24) % 24;
+    this.hour=hr;
     const phi = ((hr - 6) / 12) * Math.PI;
     const se = Math.sin((TAU * (hr - 6)) / 24);
     const el = (se * 62 * Math.PI) / 180;
@@ -274,7 +461,8 @@ export class SeaScene {
     this.sunL.target.position.copy(focus);
     this.sunL.intensity = useSun ? 2.2 * day + 0.2 : 0.25 * moonI + 0.05;
     this.sunL.color.setRGB(sc[0], sc[1], sc[2], THREE.SRGBColorSpace);
-    this.hemi.intensity = 0.45 + 1.33 * day;
+    const baseHemi=0.45+1.33*day;
+    if(this.skyLight)this.skyLight.apply(baseHemi);else this.hemi.intensity=baseHemi;
   }
 
   /** Compose the existing island mist and practice sea fog once per frame. */
@@ -297,7 +485,13 @@ export class SeaScene {
   resize(): void {
     const w = innerWidth;
     const h = innerHeight;
+    this.renderer.setPixelRatio(this.baseDpr*(this.post?1:this.scale));
     this.renderer.setSize(w, h, false);
+    if(this.post){const dw=Math.max(1,Math.round(this.renderer.domElement.width*this.scale)),dh=Math.max(1,Math.round(this.renderer.domElement.height*this.scale));
+      try{this.post.setSize(dw,dh);}catch{this.post.dispose();this.post=null;this.failures.add('post');this.renderer.setPixelRatio(this.baseDpr*this.scale);this.renderer.setSize(w,h,false);this.updateShaders();}}
+    const draw=this.drawSize();this.mirror?.resize(draw.width,draw.height,this.touch);
+    if(this.lensCircle)this.setUnderseaLens(this.lensCircle,this.lensAmount);
+
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
@@ -306,16 +500,41 @@ export class SeaScene {
     this.U.uTime.value += dt;
     // 불투명한 전체 해도가 열려 있을 때만 화면 밖 WebGL 그리기를 생략한다. 바다 시간은 유지한다.
     if (!draw || this.contextLost) return;
+    this.frameInfo.begin(this.renderer.info);
+    if(this.useTiles)this.tiles?.cull(this.camera);
     this.sky.position.copy(this.camera.position);
     this.horizon?.follow(this.camera.position);
     this.props?.updatePierEffects(this.camera.position);
     this.meokBirds?.update(this.U.uTime.value,this.U.uWater.value,this.camera.position);
-    this.renderer.render(this.scene, this.camera);
+    if(this.wavesActive&&this.water){this.water.position.x=this.camera.position.x;this.water.position.z=this.camera.position.z;}
+    const now=performance.now(), focus=this.shadowFocus??this.camera.position;
+    const sun=this.sunDir, fog=this.U.uFogSky.value;
+    const iblSize=this.tier==='high'?128:64;
+    this.farShadow?.setSun(sun);
+    const plan=this.frameBudget.choose({ibl:this.skyLight?.needsUpdate(this.hour,fog,now,iblSize),shadow:this.U.uShadow.value>0&&this.farShadow?.needsUpdate(sun,focus),mirror:!!this.mirror&&!this.mirror.failed});
+    this.lastTask=plan.task;
+    if(plan.task==='ibl'){this.skyLight?.update(this.hour,fog,now,iblSize);if(this.skyLight?.failed)this.failures.add('ibl');}
+    else if(plan.task==='shadow'){this.farShadow?.update(sun,focus);if(this.farShadow?.failed)this.failures.add('shadow2');}
+    else if(plan.task==='mirror'){this.mirror?.update(this.camera,this.U.uWater.value,this.boat);if(this.mirror?.failed)this.failures.add('mirror');}
+    if(this.foam&&!plan.skipFoam){const b=this.boatPoint??this.boat?.position??this.camera.position;this.foam.render(this.renderer,this.U.uTime.value,b.x,b.z);}
+    if(this.post){
+      const r=this.renderer,post=this.post, former=r.getRenderTarget(),lin=this.U.uLin.value,hdr=this.U.uHdr.value;
+      try{
+        this.U.uLin.value=1;this.U.uHdr.value=Number(post.hdr);r.setRenderTarget(post.target);r.render(this.scene,this.camera);
+        post.finish(this.postOptions(this.camera,plan.skipBloom));
+      }catch(error){
+        this.failures.add('post');if(import.meta.env.DEV)this.lastFailureDetail=String(error);post.dispose();this.post=null;this.U.uLin.value=lin;this.U.uHdr.value=hdr;r.setRenderTarget(former);this.updateShaders();this.resize();r.render(this.scene,this.camera);
+      }finally{this.U.uLin.value=lin;this.U.uHdr.value=hdr;r.setRenderTarget(former);}
+    }else this.renderer.render(this.scene, this.camera);
+    this.frameInfo.end(this.renderer.info);
+  }
+
+  private postOptions(camera:THREE.Camera,reuse=false){
+    return {look:this.suppressLook?0 as const:this.look,grade:this.flags.grade,rays:this.flags.rays,high:this.tier==='high',sun:this.sunDir,camera,daylight:this.U.uShadow.value,dusk:Math.max(0,Math.min(1,(this.U.uSkyH.value.x-this.U.uSkyH.value.z-.015)/.24)),time:this.U.uTime.value,calm:!!this.U.uCalm.value,reuse};
   }
 
   info(): { calls: number; triangles: number } {
-    const i = this.renderer.info.render;
-    return { calls: i.calls, triangles: i.triangles };
+    return this.frameInfo.read();
   }
 
   /**
@@ -340,27 +559,47 @@ export class SeaScene {
     }
     const sp = this.sky.position.clone();
     const formerTarget = this.renderer.getRenderTarget();
+    const face=this.renderer.getActiveCubeFace(),mip=this.renderer.getActiveMipmapLevel();
+    const viewport=this.renderer.getViewport(new THREE.Vector4()),scissor=this.renderer.getScissor(new THREE.Vector4()),scissorTest=this.renderer.getScissorTest();
     const formerLin = this.U.uLin.value;
     const formerLens = this.U.uLens.value.clone();
     const formerLensOn = this.U.uLensOn.value;
+    const formerHdr=this.U.uHdr.value;
+    const waterPosition=this.water?.position.clone();
+    let photoPost:PostChain|null=null;let output:THREE.WebGLRenderTarget|null=null;
     let px: Uint8Array;
     try {
+      if(this.useTiles)this.tiles?.cull(cam);
+      if(this.wavesActive&&this.water){this.water.position.x=cam.position.x;this.water.position.z=cam.position.z;}
       this.sky.position.copy(cam.position);
       this.horizon?.follow(cam.position);
       this.U.uLin.value = 1;
       // Photo target pixels are independent of the current viewport and its device scale.
       this.U.uLensOn.value = undersea ? 1 : 0;
       if (undersea) this.U.uLens.value.set(w*.5, h*.5, Math.hypot(w,h));
-      this.renderer.setRenderTarget(this.rt);
-      this.renderer.clear();
-      this.renderer.render(this.scene, cam);
-      px = new Uint8Array(w * h * 4);
-      this.renderer.readRenderTargetPixels(this.rt, 0, 0, w, h, px);
+      px = new Uint8Array(w*h*4);
+      const drawPhoto=()=>{
+        if(this.post&&this.flags.grade&&this.tier!=='low'){
+          photoPost=new PostChain(this.renderer,this.tier);
+          photoPost.setSize(w,h);output=makePhotoOutput(w,h);
+          this.U.uHdr.value=Number(photoPost.hdr);this.renderer.setRenderTarget(photoPost.target);this.renderer.render(this.scene,cam);
+          photoPost.finish({...this.postOptions(cam),photo:true,output});
+          this.renderer.readRenderTargetPixels(output,0,0,w,h,px);
+        }else{
+          this.U.uHdr.value=0;this.renderer.setRenderTarget(this.rt);this.renderer.clear();this.renderer.render(this.scene,cam);
+          this.renderer.readRenderTargetPixels(this.rt!,0,0,w,h,px);
+        }
+      };
+      if(this.mirror&&cam instanceof THREE.PerspectiveCamera)this.mirror.withPhoto(cam,this.U.uWater.value,w,h,this.touch,drawPhoto,this.boat);else drawPhoto();
     } finally {
-      this.renderer.setRenderTarget(formerTarget);
-      this.U.uLin.value = formerLin;
+      this.renderer.setRenderTarget(formerTarget,face,mip);
+      this.renderer.setViewport(viewport);this.renderer.setScissor(scissor);this.renderer.setScissorTest(scissorTest);
+      this.U.uLin.value = formerLin;this.U.uHdr.value=formerHdr;
+      if(waterPosition)this.water?.position.copy(waterPosition);
+      (photoPost as PostChain|null)?.dispose();(output as THREE.WebGLRenderTarget|null)?.dispose();
       this.U.uLens.value.copy(formerLens);
       this.U.uLensOn.value = formerLensOn;
+      if(this.useTiles)this.tiles?.cull(this.camera);
       this.sky.position.copy(sp);
       this.horizon?.follow(this.camera.position);
     }
@@ -394,6 +633,8 @@ export class SeaScene {
     this.U.uMeokCoast.value=0;
     this.U.uMeokCave.value.set(0,0,0,0);
     this.setHorizon(null);
+    this.tiles?.dispose();this.tiles=null;
+    this.farShadow?.dispose();this.farShadow=null;this.mirror?.dispose();this.mirror=null;this.hf=null;this.foam?.stamps.clear();this.spray?.clear();
     if (this.terrain) {
       this.scene.remove(this.terrain);
       this.terrain.geometry.dispose();
@@ -411,6 +652,7 @@ export class SeaScene {
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored);
     this.disposeWorld();
+    this.clearGfxResources();
     this.terrainMat.dispose();
     this.waterMat.dispose();
     this.sky.geometry.dispose();

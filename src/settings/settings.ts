@@ -1,9 +1,11 @@
+import type { GfxPreference } from '../render/gfx/quality';
 /**
  * 설정(시간 압축, 소리, 흔들림 줄이기, 성능 보기, 글자 크게, 작은 해도 보기, 레버 조종, 화면이 몸 따라 돌기, 달리기 켜고 끄기)과 기기 안 저장.
  * 저장은 이 기기의 localStorage에만 한다(AGENT_RULES 11: 개인정보 수집 없음). 쓸 수 없는 환경(사생활 보호 모드 등)에서도 놀이는 그대로 되고, 그 판만 기억한다.
  */
 
 export interface Settings {
+  gfx: GfxPreference;
   /** 시간 압축: 실제 1초가 바다의 몇 초인가(30·60·120) */
   comp: number;
   sound: boolean;
@@ -27,7 +29,7 @@ export interface Settings {
 
 export const COMP_CHOICES: readonly number[] = [30, 60, 120];
 export const SETTINGS_KEY = 'iiv-settings-v1';
-export const DEFAULT_SETTINGS: Readonly<Settings> = { comp: 60, sound: true, calm: false, perf: false, bigText: false, miniMap: true, lever: false, camFollow: true, runToggle: false, seamarkEnabled: false, mooringEnabled: false, fogEnabled: true };
+export const DEFAULT_SETTINGS: Readonly<Settings> = { gfx: 'auto', comp: 60, sound: true, calm: false, perf: false, bigText: false, miniMap: true, lever: false, camFollow: true, runToggle: false, seamarkEnabled: false, mooringEnabled: false, fogEnabled: true };
 
 /** 저장소 중 쓰는 부분만(시험에서 바꿔 끼운다) */
 export interface KeyValueStore {
@@ -47,6 +49,7 @@ export function parseSettings(raw: string | null | undefined): Settings {
   }
   if (!o || typeof o !== 'object' || Array.isArray(o)) return out;
   const r = o as Record<string, unknown>;
+  if (r.gfx==='auto'||r.gfx==='low'||r.gfx==='mid'||r.gfx==='high') out.gfx=r.gfx;
   if (typeof r.comp === 'number' && COMP_CHOICES.includes(r.comp)) out.comp = r.comp;
   if (typeof r.sound === 'boolean') out.sound = r.sound;
   if (typeof r.calm === 'boolean') out.calm = r.calm;
@@ -63,7 +66,7 @@ export function parseSettings(raw: string | null | undefined): Settings {
 }
 
 export const serializeSettings = (s: Settings): string =>
-  JSON.stringify({ comp: s.comp, sound: s.sound, calm: s.calm, perf: s.perf, bigText: s.bigText, miniMap: s.miniMap, lever: s.lever, camFollow: s.camFollow, runToggle: s.runToggle, seamarkEnabled: s.seamarkEnabled, mooringEnabled: s.mooringEnabled, fogEnabled: s.fogEnabled });
+  JSON.stringify({ gfx: s.gfx, comp: s.comp, sound: s.sound, calm: s.calm, perf: s.perf, bigText: s.bigText, miniMap: s.miniMap, lever: s.lever, camFollow: s.camFollow, runToggle: s.runToggle, seamarkEnabled: s.seamarkEnabled, mooringEnabled: s.mooringEnabled, fogEnabled: s.fogEnabled });
 
 /** 기기 저장소를 안전하게 얻는다(접근만 해도 예외가 나는 환경이 있다). 못 얻으면 null */
 export function deviceStore(win: Pick<Window, 'localStorage'> | undefined = typeof window === 'undefined' ? undefined : window): KeyValueStore | null {

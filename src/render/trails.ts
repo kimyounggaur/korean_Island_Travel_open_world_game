@@ -3,6 +3,7 @@ import { surfaceHeight } from './coastal-grid';
 import { WALK } from '../play/walk';
 import { NOISE } from './shaders';
 import type { BoatVisualState } from './actors';
+import { waveUniformGLSL } from './gfx/waves';
 
 type Point = { x: number; z: number };
 type Height = (x: number, z: number) => number;
@@ -12,7 +13,7 @@ type Crest = Point & { dx: number; dz: number; strength: number; born: number; w
 // 수면의 흔적은 물을 그린 뒤, 땅에 남는 흔적은 물을 그리기 전에 그린다.
 // 모든 발자국·물보라는 작은 사각형에 그린다. 물방울만 카메라를 향한다.
 const SHADOW = 0, PRINT = 1, RIPPLE = 2, DROP = 3, WAKE = 4, HULL = 5;
-const VERT = `
+export const VERT = `
 attribute vec4 mark;
 varying vec4 v;
 varying vec2 world;
@@ -23,7 +24,7 @@ void main(){
   if(mark.w==${DROP}.0) p.xy += mark.xy*vec2(.022,.036);
   gl_Position=projectionMatrix*p;
 }`;
-const FRAG = `
+export const FRAG = `
 uniform float lightLevel;
 uniform float flow;
 varying vec4 v;
@@ -67,6 +68,13 @@ void main() {
   gl_FragColor=vec4(color,strength);
   #include <colorspace_fragment>
 }`;
+
+export const TRAIL_WAVE_VERT = waveUniformGLSL + VERT.replace(
+  '  vec4 p=modelViewMatrix*vec4(position,1.);',`  vec3 shifted=position;
+  if(mark.w>=1.5) shifted+=waveOffsetAt(position.xz);
+  vec4 p=modelViewMatrix*vec4(shifted,1.);`);
+export type TrailWaveUniforms = Record<'uH'|'uL'|'uN'|'uWater'|'uTime'|'uCalm'|'uSea',THREE.IUniform>;
+export type TrailEffects = {foam?:boolean;spray?:boolean};
 
 // 위치와 효과 값을 미리 할당해 흔적 수가 늘어도 그리기 횟수는 일정하다.
 class Strip {
@@ -133,6 +141,7 @@ const clamp = (x: number) => Math.min(1, Math.max(0, x));
 export class Trails {
   readonly group = new THREE.Group();
   private readonly material: THREE.ShaderMaterial;
+  private waveUniforms:TrailWaveUniforms|null=null;
   private readonly sand: Strip;
   private readonly spray: Strip;
   private readonly wake: Strip;
@@ -163,6 +172,18 @@ export class Trails {
     this.group.add(this.sand.mesh, this.spray.mesh, this.wake.mesh);
   }
 
+  /** Shared with the visible water surface. Restore the original shader when disabled. */
+  setWaveUniforms(uniforms:TrailWaveUniforms|null){
+    if(this.waveUniforms===uniforms)return;
+    this.waveUniforms=uniforms;
+    for(const key of ['uH','uL','uN','uWater','uTime','uCalm','uSea'] as const){
+      if(uniforms)this.material.uniforms[key]=uniforms[key];
+      else delete this.material.uniforms[key];
+    }
+    this.material.vertexShader=uniforms?TRAIL_WAVE_VERT:VERT;
+    this.material.needsUpdate=true;
+  }
+
   setGroundGrid(size: number, meshN = 256) {
     this.size = size;
     this.grid = size / (meshN - 1);
@@ -181,7 +202,7 @@ export class Trails {
     this.wake.finish(true);
   }
 
-  update(dt: number, time: number, tide: number, calm: boolean, boat: Point & { h: number }, person: Point, walking: boolean, heightAt: Height, visual?: BoatVisualState, structuralSupport = false) {
+  update(dt: number, time: number, tide: number, calm: boolean, boat: Point & { h: number }, person: Point, walking: boolean, heightAt: Height, visual?: BoatVisualState, structuralSupport = false, effects?:TrailEffects) {
     this.sample = heightAt;
     this.material.uniforms.flow.value = time * (calm ? .25 : 1);
     const p = walking ? person : boat;
@@ -255,13 +276,14 @@ export class Trails {
     if (tide > heightAt(boat.x, boat.z)) {
       const mix = clamp(visual?.mix ?? 0);
       this.spray.quad(HULL, boat.x, tide + .005, boat.z, boat.h, 1.68 * (1 - .3 * mix), 3.86, .46 * (1 - .55 * mix));
-      if (!walking && !calm && visual && !visual.lowEffects) this.drawFoilSpray(time, tide, boat, visual);
+      if (!walking && !calm && visual && !visual.lowEffects && !effects?.spray) this.drawFoilSpray(time, tide, boat, visual);
     }
     this.drawSteps(time, tide, calm);
     this.drawWake(time, tide, calm);
     this.sand.finish();
     this.spray.finish();
     this.wake.finish(true);
+    if(effects?.foam)this.wake.mesh.visible=false;
   }
 
   private pushCrest(crest: Crest) {

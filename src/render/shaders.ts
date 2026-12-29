@@ -1,4 +1,5 @@
 import { MEOK_COAST_GLSL, MEOK_RELIEF_GLSL } from './meok-coast';
+import { WAVE_GLSL, waveUniformGLSL } from './gfx/waves';
 /**
  * 월드 좌표를 공유하는 갯벌·수면과 원경 하늘. 외부 텍스처 없이 같은 지형과 물때를 따른다.
  * uLin은 사진용 sRGB 렌더 타깃에서만 1이다. 화면과 같은 색을 얻기 위해 그때만 선형화한다.
@@ -268,3 +269,189 @@ void main(){
   c=mix(c,uFogC,uFogSky*(1.-.8*smoothstep(0.,.72,e)));
   gl_FragColor=vec4(outc(c),1.);
 }`;
+
+/** Only requested variants are generated. The exported legacy strings above are unchanged. */
+export interface GfxShaderOptions{
+  waves?:boolean;sss?:boolean;ripples?:boolean;skyrefl?:boolean;foam?:boolean;
+  rock?:boolean;rockHigh?:boolean;mirror?:boolean;hdr?:boolean;
+}
+const HDR_GLSL=`
+#ifdef GFX_HDR
+uniform float uHdr;
+// Preserve display-calibrated tone curve and add only the real highlight excess.
+vec3 hdrx(vec3 c){return uHdr*max(c-vec3(1.),vec3(0.));}
+#endif
+`;
+const RIPPLE_GLSL=`
+uniform sampler2D uRip;
+vec3 ripLayer(vec2 p,mat2 r,float scale,vec2 drift,float t){
+  vec3 q=texture2D(uRip,r*p/scale+drift*t).rgb;
+  return vec3((q.rg*2.-1.)*r,q.b);
+}
+`;
+/** Same four sky noise bands and parameters as SKY_FRAG; no moon, stars or island silhouette. */
+export const SKY_REFLECTION_GLSL=`
+uniform float uFogSky;
+vec3 skyRefl(vec3 d,float soft){
+  float e=max(0.,d.y);
+  float day=smoothstep(.35,.61,uLight);
+  vec3 c=mix(uSkyH,uSkyZ,pow(e,.37)*smoothstep(0.,.045,e));
+  float s=clamp(dot(d,uSun),0.,1.);
+  float dusk=smoothstep(.015,.255,uSkyH.r-uSkyH.b);
+  float halo=pow(s,9.)*day;
+  c+=uSunCol*halo*.18;
+  c+=vec3(.34,.14,.012)*halo*dusk;
+  vec2 q=d.xz*1.48/(e+.137)+vec2(.016,.006)*uTime*(1.-.75*uCalm);
+  mat2 rot=mat2(1.6,1.2,-1.2,1.6);
+  float tops=nz(q-d.xz*.29);
+  float cloud=.54*nz(q);
+  q=rot*q; cloud+=.26*nz(q);
+  q=rot*q; cloud+=.14*nz(q)+.06*nz(rot*q);
+  float density=smoothstep(.498,.605,cloud)*smoothstep(.008,.075,e);
+  float edge=smoothstep(.38,.74,tops*.77+cloud*.36-.12);
+  vec3 pearl=mix(uSkyH*.74+uSkyZ*.18,uSkyH*.62+uSunCol*vec3(.674,.591,.55),edge);
+  pearl+=vec3(.3,.12,.023)*halo*dusk;
+  return mix(c,pearl,density*.94*soft);
+}
+`;
+const MIRROR_GLSL=`
+uniform sampler2D uMirror;
+uniform mat4 uMirrorMat;
+uniform float uMirrorK;
+vec3 mirrorSRGB(vec3 c){
+  return mix(c*12.92,1.055*pow(max(c,vec3(0.)),vec3(1./2.4))-.055,step(vec3(.0031308),c));
+}
+`;
+
+/** The source strings are built from the original shader using its named hook points. */
+export function gfxShaderSources(o:GfxShaderOptions={}){
+  let waterVert=WATER_VERT,waterFrag=WATER_FRAG,terrainFrag=TERRAIN_FRAG,skyFrag=SKY_FRAG;
+  if(o.waves){
+    waterVert=waterVert.replace('varying vec3 vW;',`varying vec3 vW;
+varying float vAmp;
+varying vec2 vWaveBase;
+${waveUniformGLSL}`)
+      .replace('  vW=w.xyz;',`  vWaveBase=w.xz;vAmp=waveAmpAt(w.xz);
+  w.xyz+=waveOffsetAt(w.xz);
+  vW=w.xyz;`);
+    waterFrag=waterFrag.replace('varying vec3 vW;',`varying vec3 vW;
+varying float vAmp;
+varying vec2 vWaveBase;
+uniform float uSea;
+${WAVE_GLSL}`);
+  }
+  if(o.ripples){
+    waterFrag=waterFrag.replace('void main(){',RIPPLE_GLSL+'\nvoid main(){')
+      .replace(`  float a=nz(p*vec2(.29,.81)+vec2(-.13,.52)*t+swell)-.5;
+  float b=nz(p*vec2(.88,1.92)+vec2(.28,-.72)*t-a)-.5;
+  float wave=sin(10.*p.y+2.4*t+4.*a+swell*7.);
+  float fine=1.-smoothstep(.05,.42,px);
+  float ripples=b*nearWave+wave*.19*fine;`,`  mat2 basis=mat2(.89,.456,-.456,.89);
+  vec3 l0=ripLayer(p,mat2(1.,0.,0.,1.),17.,vec2(.011,.034),t);
+  vec3 l1=ripLayer(p,mat2(.80,.60,-.60,.80),5.3,vec2(-.018,.061),t);
+  vec3 l2=ripLayer(p,mat2(.48,-.88,.88,.48),1.9,vec2(.027,-.090),t);
+  vec2 slope=(.5*l0.xy+.3*l1.xy+.2*l2.xy)*basis*.32*(1.-smoothstep(140.,620.,fd));
+  float a=l0.z-.5;
+  float fine=1.-smoothstep(.05,.42,px);
+  float ripples=.5*l0.z+.3*l1.z+.2*l2.z-.5;`)
+      .replace(`  vec3 N=normalize(vec3(.14*swell+.17*a*farWave+.17*ripples+.09*longWave,1.,
+                        .17*swell-.19*a*farWave-.31*ripples-.06*longWave));`,`  vec3 N=normalize(vec3(.14*swell-slope.x+.09*longWave,1.,.17*swell-slope.y-.06*longWave));`);
+  }
+  if(o.waves){
+    // Replace the legacy broad-wave normal as geometric waves take over, rather
+    // than adding their large-scale slopes twice. Zero amplitude stays legacy.
+    waterFrag=waterFrag.replace('  vec3 N=normalize(vec3(',`  float legacySlope=1.-clamp(vAmp,0.,1.);
+  vec3 N=normalize(vec3(`)
+      .replace('.14*swell','.14*swell*legacySlope').replace('.17*swell','.17*swell*legacySlope')
+      .replace('+.09*longWave','+.09*longWave*legacySlope').replace('-.06*longWave','-.06*longWave*legacySlope')
+      .replace('  vec3 V=normalize(cameraPosition-vW);',`  vec2 gSlope=seaSlopeG(vWaveBase,t,vAmp,px);
+  N=normalize(N-vec3(gSlope.x,0.,gSlope.y));
+  vec3 V=normalize(cameraPosition-vW);`);
+  }
+  if(o.skyrefl||o.mirror){
+    waterFrag=waterFrag.replace('void main(){',SKY_REFLECTION_GLSL+(o.mirror?MIRROR_GLSL:'')+'\nvoid main(){');
+    const reflection=`  vec3 Rs=reflect(-V,normalize(mix(N,vec3(0.,1.,0.),.55)));
+  vec3 reflection=mix(skyRefl(Rs,.7*(1.-smoothstep(1.5,9.,px))),uFogC,uFogSky);
+`+(o.mirror?`  if(uMirrorK>0.){
+    vec4 mc=uMirrorMat*vec4(vW.x,uWater,vW.z,1.);
+    if(mc.w>0.){
+      vec2 mu=mc.xy/mc.w+N.xz*.045/(1.+fd*.03);
+      if(all(greaterThanEqual(mu,vec2(0.)))&&all(lessThanEqual(mu,vec2(1.)))){
+        vec4 m=texture2D(uMirror,mu);
+        reflection=mix(reflection,mirrorSRGB(m.rgb),uMirrorK*m.a*(1.-smoothstep(260.,420.,fd)));
+      }
+    }
+  }
+`:'')+`  col=mix(col,reflection,.085+fr*.49);`;
+    waterFrag=waterFrag.replace('  col=mix(col,mix(uSkyH,uSkyZ,clamp(R.y,0.,1.)),.085+fr*.49);',reflection);
+  }
+  if(o.waves&&(o.sss||o.foam)){
+    waterFrag=waterFrag.replace('  col+=glint*(gleam*(.19+.81*fr)+spark*.71);',`  col+=glint*(gleam*(.19+.81*fr)+spark*.71);
+  float crestN=clamp((vW.y-uWater)/(.265*max(vAmp,.05))*.5+.5,0.,1.);
+`+(o.sss?`#define GFX_SSS
+#ifdef GFX_SSS
+  float thru=pow(clamp(dot(V,-uSun)*.5+.5,0.,1.),4.)*smoothstep(.02,.35,uSun.y+.12);
+  col+=vec3(.04,.30,.25)*uSunCol*crestN*crestN*thru*vAmp*1.6;
+#endif
+`:''));
+  }
+  if(o.foam){
+    // The dependency resolver enables ripple data, even when waves or SSS are absent.
+    waterFrag=waterFrag.replace('void main(){',`${o.ripples?'':'uniform sampler2D uRip;'}
+uniform sampler2D uFoam;
+uniform vec2 uFoamCenter;
+void main(){`).replace(`    col=mix(col,vec3(.97,.99,.93)*uLight,foam);
+  }
+  float al=`,`  }
+  vec2 fu=(vW.xz-uFoamCenter)/96.+.5;
+  float wk=0.;
+  if(all(greaterThanEqual(fu,vec2(0.)))&&all(lessThanEqual(fu,vec2(1.))))wk=texture2D(uFoam,fu).r;
+  float fLace=texture2D(uRip,vW.xz/3.1+vec2(.02,-.015)*t).a;
+  float wakeFoam=smoothstep(.18,.62,wk*(.55+.9*fLace));
+  float crestFoam=${o.waves?'smoothstep(.70,.98,crestN)*smoothstep(1.3,2.2,uSea)*fLace':'0.'};
+  foam=max(foam,max(.9*wakeFoam,.7*crestFoam));
+  col=mix(col,vec3(.97,.99,.93)*uLight,foam);
+  float al=`);
+  }
+  if(o.rock){
+    terrainFrag=terrainFrag.replace('void main(){',`uniform sampler2D uLand;
+uniform float uRockK;
+void main(){`).replace('  vec3 lit=c*(uAmb+uSunCol*max(dot(N,uSun),0.));',`
+  vec2 bump=texture2D(uLand,vW.xz/9.).rg*2.-1.;
+`+(o.rockHigh?`  bump=.6*bump+.6*(texture2D(uLand,vW.xz/41.+.37).rg*2.-1.);
+  if(cliff>.05){
+    vec3 w=abs(N);w*=w;
+    float strata=mix(texture2D(uLand,vW.zy/7.).b,texture2D(uLand,vW.xy/7.).b,w.z/(w.x+w.z+1e-4));
+    c*=1.-.28*strata*cliff;
+  }
+`:'')+`  float rk=mix(mix(.10,.22,smoothstep(2.8,6.,hill)),.45,cliff);
+  if(mk>.001)rk*=.4;
+  bump*=rk*uRockK*(1.-smoothstep(90.,420.,fd));
+  N=normalize(N+vec3(bump.x,0.,bump.y));
+  vec3 lit=c*(uAmb+uSunCol*max(dot(N,uSun),0.));`);
+  }
+  if(o.hdr){
+    const hdr=(s:string)=>'#define GFX_HDR\n'+s.replace(OUTF,OUTF+'\n'+HDR_GLSL);
+    terrainFrag=hdr(terrainFrag).replace(`  lit=mix(tmap(lit),uFogC,mix(haze,1.,smoothstep(uFogN,uFogF,fd)));
+  gl_FragColor=vec4(outc(lit),1.);`,`#ifdef GFX_HDR
+  vec3 rawLit=lit;
+  float fogk=mix(haze,1.,smoothstep(uFogN,uFogF,fd));
+  lit=mix(tmap(lit),uFogC,fogk);
+  gl_FragColor=vec4(outc(lit)+hdrx(rawLit)*(1.-fogk),1.);
+#else
+  lit=mix(tmap(lit),uFogC,mix(haze,1.,smoothstep(uFogN,uFogF,fd)));
+  gl_FragColor=vec4(outc(lit),1.);
+#endif`);
+    waterFrag=hdr(waterFrag).replace('  gl_FragColor=vec4(outc(tmap(col)),mix(al,1.,fg));',`#ifdef GFX_HDR
+  gl_FragColor=vec4(outc(tmap(col))+hdrx(col),mix(al,1.,fg));
+#else
+  gl_FragColor=vec4(outc(tmap(col)),mix(al,1.,fg));
+#endif`);
+    skyFrag=hdr(skyFrag).replace('  gl_FragColor=vec4(outc(c),1.);',`#ifdef GFX_HDR
+  gl_FragColor=vec4(outc(c)+hdrx(c),1.);
+#else
+  gl_FragColor=vec4(outc(c),1.);
+#endif`);
+  }
+  return {waterVert,waterFrag,terrainVert:TERRAIN_VERT,terrainFrag,skyVert:SKY_VERT,skyFrag};
+}

@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import type { SeaUniforms } from './sea-scene';
+import { FAR_SHADOW_GLSL, type FarShadowUniforms } from './gfx/far-shadow';
+
+export interface ShoreMaterialOptions { farShadow?: FarShadowUniforms }
 
 // 지형과 물도 같은 방향광의 그림자를 받는다. 사진의 감마 변환 전에 그림자를 적용한다.
-export function shoreMaterial(sea:SeaUniforms, vertex:string, fragment:string, water=false) {
+export function shoreMaterial(sea:SeaUniforms, vertex:string, fragment:string, water=false, options:ShoreMaterialOptions={}) {
   const vertexShader = `
     #include <shadowmap_pars_vertex>
     ${vertex.replace('vW=w.xyz;', `
@@ -29,9 +32,12 @@ export function shoreMaterial(sea:SeaUniforms, vertex:string, fragment:string, w
       return 1.;
     }
   `;
-  const fragmentShader = shadow + fragment.replace('vec3 outc(vec3 c){','vec3 outc(vec3 c){ c *= shade();');
+  const fragmentShader = options.farShadow
+    ? shadow + FAR_SHADOW_GLSL + fragment.replace('vec3 outc(vec3 c){',
+      `vec3 outc(vec3 c){ c *= min(shade(),farLit(vW,${water?'.22':'.30'}));`)
+    : shadow + fragment.replace('vec3 outc(vec3 c){','vec3 outc(vec3 c){ c *= shade();');
   return new THREE.ShaderMaterial({
     vertexShader, fragmentShader, transparent:water, depthWrite:!water,
-    lights:true, uniforms:{ ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...sea },
+    lights:true, uniforms:{ ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...sea, ...options.farShadow },
   });
 }

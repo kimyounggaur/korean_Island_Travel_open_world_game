@@ -4,6 +4,7 @@ import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { BoatFormPose, MovingModel, WalkerAnimation, type ModelId } from './model-library';
 import { DRAFT } from '../play/boat';
 import { BoatMooringCleats } from './boat-cleats';
+import type { WavePose, WaveSample } from './gfx/waves';
 
 /**
  * 놀이에 쓰는 물건 모양: 배, 서 있는 사람, 관측 표시(부표·말뚝).
@@ -208,25 +209,31 @@ export class Actors {
   }
 
   /** 부표를 물 높이에 맞춰 흔들리게 한다 */
-  floatMarkers(level: number, simT: number): void {
+  floatMarkers(level: number, simT: number, waveAt?: (x:number,z:number) => WaveSample): void {
     let i = 0;
     for (const v of this.markers.values()) {
       if (v.kind === 'buoy') {
-        v.g.position.y = level + (this.calm ? 0 : Math.sin(simT * 1.1 + i) * 0.05);
-        v.g.rotation.z = this.calm ? 0 : Math.sin(simT * 0.8 + i) * 0.03;
+        const wave=waveAt?.(v.x,v.z);
+        v.g.position.y = level + (wave ? wave.h : this.calm ? 0 : Math.sin(simT * 1.1 + i) * 0.05);
+        v.g.rotation.x = !this.calm && wave ? -.8*Math.atan(wave.sz) : 0;
+        v.g.rotation.z = this.calm ? 0 : wave ? .8*Math.atan(wave.sx) : Math.sin(simT * 0.8 + i) * 0.03;
       }
       i++;
     }
   }
 
   /** 배를 놓는다. 높이는 물 위(또는 바닥에 얹힌 높이) + 출렁임. 돌려준 값이 배의 높이. */
-  placeBoat(x: number, z: number, heading: number, level: number, groundY: number, simT: number, visual?: BoatVisualState): number {
-    const bob = this.calm ? 0 : Math.sin(simT * 1.3) * 0.06;
+  placeBoat(x: number, z: number, heading: number, level: number, groundY: number, simT: number, visual?: BoatVisualState, wave?: WavePose): number {
+    const bob = wave ? wave.h : this.calm ? 0 : Math.sin(simT * 1.3) * 0.06;
     const mix = THREE.MathUtils.clamp(visual?.mix ?? 0, 0, 1);
     const y = Math.max(level, groundY + DRAFT * 0.6) + bob + .35 * mix;
     this.boat.position.set(x, y, z);
     // 모델의 뱃머리는 −z. 진행 방향 (sin h, cos h)로 향하게 h + π만큼 돌린다
-    this.boat.rotation.set(this.calm ? 0 : Math.sin(simT * 0.9) * 0.02, heading + Math.PI, this.calm ? 0 : Math.sin(simT * 1.1) * 0.025);
+    this.boat.rotation.set(this.calm || wave ? 0 : Math.sin(simT * 0.9) * 0.02, heading + Math.PI, this.calm || wave ? 0 : Math.sin(simT * 1.1) * 0.025);
+    if (!this.calm && wave) {
+      this.formEuler.set(wave.pitch, 0, wave.roll, 'YXZ');
+      this.boat.quaternion.multiply(this.formRotation.setFromEuler(this.formEuler));
+    }
     if (!this.calm && mix > 0 && visual) {
       const speed = THREE.MathUtils.clamp(visual.v / 16.8, 0, 1);
       // 선수는 로컬 -Z, 우현은 +X: 속력이 붙으면 들리고 조타 방향으로 기운다.

@@ -38,12 +38,35 @@ const SIMPLE_SHAPE: Partial<Record<PropId, string>> = {
   pier_sign:'pier_sign', pier_lamp:'pier_lamp', pier_tide_post:'pier_tide_post', pier_ramp:'pier_ramp',
 };
 
+/** Bounds used by both the main and shadow cameras. Union transformed boxes
+ * rather than multiplying a sphere radius by the longest matrix column:
+ * planar ramps may be sheared, for which that shortcut underestimates size. */
+export function refreshBatchBounds(mesh:THREE.InstancedMesh):boolean {
+  if(!mesh.count)return false;
+  const geometry=mesh.geometry;
+  if(!geometry.boundingBox)geometry.computeBoundingBox();
+  const source=geometry.boundingBox;
+  if(!source||source.isEmpty())return false;
+  const bounds=new THREE.Box3(),box=new THREE.Box3(),m=new THREE.Matrix4();
+  for(let i=0;i<mesh.count;i++){
+    mesh.getMatrixAt(i,m);
+    bounds.union(box.copy(source).applyMatrix4(m));
+  }
+  if(![...bounds.min.toArray(),...bounds.max.toArray()].every(Number.isFinite))return false;
+  const sphere=mesh.boundingSphere??new THREE.Sphere();
+  bounds.getBoundingSphere(sphere);
+  // Give GPU float32 transforms and the clip boundary a small outward margin.
+  sphere.radius+=Math.max(.01,sphere.radius*1e-6);
+  mesh.boundingSphere=sphere;
+  return true;
+}
+
 class Batch {
   private readonly meshes: THREE.InstancedMesh[];
   private readonly entries;
   private readonly sizes=[0,0,0];
   private readonly limits;
-  constructor(id:PropId, model:THREE.Object3D, items:Placement[], parent:THREE.Group) {
+  constructor(id:PropId, model:THREE.Object3D, items:Placement[], parent:THREE.Group,private cull=false) {
     this.limits=limits[id];
     this.meshes=levels(model).map((l,i)=>{
       const m=l as THREE.Mesh;
@@ -80,10 +103,16 @@ class Batch {
     this.meshes.forEach((m,i)=>{
       m.count=this.sizes[i];
       m.visible=m.count>0;
+      m.frustumCulled=this.cull&&refreshBatchBounds(m);
       if(!m.visible) return;
       m.instanceMatrix.needsUpdate=true;
       if(m.instanceColor) m.instanceColor.needsUpdate=true;
     });
+  }
+  setFrustumCulling(on:boolean){
+    if(on===this.cull)return;
+    this.cull=on;
+    for(const m of this.meshes)m.frustumCulled=on&&refreshBatchBounds(m);
   }
   dispose(){ for (const m of this.meshes) m.dispose(); }
 }
@@ -95,7 +124,7 @@ export class CoastalBatches {
   private readonly last=new THREE.Vector3(Infinity,Infinity,Infinity);
   private readonly disabled=new Set<PropId>();
 
-  constructor(plan:Scenery, models:ModelSet, fallback:THREE.Group) {
+  constructor(plan:Scenery, models:ModelSet, fallback:THREE.Group,cull=false) {
     const replace=(name:string)=>{
       const old=fallback.getObjectByName(name);
       if(old) old.visible=false;
@@ -110,7 +139,7 @@ export class CoastalBatches {
       if(!models.pier_deck && (id==='mooring_bollard' || id==='rope_rail')) continue;
       const entries = plan[id].filter(p=>!twistedRamp(p));
       if(!entries.length) continue;
-      this.batches.push(new Batch(id,model.scene,entries,this.group));
+      this.batches.push(new Batch(id,model.scene,entries,this.group,cull));
       // 항구 모델은 자기 단순 도형만 감춘다. 모델 파일이 오지 않았으면 단순 도형이 그대로 보인다.
       const simple=SIMPLE_SHAPE[id];
       if(simple) replace(simple);
@@ -125,6 +154,8 @@ export class CoastalBatches {
       if([...this.disabled].some(id=>o.name.startsWith(id+'-')))o.visible=false;
     });
   }
+  /** Opt-in only: use current bounds without changing LODs, transforms, counts or visibility. */
+  setFrustumCulling(on:boolean){this.batches.forEach(b=>b.setFrustumCulling(on));}
   /** Art replacements must stay hidden even when the camera refreshes LODs. */
   disable(id:PropId){
     this.disabled.add(id);

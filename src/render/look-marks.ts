@@ -1,4 +1,5 @@
 import { BufferGeometry, Float32BufferAttribute, Mesh, MeshBasicMaterial, Points, Scene, ShaderMaterial } from 'three';
+import { isPostTarget, SRGB_TO_LINEAR_GLSL } from './gfx/post-chain';
 type P={x:number;y:number;z:number};
 type Mark={at:P;read:boolean;soft:boolean};
 const vert=`
@@ -8,16 +9,18 @@ void main(){vRead=read;vSoft=soft;gl_Position=projectionMatrix*modelViewMatrix*v
 `;
 const frag=`
 varying float vRead; varying float vSoft;
-uniform float night;
+uniform float night,uPostLinear;
+${SRGB_TO_LINEAR_GLSL}
 void main(){float r=length(gl_PointCoord-.5);
 float a=vRead>0.5?1.0-smoothstep(.27,.39,r):smoothstep(.28,.33,r)*(1.0-smoothstep(.41,.47,r));
 if(a<.01)discard;
-gl_FragColor=vec4(.98,.90,.71,a*(vSoft>0.5?.38:.93)*(1.0-night*.42));}
+vec3 col=vec3(.98,.90,.71);if(uPostLinear>0.5)col=gfxLinear(col);
+gl_FragColor=vec4(col,a*(vSoft>0.5?.38:.93)*(1.0-night*.42));}
 `;
 /** One point draw instead of separate geometries/materials per marker. */
 export class LookMarks {
   private readonly geo=new BufferGeometry();
-  private readonly mat=new ShaderMaterial({vertexShader:vert,fragmentShader:frag,uniforms:{night:{value:0}},transparent:true,depthTest:false,depthWrite:false});
+  private readonly mat=new ShaderMaterial({vertexShader:vert,fragmentShader:frag,uniforms:{night:{value:0},uPostLinear:{value:0}},transparent:true,depthTest:false,depthWrite:false});
   private readonly points=new Points(this.geo,this.mat);
   private readonly feet?:Mesh;
   private readonly positions=new Float32Array(6*3);
@@ -28,6 +31,7 @@ export class LookMarks {
     this.geo.setAttribute('read',new Float32BufferAttribute(this.reads,1));
     this.geo.setAttribute('soft',new Float32BufferAttribute(this.soft,1));
     this.geo.setDrawRange(0,0);this.points.frustumCulled=false;this.points.renderOrder=8;this.points.name='village-look-marks';
+    this.points.onBeforeRender=(renderer)=>{this.mat.uniforms.uPostLinear.value=Number(isPostTarget(renderer.getRenderTarget()));};
     scene.add(this.points);
     if(foot){
       const v:number[]=[];

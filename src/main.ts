@@ -106,6 +106,8 @@ import { SailingSight } from './ui/sailing-sight';
 import { SAILING_T } from './ui/texts';
 import { SettingsStore, deviceStore, effectiveCalm, watchReducedMotion } from './settings/settings';
 import { FORM_T, HELM_T, HUD_T, INC_T, SET_T, SYS_T, PIER_T, NEIGHBOR_UNAVAILABLE_T, PORT_T } from './ui/texts';
+import { gfxFlags, gfxQuery, isTier } from './render/gfx/gfx-flags';
+import { sampleSeaWave, boatWavePose } from './render/gfx/waves';
 import { FpsMeter } from './ui/perf-meter';
 import { Rollbook } from './ui/rollbook';
 import { UnifiedSearch } from './ui/search';
@@ -389,12 +391,13 @@ search.onSelect = (item) => {
   if (item.kind === 'rollbook' && item.section) rollbook.openChapter($('stRollbook'), item.section, item.id);
 };
 const canvas = $<HTMLCanvasElement>('view');
-const sea = new SeaScene(canvas);
+const sea = new SeaScene(canvas, undefined, gfxFlags(import.meta.env,location.search), gfxQuery(location.search,import.meta.env.DEV), settings.value.gfx);
 const card = new TideCard(model, { crest: terrainName === 'deokjeok' ? null : -2.0 });
 const labels = new IslandLabels($('labels'));
 const toaster = new Toaster($('toast'));
 const stamps = new StampBook();
 const actors = new Actors();
+sea.setBoat(actors.boat);
 const trails = new Trails(sea.U.uLight);
 /** 지나온 길(구상 08, M-2): 15 m마다 점 하나, 400개까지. 3D 물결·발자국(trails)과는 따로이고 기기에 저장하지 않는다 */
 const track = new Track();
@@ -677,6 +680,9 @@ function syncSettings(): void {
   $('tgRun').setAttribute('aria-checked', String(v.runToggle));
   $('tgPerf').setAttribute('aria-checked', String(showPerf));
   $('perf').classList.toggle('on', showPerf);
+  $('gfxChoice').hidden=!sea.qualityEnabled;
+  document.querySelectorAll<HTMLButtonElement>('#segGfx button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===v.gfx)));
+  $('gfxNote').textContent=SET_T.gfxNote(sea.qualityNote);
   $('calmNote').textContent = osReduceMotion ? SET_T.calmNoteOs : SET_T.calmNote;
   const cabin=$('soijakCabin');cabin.hidden=!canOpenSoijakCabin();
   $('saveNote').textContent = settings.saved ? SET_T.saved : SET_T.notSaved;
@@ -703,6 +709,7 @@ function applySettings(syncComp = false): void {
   armAudioGesture();
   const calm = effectiveCalm(v, osReduceMotion);
   sea.setCalm(calm);
+  sea.setPreference(v.gfx);
   actors.calm = calm;
   document.documentElement.dataset.calm = calm ? '1' : '0';
   document.documentElement.dataset.big = v.bigText ? '1' : '0';
@@ -1215,7 +1222,10 @@ async function captureUnderseaPair(mark:DepthMark,phase:'submerged'|'exposed'):P
   try{
     actors.poseForPhoto();
     const camera=underseaPairCamera(saved);
-    const blob=dataUrlToBlob(phase==='submerged'?sea.captureUndersea(camera):sea.capture(camera));
+    const oldSea=sea.U.uSea.value;
+    let blob:Blob;
+    try{sea.U.uSea.value=0;blob=dataUrlToBlob(phase==='submerged'?sea.captureUndersea(camera):sea.capture(camera));}
+    finally{sea.U.uSea.value=oldSea;}
     audio.shutter();
     const result=await commitUnderseaPhoto(jr,underseaPhotoInput(saved,phase,blob,gameClock,water,time),confirmUndersea);
     if(result.status==='added'){
@@ -1999,6 +2009,7 @@ function wireUi(): void {
   };
   $('toSpring').addEventListener('click', () => jumpSpringNeap('spring'));
   $('toNeap').addEventListener('click', () => jumpSpringNeap('neap'));
+  document.querySelectorAll<HTMLButtonElement>('#segGfx button').forEach(b=>b.addEventListener('click',()=>{const v=b.dataset.v;if(v==='auto'||isTier(v))settings.set({gfx:v});}));
   $('tgPerf').addEventListener('click', () => settings.set({ perf: !settings.value.perf }));
   settings.onChange((_s, changed) => {
     if(changed.includes('fogEnabled')&&!fogEnabled()&&seawayRun.course?.id==='fog')stopSeaway();
@@ -2235,7 +2246,10 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
   const visual: BoatVisualState | undefined = p.formEnabled
     ? { p: p.form.p, mix: p.formMix, v: b.v, steer: command.x }
     : undefined;
-  const by = actors.placeBoat(b.x, b.z, b.h, p.boatWaterY, heightAtFn(b.x, b.z), simT, visual);
+  const waveIn=sea.waveInput(sea.U.uTime.value+dt,lv,heightAtFn);
+  const wave=sea.wavesActive?sampleSeaWave(b.x,b.z,waveIn):undefined;
+  const wavePose=wave?boatWavePose(wave,b.h,actors.calm):undefined;
+  const by = actors.placeBoat(b.x, b.z, b.h, p.boatWaterY, heightAtFn(b.x, b.z), simT, visual,wavePose);
   mungap?.followBoat();
   hands?.tick();
   pierVisual?.update({ slack:hands?.slack, target: activePierTarget, mooring: p.mooring?.berth ?? null, boat: actors.boat,
@@ -2244,7 +2258,10 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
   const seatPose=seungbong?.seatedPose;
   actors.setPersonVisible(p.mode === 'walk' && !rest?.active && !bike?.mounted);
   const py = actors.placePerson(p.pl.x, p.pl.z, p.plAngle, lv, p.walkSupport.kind === 'ground' ? surfaceAt(p.pl.x, p.pl.z) : p.walkSupport.y, seatPose);
-  actors.floatMarkers(lv, simT);
+  actors.floatMarkers(lv, simT, sea.wavesActive?(x,z)=>sampleSeaWave(x,z,waveIn):undefined);
+  const waterFx=started&&p.mode==='boat'&&!held&&!p.uiLock&&!p.boat.grounded;
+  trails.setWaveUniforms(sea.wavesActive?sea.U:null);
+  sea.advanceWaterEffects(waveIn.time,dt,waterFx?b:null,waterFx&&sea.sprayActive?{time:waveIn.time,dt,x:b.x,z:b.z,y:by,heading:b.h,speed:Math.abs(b.v),slope:wave?(wave.sx*Math.sin(b.h)+wave.sz*Math.cos(b.h)):0,aboard:waterFx,calm:actors.calm,lowEffects:!!visual?.lowEffects,fast:(visual?.mix??0)>.5,drawHeight:sea.drawSize().height}:null);
   if (!started) {
     // 첫 장면은 실제 출항 위치에서 조타실과 큰풀안 해변이 함께 보이는 구도다.
     const aspect = innerWidth / innerHeight;
@@ -2257,7 +2274,7 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
     sea.setShadowFocus(null);
     return;
   }
-  trails.update(dt, simT, lv, actors.calm, b, p.pl, p.mode === 'walk', heightAtFn, visual, p.walkSupport.kind !== 'ground');
+  trails.update(dt, simT, lv, actors.calm, b, p.pl, p.mode === 'walk', heightAtFn, visual, p.walkSupport.kind !== 'ground',{foam:sea.foamActive,spray:sea.sprayActive});
   const soyaPose = boatShore?.cameraPose??soya?.cameraPose;
   if (soyaPose) {seungbong?.cancel();applySoyaCamera(soyaPose);return;}
   restoreSoyaCamera();
@@ -2270,7 +2287,8 @@ function updatePlay(dt: number, lv: number, rawDt=dt): void {
   const mix = visual?.mix ?? 0;
   const calm = effectiveCalm(settings.value, osReduceMotion);
   const cameraMix = walking || high || calm ? 0 : mix;
-  const cameraY = high || calm ? by - 0.35 * mix : by;
+  const visualY=by-(wavePose?.h??0);
+  const cameraY = high || calm ? visualY - 0.35 * mix : visualY;
   const inTelescope = Boolean(walking && soijak?.isTelescope && soijak.telescopeSpot);
   if (!photo?.isOpen && !inTelescope) setGameFov(walking ? 55 : p.formEnabled ? boatFov(mix, b.v, high, calm) : 55);
   if (inTelescope && soijak?.telescopeSpot) {
@@ -2448,12 +2466,14 @@ function frame(dt: number,rawDt=dt): void {
   seungbong?.render(sea.camera, dt, clock.hourOfDay(), actors.calm);
   // 불빛은 화면 시간(simT, 실제 초)으로 깜빡인다. 바다 시간은 압축돼 있어 쓰지 않는다.
   seonmiLight?.update(sea.camera,sea.U.uLight.value,simT,actors.calm,lv);
-  lamp?.update(sea.camera, simT, sea.U.uLight.value, actors.calm, sea.renderer.domElement.height,currentFog.strength);
+  lamp?.update(sea.camera, simT, sea.U.uLight.value, actors.calm, sea.drawSize().height,currentFog.strength);
   if(underseaLook){
     underseaLook.update(lookState(),dt);
     underseaLook.setPairAvailable(!!nearestUnderseaMark('submerged'));
   }
   const chartOpen = $('seaMap').classList.contains('open');
+  sea.setInkLook(seawayRun.course?.id==='ink'&&seawayRun.status==='going');
+  sea.observeFrame(rawDt,!document.hidden&&!chartOpen);
   sea.render(dt, !chartOpen);
   if (!chartOpen) updateLabels();
   tickSeaway(dt,seawayRun.course?.id==='ink'&&rawDt>.25);
@@ -2482,13 +2502,14 @@ function frame(dt: number,rawDt=dt): void {
     refreshMap();
     syncWaves();
     photo?.tick();
+    if(sea.qualityEnabled)$('gfxNote').textContent=SET_T.gfxNote(sea.qualityNote);
     if (showPerf) {
       const i = sea.info();
       $('perf').textContent = SYS_T.perf(
         { now: Math.round(meter.current), avg: Math.round(meter.average), low: Math.round(meter.lowest), seconds: Math.floor(meter.seconds) },
         i.calls,
         Math.round(i.triangles / 1000),
-      );
+      )+(sea.qualityEnabled?' · '+sea.qualityNote:'');
     }
   }
 }
@@ -2833,7 +2854,7 @@ async function init(): Promise<void> {
     actors.attach(id, model);
     loadedModels.push(id);
   }, new Set<ModelId>([...harborModelsSkipped(harborPlan), ...pierModelsSkipped(scenery)])).then(models => {
-    coast = new CoastalBatches(scenery, models, fallback.group);
+    coast = new CoastalBatches(scenery, models, fallback.group,sea.flags.tiles);
     coast.update(sea.camera.position);
     sea.scene.add(coast.group);
     return loadedModels;
@@ -3713,6 +3734,7 @@ async function init(): Promise<void> {
     // 흐름 시험용 통로(개발 서버에서만). 배포 빌드에는 들어가지 않는다.
     window.__iiv = {
       ready: true,
+      gfx:()=>sea.gfxState(),
       fog:{enabled:fogEnabled,reading:fogReading,sample:()=>currentFog,plan:()=>fogPlan,refresh:()=>frame(0,0)},
       seaway: { flags:seaway, courses:()=>seawayCourses, run:seawayRun, records:seawayRecords, tick:(dt:number)=>tickSeaway(dt), cards:seawayCards, photos:()=>seawayPhotos.map(p=>p.view), },
       renderNow: () => {
