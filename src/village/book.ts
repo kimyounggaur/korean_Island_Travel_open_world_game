@@ -177,6 +177,10 @@ export class BookController {
     });
   }
   pause(){this.timers.clear();this.last=null;}
+  recordUnderseaLook():void {
+    if(!this.d.flags.book||this.memory.book.b09?.seen)return;
+    this.save({type:'addEvidence',id:'b09',kind:'seen',source:'undersea:look'},'undersea:look');
+  }
   private save(action:VillageAction,key:string){
     if(this.pending.has(key))return;
     this.pending.add(key);

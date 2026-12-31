@@ -72,6 +72,7 @@ export class HorizonBand {
         fragmentShader: FRAG,
         uniforms: { uFogC: U.uFogC, uSkyZ: U.uSkyZ, uLight: U.uLight, uLin: U.uLin, uFogHorizon: U.uFogHorizon, uInk: { value: INK[Math.min(k, INK.length - 1)] } },
         side: THREE.DoubleSide,
+        forceSinglePass: true,
         // 물(renderOrder 2)보다 나중에 그려서 바다 끝의 안개 위에 올리고, 깊이는 쓰지 않는다(가까운 땅·나무·배가 앞에서 가린다)
         transparent: true,
         depthWrite: false,

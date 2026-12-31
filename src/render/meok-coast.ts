@@ -139,5 +139,5 @@ export class MeokBirds {
     }
     this.mesh.instanceMatrix.needsUpdate=true;
   }
-  dispose(){this.mesh.removeFromParent();this.mesh.geometry.dispose();(this.mesh.material as THREE.Material).dispose();}
+  dispose(){this.mesh.removeFromParent();this.mesh.geometry.dispose();(this.mesh.material as THREE.Material).dispose();this.mesh.dispose();}
 }

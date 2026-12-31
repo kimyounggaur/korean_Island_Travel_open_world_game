@@ -17,7 +17,7 @@ export class SeonmiScope {
   private saved?:{position:THREE.Vector3;quaternion:THREE.Quaternion;fov:number};
   private opener:HTMLElement|null=null;
   private view:'menu'|'scope'|'info'|'sky'='menu';private sky:SkyId='orion';private night=false;private zoom=0;
-  private aim:ScopeAim={yaw:0,pitch:0};private alignedFor=0;private initialTime=0;private viewSec=0;private observed=false;private busy=false;
+  private aim:ScopeAim={yaw:0,pitch:0};private alignedFor=0;private initialTime=0;private viewSec=0;private observed=false;private busy=false;private serial=0;
   private eye=new THREE.Vector3();private targetAim:ScopeAim={yaw:0,pitch:0};private visible=false;
   private status=document.createElement('p');private discover?:HTMLButtonElement;private direction?:HTMLElement;
   constructor(private o:ScopeOptions){
@@ -34,10 +34,10 @@ export class SeonmiScope {
     if(this.isOpen||!this.o.canOpen())return false;
     const c=this.o.camera;this.saved={position:c.position.clone(),quaternion:c.quaternion.clone(),fov:c.fov};this.opener=document.activeElement instanceof HTMLElement?document.activeElement:null;
     this.eye.copy(this.o.eye());this.targetAim=scopeAim(this.eye,this.o.target);this.aim={...this.targetAim};this.visible=scopeVisible(this.eye,this.o.target,this.o.ground,this.o.water());
-    this.view='menu';this.night=false;this.zoom=0;this.alignedFor=0;this.initialTime=this.o.now();this.viewSec=0;this.observed=false;this.busy=false;
+    this.view='menu';this.night=false;this.zoom=0;this.alignedFor=0;this.initialTime=this.o.now();this.viewSec=0;this.observed=false;this.busy=false;this.serial++;
     this.dialog.showModal();this.render();this.o.lock();return true;
   }
-  private finish(){const saved=this.saved;this.saved=undefined;if(saved){const c=this.o.camera;c.position.copy(saved.position);c.quaternion.copy(saved.quaternion);c.fov=saved.fov;c.updateProjectionMatrix();}this.night=false;this.o.restore();this.o.lock();this.opener?.focus({preventScroll:true});this.opener=null;}
+  private finish(){this.serial++;this.busy=false;const saved=this.saved;this.saved=undefined;if(saved){const c=this.o.camera;c.position.copy(saved.position);c.quaternion.copy(saved.quaternion);c.fov=saved.fov;c.updateProjectionMatrix();}this.night=false;this.o.restore();this.o.lock();this.opener?.focus({preventScroll:true});this.opener=null;}
   close(){if(!this.isOpen)return;this.dialog.close();this.finish();}
   private back(){if(this.view==='info'||this.view==='sky'){this.view='scope';this.render();}else if(this.view==='scope'){this.view='menu';this.night=false;this.alignedFor=0;this.render();}else this.close();}
   private rotate(yaw:number,pitch:number){this.aim.yaw=wrapAngle(this.aim.yaw+yaw);this.aim.pitch=Math.max(-10*Math.PI/180,Math.min(80*Math.PI/180,this.aim.pitch+pitch));this.alignedFor=0;}
@@ -45,8 +45,8 @@ export class SeonmiScope {
   private toStage(){this.close();this.o.stage();}
   private async record(){
     if(this.busy||!this.isOpen||this.view!=='scope'||this.night||!this.visible||this.alignedFor<.6-1e-9)return;
-    this.busy=true;if(this.discover)this.discover.disabled=true;let ok=false;try{ok=await this.o.observe();}catch{}this.busy=false;
-    if(!this.isOpen)return;this.observed=ok;this.view='info';this.render();
+    const serial=this.serial;this.busy=true;if(this.discover)this.discover.disabled=true;let ok=false;try{ok=await this.o.observe();}catch{}finally{if(serial===this.serial)this.busy=false;}
+    if(serial!==this.serial||!this.isOpen)return;this.observed=ok;this.view='info';this.render();
   }
   private render(){
     this.dialog.dataset.view=this.view;this.content.replaceChildren();const head=document.createElement('h2');head.textContent=this.view==='menu'?SM_SCOPE_T.text03:this.view==='scope'?SM_SCOPE_T.text11:this.view==='sky'?SM_SCOPE_T.text12:SM_SCOPE_T.text13;this.content.append(head);

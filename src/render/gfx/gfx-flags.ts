@@ -6,7 +6,8 @@ const base:readonly GfxKey[]=['tiles','quality'];
 export const groups:Record<string,readonly GfxKey[]>={'gfx-base':base,'gfx-sea':[...base,'waves','sss','ripples','skyrefl','foam','spray'],'gfx-light':[...base,'post','rock','ibl','shadow2','grade'],'gfx-all':gfxKeys.filter(k=>k!=='mblur')};
 export function gfxFlags(env:Record<string,unknown>,search:string):GfxFlags{
  const variables=(k:GfxKey)=>env['VITE_GFX_'+k.toUpperCase()];
- const args=new URLSearchParams(search).getAll('preview');
+ const allowPreview=env.PROD!==true||env.VITE_ALLOW_PREVIEW==='1';
+ const args=allowPreview?new URLSearchParams(search).getAll('preview'):[];
  const name=args.length===1?args[0]:'';
  const selected=Object.hasOwn(groups,name)?groups[name]:gfxKeys.filter(k=>name==='gfx-'+k);
  const wanted=new Set(gfxKeys.filter(k=>k!=='mblur'&&(variables(k)==='1'||selected.includes(k))));

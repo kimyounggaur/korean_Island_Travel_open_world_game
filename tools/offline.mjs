@@ -19,7 +19,7 @@ const out = resolve(process.argv[2] ?? '../Incheon_Island_Voyage_Offline.html');
 if (extname(out).toLowerCase() !== '.html') throw Error('저장할 HTML 파일 이름이 필요합니다.');
 const mime = { '.glb': 'model/gltf-binary', '.u16': 'application/octet-stream', '.json': 'application/json', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.mp3': 'audio/mpeg' };
 const payload = {};
-for (const folder of ['models', 'models/seungbong', 'audio/fog', 'terrain', 'rollbook', 'chart']) {
+for (const folder of ['models', 'models/seungbong', 'models/dj-map', 'audio/fog', 'audio/mungap', 'audio/seonmi', 'terrain', 'rollbook', 'chart']) {
   if (!existsSync(resolve(dist, folder))) continue;
   for (const name of readdirSync(resolve(dist, folder)).sort()) {
     if (!/^[\w.-]+\.(glb|json|u16|webp|svg|mp3)$/.test(name)) continue;

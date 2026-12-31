@@ -222,7 +222,7 @@ export class SeungbongPanel {
     const header=el('header','sb-head');header.append(this.title,this.closeButton);
     this.dialog.append(header,this.contents,this.notice);
     this.dialog.addEventListener('cancel',e=>{e.preventDefault();this.requestClose()});
-    this.dialog.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){e.preventDefault();this.requestClose()}});
+    this.dialog.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'&&!e.isComposing){e.preventDefault();this.requestClose()}});
     this.dialog.addEventListener('close',()=>{if(!this.dialog.open&&this.openMode)this.finishClose(true)});
     this.journalButton=button('seungbong-cards',SEUNGBONG_PANEL_T.panel_051,()=>this.hooks.onAction('cards'),'btn sb-journal');
     const journalHeader=document.querySelector('#journal > header');
@@ -317,6 +317,7 @@ export class SeungbongPanel {
     this.context.hidden=true;this.mini.hidden=true;
     this.dialog.showModal();this.closeButton.focus({preventScroll:true});this.hooks.onOpenChange(true);
   }
+  escape():void { this.requestClose(); }
   private requestClose():void {
     if(this.dirty&&!this.editConfirm){
       this.editConfirm=true;this.notice.replaceChildren(el('span','',SEUNGBONG_PANEL_T.panel_065),button('',SEUNGBONG_PANEL_T.panel_066,()=>{this.editConfirm=false;this.setNotice('')}),button('',SEUNGBONG_PANEL_T.panel_067,()=>this.close()));
@@ -339,7 +340,7 @@ export class SeungbongPanel {
     }
   }
 
-  setNotice(message:string):void { this.notice.textContent=message; }
+  setNotice(message:string):void { this.editConfirm=false; this.notice.textContent=message; }
   updateMemory(memory:SeungbongMemory):void {
     const old=this.memory;
     if(old&&old.generation!==memory.generation){this.close();return;}
@@ -692,7 +693,7 @@ export class SeungbongPanel {
     this.contents.replaceChildren(el('p','sb-muted',SEUNGBONG_PANEL_T.panel_160));
     if(c)this.contents.append(this.chooseCard(m,()=>{if(this.dirty){this.setNotice(SEUNGBONG_PANEL_T.panel_161);this.dirty=false;}this.renderWorkshop()}));
     else this.contents.append(el('p','sb-muted',SEUNGBONG_PANEL_T.panel_162));
-    this.contents.append(this.handles(handle,v=>{handle=v;this.dirty=true;}));
+    this.contents.append(this.handles(handle,v=>{handle=v;this.dirty=!!c&&handle!==c.handle;}));
     const row=el('div','sb-row');const bell=button('',SEUNGBONG_PANEL_T.panel_163,()=>{
       this.hooks.onHearBell?.();this.setNotice(SEUNGBONG_PANEL_T.panel_164);
     });row.append(bell);

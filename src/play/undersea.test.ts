@@ -41,6 +41,8 @@ describe('물 밑 읽기: 계산과 참여 조건',()=>{
     expect(underseaFeatures({VITE_UNDERSEA_DEPTH:'1',VITE_UNDERSEA_LOOK:'1'},'?preview=twotides','ijak').pair).toBe(true);
     expect(underseaFeatures({},'?preview=undersea-all&preview=depth','ijak').depth).toBe(false);
     expect(underseaFeatures({},'?preview=undersea-all','deokjeok')).toEqual({depth:false,look:false,pair:false});
+    expect(underseaFeatures({PROD:true},'?preview=undersea-all','ijak')).toEqual({depth:false,look:false,pair:false});
+    expect(underseaFeatures({PROD:true,VITE_ALLOW_PREVIEW:'1'},'?preview=undersea-all','ijak')).toEqual({depth:true,look:true,pair:true});
   });
   it('짝 후보는 풀등 중심 게임 좌표 범위와 드러날 바닥 조건을 함께 만족해야 함',()=>{
     expect(isPuldeungPair({x:-425,z:770,bottom:-3.7})).toBe(true);

@@ -50,9 +50,10 @@ export class MeokPanel {
   this.diagram.width=240;this.diagram.height=180;this.diagram.setAttribute('aria-hidden','true');
   this.summary.setAttribute('role','status');const fold=button(DJ_ARCH_T.meokPanel05,()=>{this.collapsed=!this.collapsed;this.diagram.hidden=this.collapsed;fold.textContent=this.collapsed?DJ_ARCH_T.meokPanel06:DJ_ARCH_T.meokPanel05;});
   this.root.append(this.summary,this.diagram,fold,this.action);this.action.hidden=true;
-  this.dialog.className='dj-dialog';this.dialog.setAttribute('aria-label',DJ_ARCH_T.meokPanel07);
-  this.dialog.addEventListener('keydown',e=>e.stopPropagation());
+  this.dialog.className='meok-dialog';this.dialog.setAttribute('aria-label',DJ_ARCH_T.meokPanel07);
+  this.dialog.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'&&!e.isComposing){e.preventDefault();if(!this.busy)this.close();}});
   this.dialog.addEventListener('cancel',e=>{e.preventDefault();if(!this.busy)this.close();});
+  this.dialog.addEventListener('close',()=>{this.serial++;this.read=null;this.o.lock();});
   document.body.append(this.root,this.dialog);
  }
  update(frame:ObservationFrame){
@@ -102,7 +103,8 @@ export class MeokPanel {
    else if(serial===this.serial){if(r.reason==='conflict')this.saveId=newArchipelagoOperationId();this.render(r.reason==='limit'?DJ_ARCH_T.meokPanel24:DJ_ARCH_T.meokPanel25);}
   }catch{this.busy=false;if(serial===this.serial)this.render(DJ_ARCH_T.meokPanel26);}
  }
- close(){if(this.busy)return;this.serial++;this.read=null;if(this.isOpen)this.dialog.close();this.o.lock();this.opener?.focus({preventScroll:true});this.opener=null;}
+ close(){if(this.busy)return;this.serial++;this.read=null;const opener=this.opener;this.opener=null;if(this.isOpen)this.dialog.close();this.o.lock();if(opener?.isConnected&&opener.getClientRects().length)opener.focus({preventScroll:true});else document.getElementById('view')?.focus({preventScroll:true});}
  discard(retry=false){if(retry)this.o.observation.retry();else this.o.observation.recorded();this.lastCandidate=null;this.draft=null;this.origin=null;this.ready=false;this.root.hidden=true;}
  interrupt(){this.o.observation.interrupt();this.ready=false;if(this.isOpen&&!this.busy)this.close();this.root.hidden=true;}
+ dispose(){this.o.observation.interrupt();this.ready=false;this.busy=false;this.serial++;this.read=null;if(this.isOpen)this.dialog.close();this.opener=null;this.root.remove();this.dialog.remove();}
 }

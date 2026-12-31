@@ -31,4 +31,6 @@ it('recognizes new independent flags and explicit combinations only',()=>{
     .toMatchObject({asks:false,look:false,rewind:false});
   expect(loopFlags({},'?preview=asks&preview=look',true,true,true)).toEqual(loopFlags({},'',true,true,true));
   for(const value of ['constructor','__proto__','toString'])expect(loopFlags({},'?preview='+value,true,true,true)).toEqual(loopFlags({},'',true,true,true));
+  expect(loopFlags({PROD:true},'?preview=village-all',true,true,true)).toEqual(loopFlags({},'',true,true,true));
+  expect(loopFlags({PROD:true,VITE_ALLOW_PREVIEW:'1'},'?preview=loop1',true,true,true)).toEqual({tabs:true,board:true,tides:true,rest:true,...inactive});
 });

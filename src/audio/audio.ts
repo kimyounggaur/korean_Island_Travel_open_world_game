@@ -55,6 +55,7 @@ export interface CtxLike {
   createBuffer(ch: number, len: number, rate: number): BufLike;
   createBufferSource(): SrcLike;
   createBiquadFilter(): NodeLike & { type: string; frequency: { value: number } };
+  onstatechange?: (() => void) | null;
   resume(): Promise<void>;
   suspend(): Promise<void>;
   close?(): Promise<void> | void;
@@ -97,6 +98,9 @@ export type MungapClip = 'festival' | 'wind' | 'soil';
 
 export class GameAudio {
   private mungapClip: HTMLAudioElement | null = null;
+  private mungapClipEpoch = 0;
+  private mungapClipUrl: string | null = null;
+  private onStateChange?: () => void;
   private ctx: CtxLike | null = null;
   private master: GainLike | null = null;
   private waveG: GainLike | null = null;
@@ -202,6 +206,9 @@ export class GameAudio {
       this.master = master;
       this.waveG = waveG;
       this.seaBuf = buf;
+      c.onstatechange = () => {
+        if (this.ctx === c && this.on && !this.hidden && c.state !== 'running') this.onStateChange?.();
+      };
       if (this.hidden) void c.suspend().catch(() => undefined);
       else if (this.on && c.state !== 'running') void c.resume().catch(() => undefined);
     } catch {
@@ -347,29 +354,50 @@ export class GameAudio {
     }
   }
 
+  onInterrupted(fn: () => void): void {
+    this.onStateChange = fn;
+  }
+
   /** Original recorded assets; playback is optional and never starts on its own. */
   async playMungapClip(kind: MungapClip): Promise<boolean> {
     if (!this.on || this.hidden || typeof Audio === 'undefined') return false;
+    this.cancelMungapClip();
     this.cancelGreeting();
+    const epoch = ++this.mungapClipEpoch;
     let clip: HTMLAudioElement | null = null;
     try {
-      clip = new Audio(import.meta.env.BASE_URL + 'audio/mungap/' + kind + '.mp3');
+      const rawUrl = import.meta.env.BASE_URL + 'audio/mungap/' + kind + '.mp3';
+      let url = rawUrl;
+      if (import.meta.env.MODE === 'offline') {
+        const res = await fetch(rawUrl);
+        if (!res.ok) throw new Error('Missing mungap clip');
+        const blob = await res.blob();
+        if (epoch !== this.mungapClipEpoch || !this.on || this.hidden) return false;
+        this.mungapClipUrl = URL.createObjectURL(blob);
+        url = this.mungapClipUrl;
+      }
+      clip = new Audio(url);
       clip.volume = MASTER_GAIN * (kind === 'festival' ? .8 : .65);
       this.mungapClip = clip;
-      clip.onended = () => { if (this.mungapClip === clip) this.mungapClip = null; };
+      clip.onended = () => { if (this.mungapClip === clip) this.cancelMungapClip(); };
       await clip.play();
-      return this.mungapClip === clip;
+      return epoch === this.mungapClipEpoch && this.mungapClip === clip;
     } catch {
-      if (clip && this.mungapClip === clip) this.cancelMungapClip();
+      if (epoch === this.mungapClipEpoch) this.cancelMungapClip();
       return false;
     }
   }
   cancelMungapClip(): void {
+    this.mungapClipEpoch++;
     const clip = this.mungapClip;
     this.mungapClip = null;
     if (clip) {
       clip.onended = null;
       try { clip.pause(); clip.removeAttribute('src'); clip.load(); } catch { /* already stopped */ }
+    }
+    if (this.mungapClipUrl) {
+      URL.revokeObjectURL(this.mungapClipUrl);
+      this.mungapClipUrl = null;
     }
   }
 
@@ -698,9 +726,12 @@ export class GameAudio {
   private sbAvailable(): boolean {
     return !!this.ctx && !!this.master && this.ctx.state === 'running' && this.on && !this.hidden;
   }
-  private sbBuffer(samples: Float32Array): BufLike {
+  private sbSampleRate(): number {
+    return Math.min(96000, Math.max(8000, Math.round(this.ctx!.sampleRate)));
+  }
+  private sbBuffer(samples: Float32Array, rate = this.sbSampleRate()): BufLike {
     const c = this.ctx!;
-    const buffer = c.createBuffer(1, samples.length, c.sampleRate);
+    const buffer = c.createBuffer(1, samples.length, rate);
     buffer.getChannelData(0).set(samples);
     return buffer;
   }
@@ -770,10 +801,11 @@ export class GameAudio {
     try {
       if (this.sbAmbience && this.sbAmbientWeather !== weather) this.stopSbAmbience();
       if (!this.sbAmbience) {
-        const ambient = renderAmbience(c.sampleRate, weather);
-        const sea = this.sbVoice(this.sbBuffer(ambient.sea), 'sea', true, 0, c.currentTime, 10);
+        const rate = this.sbSampleRate();
+        const ambient = renderAmbience(rate, weather);
+        const sea = this.sbVoice(this.sbBuffer(ambient.sea, rate), 'sea', true, 0, c.currentTime, 10);
         try {
-          const air = this.sbVoice(this.sbBuffer(ambient.air), 'air', true, 0, c.currentTime, 10);
+          const air = this.sbVoice(this.sbBuffer(ambient.air, rate), 'air', true, 0, c.currentTime, 10);
           this.sbAmbience = { sea, air };
         } catch (e) {
           this.releaseSb(sea,true); throw e;
@@ -801,7 +833,8 @@ export class GameAudio {
     if (!this.sbAvailable() || !isSoundRecipe(recipe) || !Number.isFinite(offset) || offset < 0 || offset >= 10) return false;
     const c=this.ctx!;
     try {
-      const buffer=this.sbBuffer(renderRecipe(recipe,c.sampleRate));
+      const rate = this.sbSampleRate();
+      const buffer=this.sbBuffer(renderRecipe(recipe,rate),rate);
       this.sbRecipeVoice=this.sbVoice(buffer,'recipe',loop,1,c.currentTime,10,false,offset);
       this.suppressWave(1);
       return true;
@@ -830,14 +863,18 @@ export class GameAudio {
           !['marimba','handbell','pluck'].includes(note.instrument)) return false;
     }
     try {
-      if (this.sbScoreBase === null) this.sbScoreBase=c.currentTime+notes[0].delay-notes[0].time;
       this.pruneSb();
+      const noNotes = ![...this.sbVoices].some(x => x.kind === 'note');
+      if (this.sbScoreBase === null || c.currentTime - this.sbScoreBase > 15 || (noNotes && notes[0].time === 0)) {
+        this.sbScoreBase = c.currentTime + notes[0].delay - notes[0].time;
+      }
+      const rate = this.sbSampleRate();
       for (const n of notes) {
         const key=n.instrument+':'+n.midi;
         let buffer=this.sbNoteCache.get(key);
         const length=n.instrument==='handbell'?2:n.instrument==='marimba'?1.04:.66;
         if (!buffer) {
-          buffer=this.sbBuffer(renderNote(n.midi,n.instrument,c.sampleRate));
+          buffer=this.sbBuffer(renderNote(n.midi,n.instrument,rate),rate);
           if (this.sbNoteCache.size>=12) this.sbNoteCache.delete(this.sbNoteCache.keys().next().value!);
           this.sbNoteCache.set(key,buffer);
         }

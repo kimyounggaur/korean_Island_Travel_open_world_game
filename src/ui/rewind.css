@@ -1,4 +1,4 @@
-body.rewind-active :is(#labels,#tide .skip,#pierHud,#miniMap,#stick,#helm,#acts,#keys,#perf,#toast,#ijak-context,#ijak-reply,#ijak-tide-line,#village-ask-panel,#village-look-line,#village-look-dim,#look-scan) {display:none!important}
+body.rewind-active :is(#labels,#tide .skip,#pierHud,#miniMap,#stick,#helm,#acts,#keys,#perf,#toast,#ijak-context,#ijak-reply,#ijak-tide-line,#village-ask-panel,#village-look-line,#village-look-dim,#look-scan,#seawayStrip,#fogHud,#smObserve,#djCabin,#seungbong-cabin-open) {display:none!important}
 #rewind-panel[hidden],#rewind-notice:empty{display:none}
 #rewind-panel{
   position:fixed;z-index:8;box-sizing:border-box;left:50%;transform:translateX(-50%);

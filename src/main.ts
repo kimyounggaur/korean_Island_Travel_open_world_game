@@ -225,7 +225,29 @@ let seonmiLight:SeonmiLight|undefined, seonmiScope:SeonmiScope|undefined,seonmiT
 let smButton:HTMLButtonElement|undefined,smMemory:SeonmiMemory|undefined,smReady=false,smPending=false,smEpoch=0,smTransition=false;
 const smGate=new SeonmiStopGate(),smTracker=new SeonmiVisitTracker();
 let smPerformance:HTMLAudioElement|undefined,smUnfold:HTMLAudioElement|undefined;
-function stopSmAudio(){for(const a of [smPerformance,smUnfold])if(a){a.pause();a.currentTime=0;}}
+let smPerformanceUrl:string|null=null,smUnfoldUrl:string|null=null,smAudioEpoch=0;
+function stopSmAudio(){smAudioEpoch++;for(const a of [smPerformance,smUnfold])if(a){a.pause();a.currentTime=0;}}
+function revokeSmAudioUrls(){if(smPerformanceUrl){URL.revokeObjectURL(smPerformanceUrl);smPerformanceUrl=null;}if(smUnfoldUrl){URL.revokeObjectURL(smUnfoldUrl);smUnfoldUrl=null;}}
+function playSmClip(kind:'performance'|'unfold',target:HTMLAudioElement|undefined,offsetSec:number):void{
+  if(!target||!settings.value.sound||document.hidden)return;
+  const start=()=>{try{target.currentTime=Math.max(0,offsetSec);void target.play().catch(()=>{});}catch{}};
+  if(import.meta.env.MODE==='offline'){
+    const existing=kind==='performance'?smPerformanceUrl:smUnfoldUrl;
+    if(existing){if(!target.src)target.src=existing;start();return;}
+    const epoch=smAudioEpoch;
+    void fetch(import.meta.env.BASE_URL+'audio/seonmi/'+kind+'.mp3')
+      .then(r=>{if(!r.ok)throw Error('Missing seonmi clip');return r.blob();})
+      .then(blob=>{
+        const url=URL.createObjectURL(blob);
+        if(kind==='performance'){if(smPerformanceUrl)URL.revokeObjectURL(smPerformanceUrl);smPerformanceUrl=url;}
+        else{if(smUnfoldUrl)URL.revokeObjectURL(smUnfoldUrl);smUnfoldUrl=url;}
+        if(epoch!==smAudioEpoch||!settings.value.sound||document.hidden)return;
+        target.src=url;start();
+      }).catch(()=>{});
+    return;
+  }
+  start();
+}
 function interruptSm(){seonmiScope?.close();seonmiTheatre?.interrupt();smGate.reset();smTracker.reset();smReady=false;smTransition=false;smEpoch++;stopSmAudio();}
 let mungap: MungapAboard | undefined;
 let bike:DeokjeokBicycle|undefined;
@@ -486,8 +508,9 @@ function neighborReading(): boolean {
   return Boolean(incheon?.neighborActive || journalUi?.neighborActive);
 }
 function canOpenNeighbor(): boolean {
-  return started && !!play && !play.missedOpen && !play.warnOn && !clock.skipping &&
-    !photo?.isOpen && !photo?.fullAsking && !rollbook.isOpen && !soijak?.isOpen && !mungap?.isOpen && !soya?.isOpen && !seungbong?.isOpen;
+  return started && !!play && !play.missedOpen && !play.warnOn && !clock.skipping && !archOpen() && !smTransition &&
+    !photo?.isOpen && !photo?.fullAsking && !rollbook.isOpen && !soijak?.isOpen && !mungap?.isOpen && !soya?.isOpen && !seungbong?.isOpen &&
+    !ijak?.isOpen && !deokjeok?.isOpen && !hands?.isOpen && !restBusy();
 }
 function neighborActivityChanged(active: boolean): void {
   if (active) {
@@ -605,16 +628,16 @@ function loopSync():void {
   syncButtons();
 }
 function loopBlocked():boolean {
-  return archOpen() || !started || document.hidden || !!hands?.isOpen || !!play?.warnOn || !!play?.missedOpen || travelBusy || portTransition.busy ||
+  return archOpen() || smTransition || !started || document.hidden || !!hands?.isOpen || !!play?.warnOn || !!play?.missedOpen || travelBusy || portTransition.busy ||
     !!photo?.isOpen || !!photo?.fullAsking || !!soijak?.isOpen || !!soijak?.isTelescope || !!soijak?.isResting || !!seungbong?.isOpen ||
     rollbook.isOpen || search.isOpen || !!document.querySelector('.sheet.open');
 }
 function openSheet(id: string): void {
-  if (archOpen() || portTransition.busy || hands?.isOpen) return;
+  if (archOpen() || smTransition || portTransition.busy || hands?.isOpen) return;
   if ((id==='seawayPick'||id==='seawayEnd') && started && (play?.warnOn || play?.missedOpen || clock.skipping || photo?.isOpen || photo?.fullAsking)) return;
   journalSearchBack=undefined;
   closeLoop(); ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel();
-  seungbong?.cancel();
+  seungbong?.cancel(); meokPanel?.interrupt();
   photo?.cancelPendingJournal();
   const active = document.activeElement as HTMLElement | null;
   const fromChart = $('seaMap').classList.contains('open');
@@ -1071,6 +1094,7 @@ function resetPlay(): void {
   clearNeighborReading();
   mungap?.forceClose();
   meokPanel?.interrupt(); boatShore?.reset(); cabin?.close();cabinStopped=0;interruptSm();
+  if(smButton&&journal){const epoch=smEpoch;void journal.loadSeonmi().then(r=>{if(epoch===smEpoch)smMemory=r.memory;}).catch(()=>{});}
   resetLoop(); ijak?.reset(); deokjeok?.reset(); soijak?.reset(); soya?.reset();
   seungbong?.reset();
   leverNotice.reset();
@@ -1249,7 +1273,7 @@ function tickUnderseaVisit():void{
   }
   if(underseaLook?.isOpen&&p.mode==='boat'&&p.depthAt(p.boat.x,p.boat.z)<=8&&p.depthAt(p.boat.x,p.boat.z)>0&&
       isPuldeungPair({x:p.boat.x,z:p.boat.z,bottom:heightAtFn(p.boat.x,p.boat.z)})&&loop.book&&!journal.villageMemory.book.b09?.seen)
-    void journal.updateVillage({type:'addEvidence',id:'b09',kind:'seen',source:'undersea:look'});
+    book?.recordUnderseaLook();
 }
 async function initializeUndersea():Promise<void>{
   if(!undersea.depth&&!undersea.look)return;
@@ -1298,7 +1322,7 @@ function syncLocks(): void {
   if (play.uiLock && !photo?.isOpen) photo?.cancelPendingJournal();
   if(play.uiLock&&!meokPanel?.isOpen)meokPanel?.interrupt();
   if (play.uiLock) { activePierTarget = null; pierHud.render(null); }
-  input.locked = loopLocked() || portTransition.busy || travelBusy || play.missedOpen || full || !started || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!deokjeok?.isOpen || !!soijak?.isOpen || !!mungap?.isOpen || !!soya?.isOpen || !!seungbong?.isOpen;
+  input.locked = loopLocked() || smTransition || portTransition.busy || travelBusy || play.missedOpen || full || !started || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!deokjeok?.isOpen || !!soijak?.isOpen || !!mungap?.isOpen || !!soya?.isOpen || !!seungbong?.isOpen;
   if (soya?.isOpen || seungbong?.isOpen) {
     input.resetRun();
     input.releaseAll();
@@ -1468,7 +1492,7 @@ function syncSeawayStrip(): void {
   const active=seaway.guide && c && seawayRun.status!=='idle';
   const compactNext=next?.kind==='activity'?SEAWAY_T.inkShort[next.id]:c?.id==='ink'&&!seawayInkFinished&&!next?SEAWAY_T.inkFinishShort:undefined;
   seawayUi?.updateStrip(active ? {title:SEAWAY_T[c.id].title, next:seawayNextLabel(), compactNext, completed:seawayFinishReady()} : null,
-    !!started && $('pierHud').hidden && !$('tide').classList.contains('sight-clear') && (c?.id!=='ink'||!seawayFrame()?.blocked));
+    !!started && $('pierHud').hidden && !$('tide').classList.contains('sight-clear') && !restBusy() && !underseaLook?.isOpen && !archOpen() && (c?.id!=='ink'||!seawayFrame()?.blocked));
 }
 function syncSeawayState(wasLent:boolean):void {
   const now=seawayLent();
@@ -1653,7 +1677,7 @@ function seawayGuide():void {
 }
 
 function doAct(): void {
-  if (!started || !play || travelBusy || deokjeok?.isOpen || photo?.isOpen || neighborReading() || soijak?.isOpen || soya?.isOpen || seungbong?.isOpen || input.locked || input.sheetOpen) return;
+  if (!started || !play || travelBusy || archOpen() || smTransition || deokjeok?.isOpen || photo?.isOpen || neighborReading() || soijak?.isOpen || soya?.isOpen || seungbong?.isOpen || input.locked || input.sheetOpen) return;
   const beforeBerth = play.mooring?.berth ?? null;
   const k = play.doAct();
   // A pier/boarding/push action always wins over creative village actions.
@@ -1695,7 +1719,7 @@ function doAct(): void {
 }
 
 function doForm(): void {
-  if (!FORM_ENABLED || !started || !play || input.locked || input.sheetOpen || photo?.isOpen || photo?.fullAsking || soya?.isOpen) return;
+  if (!FORM_ENABLED || !started || !play || archOpen() || smTransition || input.locked || input.sheetOpen || photo?.isOpen || photo?.fullAsking || soya?.isOpen) return;
   closeUndersea();
   play.requestForm();
   syncButtons();
@@ -1725,25 +1749,25 @@ function canOpenSoijakCabin():boolean{
     p.lv>=berth.minWater&&p.lv<=berth.maxWater;
 }
 function doPhoto():void {
-  if(loopLocked()) return;
-  if(soijak?.isOpen || mungap?.isOpen || seungbong?.isOpen)return;
+  if(loopLocked() || archOpen() || smTransition) return;
+  if(deokjeok?.isOpen || ijak?.isOpen || soya?.isOpen || soijak?.isOpen || mungap?.isOpen || seungbong?.isOpen)return;
   closeUndersea();
   if(soijak?.isTelescope||soijak?.isResting){soijak.leaveView();setGameFov(55);rig.snap();if(play)updatePlay(0,play.lv,0);}
   photo?.doShot();
 }
 function toggleView(): void {
-  if (portTransition.busy || rewind?.active) return;
-  if (!started || photo?.isOpen || neighborReading() || soijak?.isOpen || mungap?.isOpen || soya?.isOpen || seungbong?.isOpen) return;
+  if (portTransition.busy || rewind?.active || archOpen() || smTransition || loopLocked()) return;
+  if (!started || photo?.isOpen || neighborReading() || deokjeok?.isOpen || ijak?.isOpen || soijak?.isOpen || mungap?.isOpen || soya?.isOpen || seungbong?.isOpen) return;
   soijak?.leaveView();
   high = !high;
   hud.setView(high);
 }
 
 function skipTo(kind: 'low' | 'high'): void {
-  if(loopLocked()) return;
-  if (neighborReading() || mungap?.isOpen || soijak?.isOpen || soya?.isOpen || seungbong?.isOpen) return;
-  meokPanel?.interrupt();cabinStopped=0;mungap?.discontinuity();
-  soijak?.cancel();
+  if(loopLocked() || archOpen() || smTransition || hands?.isOpen || restBusy()) return;
+  if (neighborReading() || deokjeok?.isOpen || ijak?.isOpen || mungap?.isOpen || soijak?.isOpen || soya?.isOpen || seungbong?.isOpen) return;
+  interruptSm();meokPanel?.interrupt();boatShore?.reset();cabinStopped=0;mungap?.discontinuity();
+  deokjeok?.cancel();ijak?.cancel();soijak?.cancel();
   const to = nextExtreme(model, clock.t, kind);
   if (to === null) return;
   if (play && !play.trySkip(to)) return;
@@ -1762,7 +1786,7 @@ function skipTo(kind: 'low' | 'high'): void {
 
 /** Explicit, cancelable travel staging. Current document is untouched until target preflight and journal flush pass. */
 async function travelTo(target:TravelRegion):Promise<void> {
-  if (!started || !play || !journal || travelBusy || archOpen() || mungap?.isOpen || seungbong?.isOpen || photo?.isOpen || rollbook.isOpen || search.isOpen || neighborReading()) return;
+  if (!started || !play || !journal || travelBusy || archOpen() || smTransition || mungap?.isOpen || seungbong?.isOpen || photo?.isOpen || rollbook.isOpen || search.isOpen || neighborReading()) return;
   const source=region?.id;
   if(source!=='ijak' && source!=='deokjeok') { toaster.show(DEOKJEOK_COPY.main_01);return; }
   const denied=departureAllowed(play,clock.skipping);
@@ -1912,8 +1936,9 @@ function wireUi(): void {
     if (play?.waitForPier()) syncButtons();
   };
   pierHud.onRecover = () => {
-    if (neighborReading()) return;
+    if (neighborReading() || archOpen() || smTransition || soya?.isOpen || deokjeok?.isOpen || ijak?.isOpen || mungap?.isOpen || soijak?.isOpen || seungbong?.isOpen) return;
     if (play?.recoverPier()) {
+      interruptSm();meokPanel?.interrupt();boatShore?.reset();cabin?.close();
       resetSailing();
       input.resetRun();
       syncLocks();
@@ -1992,9 +2017,9 @@ function wireUi(): void {
     if (e.detail === 0) chooseLever(e);
   });
   const jumpSpringNeap = (kind: 'spring' | 'neap') => {
-    if (neighborReading() || photo?.isOpen || photo?.fullAsking || soijak?.isOpen || mungap?.isOpen || soya?.isOpen || seungbong?.isOpen) return;
-    meokPanel?.interrupt();cabinStopped=0;mungap?.discontinuity();
-    soijak?.cancel(); seungbong?.cancel();
+    if (neighborReading() || archOpen() || smTransition || deokjeok?.isOpen || ijak?.isOpen || hands?.isOpen || restBusy() || photo?.isOpen || photo?.fullAsking || soijak?.isOpen || mungap?.isOpen || soya?.isOpen || seungbong?.isOpen) return;
+    interruptSm();meokPanel?.interrupt();boatShore?.reset();cabinStopped=0;mungap?.discontinuity();
+    deokjeok?.cancel();ijak?.cancel();soijak?.cancel(); seungbong?.cancel();
     const t = nextSpringNeap(model, clock.t, kind);
     if (t === null) return;
     if (play && !play.trySkip(t, true)) return;
@@ -2018,12 +2043,22 @@ function wireUi(): void {
   });
   // 소리는 첫 누름(터치·클릭·키) 뒤에만 켠다. 화면이 가려지면 멈춘다.
   // 아이폰 사파리는 첫 pointerdown으로는 소리가 풀리지 않을 수 있어, 실제로 소리가 나올 때까지 계속 듣는다
+  audio.onInterrupted(() => armAudioGesture());
   armAudioGesture();
+  let lastRefreshAt = 0;
+  const refreshExternal = () => {
+    const now = performance.now();
+    if (now - lastRefreshAt < 500) return;
+    lastRefreshAt = now;
+    void journal?.refreshDeokjeok();
+    void journal?.refreshSeungbong();
+    if(smButton&&journal){const epoch=smEpoch;void journal.loadSeonmi().then(r=>{if(epoch===smEpoch)smMemory=r.memory;}).catch(()=>{});}
+  };
   document.addEventListener('visibilitychange', () => {
     audio.setHidden(document.hidden);
     if(document.hidden)fogAudio.stop();
     if (document.hidden) { interruptSm();meokPanel?.interrupt();boatShore?.reset();cabin?.tick(true);closeLoop(); voyage?.pause(); mapSheet?.ui.cancelPointer(); tideVillage?.silence(); ijak?.cancel(restBusy()); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel(); seungbong?.cancel(); mungap?.discontinuity(); }
-    else { armAudioGesture(); void journal?.refreshDeokjeok(); void journal?.refreshSeungbong(); if(smButton&&journal){const epoch=smEpoch;void journal.loadSeonmi().then(r=>{if(epoch===smEpoch)smMemory=r.memory;}).catch(()=>{});} }
+    else { armAudioGesture(); refreshExternal(); }
     if (document.hidden) {seungbongTrailGuide?.hide();input.releaseAll();tickSeaway(0,true);}
     syncRun();
     if (document.hidden && neighborReading()) {
@@ -2034,7 +2069,7 @@ function wireUi(): void {
   });
   canvas.addEventListener('webglcontextlost',()=>{
     if(seawayRun.course?.id==='fog')stopSeaway();
-    interruptSm();meokPanel?.interrupt();boatShore?.reset();cabin?.tick(true);closeLoop();photo?.close();ijak?.cancel();soijak?.cancel();seungbong?.cancel();tideVillage?.silence();
+    interruptSm();meokPanel?.interrupt();boatShore?.reset();cabin?.tick(true);closeLoop();photo?.close();ijak?.cancel();deokjeok?.cancel();soijak?.cancel();soya?.cancel();mungap?.forceClose();seungbong?.cancel();tideVillage?.silence();
     input.releaseAll();neutralLeverIfNeeded();syncLocks();
   });
   canvas.addEventListener('webglcontextrestored',()=>{rig.snap();suppressArrival=true;syncLocks();syncButtons();});
@@ -2042,11 +2077,17 @@ function wireUi(): void {
   window.addEventListener('pagehide',event=>{
     seungbongTrailGuide?.hide();
     if(event.persisted){seungbong?.cancel();return;}
+    stopSmAudio();revokeSmAudioUrls();
     seungbongTrailGuide?.dispose();seungbongTrailGuide=undefined;
     seungbong?.dispose();seungbong=undefined;
+    mappedLandArt?.dispose();mappedLandArt=undefined;
+    meokPanel?.dispose();meokPanel=undefined;
+    seonmiScope?.dispose();seonmiScope=undefined;
+    seonmiTheatre?.dispose();seonmiTheatre=undefined;
+    seonmiLight?.dispose();seonmiLight=undefined;
   });
   window.addEventListener('pageshow',event=>{
-    if(event.persisted){void journal?.refreshDeokjeok();void journal?.refreshSeungbong();}
+    if(event.persisted){refreshExternal();}
   });
   const rm = watchReducedMotion(window, (r) => {
     osReduceMotion = r;
@@ -2068,8 +2109,8 @@ function wireUi(): void {
   hud.onForm(doForm);
   hud.onShot(() => { if (!soya?.isOpen) doPhoto(); });
   hud.onRestartFromBoat(() => {
-    if (neighborReading() || mungap?.isOpen || soijak?.isOpen || seungbong?.isOpen) return;
-    mungap?.discontinuity();
+    if (neighborReading() || archOpen() || smTransition || mungap?.isOpen || soijak?.isOpen || seungbong?.isOpen || soya?.isOpen || deokjeok?.isOpen || ijak?.isOpen) return;
+    interruptSm();meokPanel?.interrupt();boatShore?.reset();cabin?.close();mungap?.discontinuity();
     if (settings.value.lever) input.releaseAll();
     neutralLeverIfNeeded();
     resetLoop(); ijak?.reset(); deokjeok?.reset(); soijak?.reset(); soya?.reset(); seungbong?.reset();
@@ -2095,6 +2136,7 @@ function wireUi(): void {
     card: toggleCard,
     map: toggleMap,
     escape: () => {
+      if(smTransition)return;
       if(underseaLook?.isOpen){underseaLook.close();syncUnderseaControls();return;}
       if(underseaPanel?.isOpen){underseaPanel.close();return;}
       if (hands?.isOpen || travelBusy || document.getElementById('gimpoTraining')?.hasAttribute('open')) return;
@@ -2102,7 +2144,7 @@ function wireUi(): void {
       if (archOpen() || mungap?.isOpen || chain?.isOpen || tunes?.isOpen) return; // native dialogs own Escape
       if (soijak?.isOpen) { soijak.panel.escape(); return; }
       if (soijak?.isTelescope || soijak?.isResting) { soijak.leaveView(); return; }
-      if (seungbong?.isOpen) { seungbong.cancel(); return; }
+      if (seungbong?.isOpen) { seungbong.escape(); return; }
       if (seungbong?.isResting) { seungbong.leaveSeat(); return; }
       if (ijak?.isOpen) { ijak.cancel(); return; }
       if (soya?.isOpen) { soya.cancel(); return; }
@@ -2451,8 +2493,9 @@ function frame(dt: number,rawDt=dt): void {
       boating:play?.mode==='boat'||!started,routeVisibility:reading.visibility,routeStrength:reading.strength});
     sea.setIslandFog((local||soijak?.local||seungbong?.local)?weatherFog(islandWeather(clock.hourOfDay(),t)):1,currentFog);
     const show=started&&currentFog.active&&!play?.uiLock&&!play?.warnOn&&!play?.missedOpen&&!underseaLook?.isOpen;
-    fogHud?.update(show,currentFog.phase==='route'?FOG_T.practiceSignal:FOG_NOTICE,currentFog.phase==='route'?reading.signals:[]);
-    fogAudio.update(show&&settings.value.sound&&!document.hidden&&!clock.skipping&&!loopBlocked()&&currentFog.phase==='route',reading.signals,simT);
+    const routeCues=reading.compass&&reading.signals.length>0;
+    fogHud?.update(show,routeCues?FOG_T.practiceSignal:FOG_NOTICE,routeCues?reading.signals:[]);
+    fogAudio.update(show&&settings.value.sound&&!document.hidden&&!clock.skipping&&!loopBlocked()&&routeCues,reading.signals,simT);
     if(seawayLendingShown!==seawayLent())syncSeawayState(seawayLendingShown);
   }
   actors.animate(sea.camera.position, dt, simT, play?.mode === 'walk' ? play.walkDepthAt(play.pl.x, play.pl.z) : 0);
@@ -2858,7 +2901,7 @@ async function init(): Promise<void> {
     coast.update(sea.camera.position);
     sea.scene.add(coast.group);
     return loadedModels;
-  });
+  }).catch(e=>{console.warn('[IIV] Model assets unavailable',e);return loadedModels;});
   // The mapped art is visual-only and loads after the existing fallback.
   // The bridge and ramp physics remain driven by their original checked plans.
   const mappedArtReady=mapLand?assetsReady.then(async()=>{
@@ -3033,20 +3076,20 @@ async function init(): Promise<void> {
         hud.showWarn(html);
         if (html) {
           if(seawayRun.course?.id==='fog')stopSeaway();
-          closeLoop(); ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel(); seungbong?.cancel();
+          interruptSm();closeLoop(); ijak?.cancel(); deokjeok?.cancel(); soijak?.cancel(); soya?.cancel(); seungbong?.cancel();
           mungap?.forceClose();meokPanel?.interrupt();boatShore?.reset();cabin?.tick(true);
           photo?.close(); // 물이 돌아온다는 경고가 뜨면 사진기를 닫는다
-          if ($('seaMap').classList.contains('open')) closeSheets();
+          closeSheets();
         }
       },
       missed: (open) => {
         hud.showMissed(open);
         if (open) {
           if(seawayRun.course?.id==='fog')stopSeaway();
-          resetLoop(); ijak?.reset(); deokjeok?.reset(); soijak?.reset(); soya?.reset(); seungbong?.reset();
+          interruptSm();resetLoop(); ijak?.reset(); deokjeok?.reset(); soijak?.reset(); soya?.reset(); seungbong?.reset();
           mungap?.forceClose();meokPanel?.interrupt();boatShore?.reset();cabin?.tick(true);
           photo?.close();
-          if ($('seaMap').classList.contains('open')) closeSheets();
+          closeSheets();
         }
         syncLocks();
       },
@@ -3054,7 +3097,7 @@ async function init(): Promise<void> {
   });
   const pl = play;
   jr.underseaPairsEnabled=undersea.pair;
-  await initializeUndersea();
+  try { await initializeUndersea(); } catch (e) { console.warn('Undersea initialization unavailable', e); }
   if (sailing.craftAvailable || sailing.seamarkAvailable) {
     try {
       const {Voyage} = await import('./play/voyage');
@@ -3181,7 +3224,7 @@ async function init(): Promise<void> {
       const v=soijakLayout?.zones.lookout;
       return !!v&&!!soijak&&Math.hypot(sp.x-v.x,sp.z-v.z)<.05&&pl.mode==='walk'&&pl.walkSupport.kind==='ground'&&Math.hypot(pl.at.x-v.x,pl.at.z-v.z)<3;
     },
-    canShoot: () => started && !loopLocked() && !restFrame && !portTransition.busy && !travelBusy && !input.sheetOpen && !rollbook.isOpen && !search.isOpen && !ijak?.isOpen && !deokjeok?.isOpen && !mungap?.isOpen && !neighborReading() && !clock.skipping && !pl.missedOpen && !pl.warnOn && !soijak?.isOpen && !soya?.isOpen && !seungbong?.isOpen,
+    canShoot: () => started && !loopLocked() && !archOpen() && !smTransition && !restFrame && !portTransition.busy && !travelBusy && !input.sheetOpen && !rollbook.isOpen && !search.isOpen && !ijak?.isOpen && !deokjeok?.isOpen && !mungap?.isOpen && !neighborReading() && !clock.skipping && !pl.missedOpen && !pl.warnOn && !soijak?.isOpen && !soya?.isOpen && !seungbong?.isOpen,
     toast: (msg, sec) => toaster.show(msg, sec),
     tone,
     shutter: () => {
@@ -3240,7 +3283,7 @@ async function init(): Promise<void> {
           openRest:()=>rest?.open(),restBusy,
           rewindEnabled:seat=>!!rewind&&!!spots?.seats[seat].valid&&!!spots.eyes[seat].valid,openRewind:()=>{if(rewind?.open()){look?.cancel();asks?.pause();tideVillage?.silence();}},
           playing: ()=> started,
-          blocked: ()=> !!hands?.isOpen || !!chain?.isOpen || !!tunes?.isOpen || !!village?.isOpen || !!soijak?.isOpen || !!seungbong?.isOpen || !!seungbong?.isPlaying || !started || !!play?.warnOn || !!play?.missedOpen || clock.skipping || document.hidden ||
+          blocked: ()=> archOpen() || smTransition || loopLocked() || travelBusy || portTransition.busy || !!deokjeok?.isOpen || !!soya?.isOpen || !!mungap?.isOpen || !!soijak?.isOpen || !!seungbong?.isOpen || !!seungbong?.isPlaying || !started || !!play?.warnOn || !!play?.missedOpen || clock.skipping || document.hidden ||
             !!photo?.isOpen || !!photo?.fullAsking || rollbook.isOpen || search.isOpen || !!document.querySelector('.sheet.open'),
           syncLocks: loopSync,
           toast: msg=>toaster.show(msg,4),
@@ -3391,8 +3434,8 @@ async function init(): Promise<void> {
       try{
         deokjeok=new DeokjeokController({layout:djLayout,scene:islandScene,pier:djPier,journal:jr,audio,camera:sea.camera,surface:surfaceAt,
           playing:()=>started,
-          blocked:()=>!started||!play||play.warnOn||play.missedOpen||travelBusy||clock.skipping||document.hidden||
-            !!photo?.isOpen||!!photo?.fullAsking||rollbook.isOpen||search.isOpen||!!soya?.isOpen||!!document.querySelector('.sheet.open'),
+          blocked:()=>archOpen()||smTransition||loopLocked()||portTransition.busy||!started||!play||play.warnOn||play.missedOpen||travelBusy||clock.skipping||document.hidden||
+            !!photo?.isOpen||!!photo?.fullAsking||rollbook.isOpen||search.isOpen||!!ijak?.isOpen||!!soijak?.isOpen||!!mungap?.isOpen||!!soya?.isOpen||!!seungbong?.isOpen||!!document.querySelector('.sheet.open'),
           hour:()=>clock.hourOfDay(),calm:()=>actors.calm,
           syncLocks:()=>{input.releaseAll();neutralLeverIfNeeded();syncLocks();syncButtons();},
           toast:msg=>toaster.show(msg,5)});
@@ -3473,8 +3516,8 @@ async function init(): Promise<void> {
     try{
       const {SoijakController}=await import('./soijak/controller');
         soijak=new SoijakController({layout:soijakLayout,scene,journal:jr,audio,features:SOIJAK_FEATURES,camera:sea.camera,
-          playing:()=>started,blocked:()=>!started||!!play?.warnOn||!!play?.missedOpen||clock.skipping||document.hidden||
-            !!photo?.isOpen||!!photo?.fullAsking||rollbook.isOpen||search.isOpen||!!document.querySelector('.sheet.open')||!!ijak?.isOpen||!!seungbong?.isOpen||loopLocked(),
+          playing:()=>started,blocked:()=>archOpen()||smTransition||travelBusy||portTransition.busy||!started||!!play?.warnOn||!!play?.missedOpen||clock.skipping||document.hidden||
+            !!photo?.isOpen||!!photo?.fullAsking||rollbook.isOpen||search.isOpen||!!document.querySelector('.sheet.open')||!!ijak?.isOpen||!!deokjeok?.isOpen||!!mungap?.isOpen||!!soya?.isOpen||!!seungbong?.isOpen||loopLocked(),
           otherMusic:()=>!!ijak?.state().playing||!!tunes?.isOpen||!!seungbong?.isPlaying,canOpenCabin:canOpenSoijakCabin,weather:()=>islandWeather(clock.hourOfDay(),clock.t),viewpointLabel:id=>obsSpots.find(sp=>sp.id===id)?.name,quarantine:()=>{input.quarantineMovement();input.resetRun();},
           syncLocks:()=>{syncLocks();syncButtons();},toast:msg=>toaster.show(msg,4),motionReduced:()=>actors.calm,
           map:vp=>{openSheet('seaMap');mapTabs?.show('sea');refreshMap();if(vp==='soijak')mapSheet?.select('pier','soijak-pier',true);else mapSheet?.selectSpot(vp);},
@@ -3494,8 +3537,8 @@ async function init(): Promise<void> {
         layout: soyaLayout, ecology: soyaEcology ?? null, book: jr.soyaBook, ground: surfaceAt,
         playing: ()=>started,
         mappedPractice:()=>!!play&&mappedSoyaPractice(realWalks,play,mapLink),
-        blocked: ()=>!started || !!play?.warnOn || !!play?.missedOpen || clock.skipping || document.hidden ||
-          !!photo?.isOpen || !!photo?.fullAsking || rollbook.isOpen || search.isOpen || !!deokjeok?.isOpen || !!mungap?.isOpen || !!document.querySelector('.sheet.open'),
+        blocked: ()=>archOpen() || smTransition || loopLocked() || travelBusy || portTransition.busy || !started || !!play?.warnOn || !!play?.missedOpen || clock.skipping || document.hidden ||
+          !!photo?.isOpen || !!photo?.fullAsking || rollbook.isOpen || search.isOpen || !!ijak?.isOpen || !!deokjeok?.isOpen || !!soijak?.isOpen || !!mungap?.isOpen || !!seungbong?.isOpen || !!document.querySelector('.sheet.open'),
         syncLocks: ()=>{syncLocks();syncButtons();},
         toast: msg=>toaster.show(msg,4),
         map: ()=>{openSheet('seaMap');mapTabs?.show('sea');refreshMap();},
@@ -3645,20 +3688,21 @@ async function init(): Promise<void> {
       try{
         const [{SeonmiLight},{SeonmiScope},{SeonmiPanel}]=await Promise.all([import('./render/seonmi-light'),import('./ui/seonmi-scope'),import('./ui/seonmi-panel')]);
         smMemory=(await jr.loadSeonmi()).memory;
+        jr.onChange(()=>{if(!smButton)return;const epoch=smEpoch;void jr.loadSeonmi().then(r=>{if(epoch===smEpoch)smMemory=r.memory;}).catch(()=>{});});
         seonmiLight=new SeonmiLight(surfaceAt);sea.scene.add(seonmiLight.group);
-        smPerformance=new Audio(import.meta.env.BASE_URL+'audio/seonmi/performance.mp3');smPerformance.preload='none';smPerformance.volume=.5;
-        smUnfold=new Audio(import.meta.env.BASE_URL+'audio/seonmi/unfold.mp3');smUnfold.preload='none';smUnfold.volume=.35;
+        smPerformance=import.meta.env.MODE==='offline'?new Audio():new Audio(import.meta.env.BASE_URL+'audio/seonmi/performance.mp3');smPerformance.preload='none';smPerformance.volume=.5;
+        smUnfold=import.meta.env.MODE==='offline'?new Audio():new Audio(import.meta.env.BASE_URL+'audio/seonmi/unfold.mp3');smUnfold.preload='none';smUnfold.volume=.35;
         const canOpen=()=>smReady&&!!play&&seonmiDistance(play.boat)<=10&&archSafeStopped();
         seonmiTheatre=new SeonmiPanel({journal:jr,canOpen,onChange:archSync,
           onClose:()=>{stopSmAudio();const epoch=smEpoch;void jr.loadSeonmi().then(r=>{if(epoch===smEpoch){smMemory=r.memory;smTracker.prepare(r.memory);}}).catch(()=>{});},
           reducedMotion:()=>actors.calm,muted:()=>!settings.value.sound||document.hidden,
-          playPerformance:(offsetMs:number)=>{if(!smPerformance||!settings.value.sound||document.hidden)return;smPerformance.currentTime=Math.max(0,offsetMs/1000);void smPerformance.play().catch(()=>{});},
+          playPerformance:(offsetMs:number)=>playSmClip('performance',smPerformance,offsetMs/1000),
           stopPerformance:stopSmAudio,
-          playUnfold:()=>{if(!smUnfold||!settings.value.sound||document.hidden)return;smUnfold.currentTime=0;void smUnfold.play().catch(()=>{});}});
+          playUnfold:()=>playSmClip('unfold',smUnfold,0)});
         seonmiScope=new SeonmiScope({camera:sea.camera,ground:surfaceAt,target:seonmiLight.target,
           eye:()=>new Vector3(play!.boat.x,play!.lv+3,play!.boat.z),water:()=>play!.lv,now:()=>simT,canOpen,lock:archSync,
           restore:()=>{sea.setTimeOfDay(clock.hourOfDay(),moonBrightness(clock.t));rig.snap();},
-          stage:()=>{if(canOpen()&&seonmiTheatre){smTransition=true;void seonmiTheatre.open().finally(()=>{smTransition=false;discardMungapFrame=true;});}},
+          stage:()=>{if(canOpen()&&seonmiTheatre){smTransition=true;syncLocks();void seonmiTheatre.open().catch(()=>false).finally(()=>{smTransition=false;discardMungapFrame=true;syncLocks();syncButtons();});}},
           observe:async()=>{const r=await jr.loadSeonmi();const result=await jr.saveSeonmi(r.memory,{id:crypto.randomUUID(),action:'observe'});smMemory=result.memory;return result.ok;},
           reducedMotion:()=>actors.calm});
         smButton=document.createElement('button');smButton.id='smObserve';smButton.type='button';smButton.className='btn';smButton.hidden=true;smButton.disabled=true;

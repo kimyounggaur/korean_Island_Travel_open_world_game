@@ -73,6 +73,9 @@ export class SoyaBook {
     this.current=defaultSoya(generation);this.canWrite=true;this.temporary=!success;this.unsaved=false;this.clearing=false;this.emit();
     if(success)this.announce();
   }
+  restore(memory:SoyaMemory,writable:boolean):void{
+    this.life++;this.current=structuredClone(memory);this.canWrite=writable;this.temporary=false;this.unsaved=false;this.clearing=false;this.emit();
+  }
   mutate(change:SoyaMutation,expected=this.memory):Promise<SoyaWriteResult> {
     const life=this.life,baseline=structuredClone(expected),action=structuredClone(change);
     const rejected=():SoyaWriteResult=>({status:'conflict',memory:this.memory,persisted:false,changed:false});

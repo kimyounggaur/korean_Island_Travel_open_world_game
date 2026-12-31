@@ -158,7 +158,7 @@ export function buildSeungbongCabinScene(onAssetChange?:()=>void){
 /** At most one extra context; no frame animation/render loop. Context loss
  * switches to the accessible DOM picture/radio rather than blocking the game. */
 export function mountSeungbongCabinScene(container:HTMLElement,label:string,onFallback:()=>void){
-  let renderer:THREE.WebGLRenderer|null=null,resize:ResizeObserver|null=null,dead=false,lost=false;
+  let renderer:THREE.WebGLRenderer|null=null,resize:ResizeObserver|null=null,dead=false,lost=false,lastW=0,lastH=0;
   let redraw=()=>{};
   const model=buildSeungbongCabinScene(()=>{redraw();}),scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(38,1,.05,35);
   let view:CabinView='helm';
@@ -171,10 +171,10 @@ export function mountSeungbongCabinScene(container:HTMLElement,label:string,onFa
     // Both angles show actual shared geometry, not separate mockup images.
     if(view==='helm'){camera.position.set(3.55,3.18,2.33);camera.lookAt(-.14,.95,-1.48);}
     else {camera.position.set(2.95,2.50,4.60);camera.lookAt(-.63,.86,1.48);}
-    model.updateProduction(camera.position);renderer.setSize(w,h,false);renderer.render(scene,camera);
+    model.updateProduction(camera.position);if(w!==lastW||h!==lastH){lastW=w;lastH=h;renderer.setSize(w,h,false);}renderer.render(scene,camera);
   };
   redraw=render;
-  const contextLost=(e:Event)=>{e.preventDefault();lost=true;onFallback();};
+  const contextLost=(e:Event)=>{e.preventDefault();lost=true;resize?.disconnect();resize=null;onFallback();};
   const disposeRenderer=()=>{
     resize?.disconnect();resize=null;
     if(renderer){

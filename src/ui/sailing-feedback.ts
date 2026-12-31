@@ -41,10 +41,11 @@ export class SailingFeedback {
       const now = performance.now();
       const skill = result.promoted.find(k => result.memory.best[k] !== 'learning');
       let text = skill ? T.gain(T.skill[skill], result.memory.best[skill] === 'fluent') : T.entry;
+      const hasNotes = !!delta.notes && Object.keys(delta.notes).length > 0;
       if (result.temporary && !this.temporary) {
         text = T.temporary;
         this.temporary = true;
-      } else if (!result.added.length && !delta.notes) return;
+      } else if (!result.added.length && !hasNotes) return;
       else if (!skill && this.pending?.promoted) text = this.pending.text;
       this.pending = {text, ready:now+650, until:now+15000, promoted:!!skill || !!this.pending?.promoted};
     }).catch(() => { if (this.allowed()) this.toast.showIfIdle(T.temporary); });

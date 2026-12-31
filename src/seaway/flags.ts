@@ -7,7 +7,8 @@ export interface SeawayFlags {
 }
 
 export function seawayFlags(env: Record<string, unknown>, search: string, regionId: string | null): SeawayFlags {
-  const previews = new URLSearchParams(search).getAll('preview');
+  const allowPreview = env.PROD !== true || env.VITE_ALLOW_PREVIEW === '1';
+  const previews = allowPreview ? new URLSearchParams(search).getAll('preview') : [];
   const preview = previews.length === 1 ? previews[0] : '';
   const ink = (regionId === 'ijak' || regionId === 'deokjeok') &&
     (env.VITE_SEAWAY_INK === '1' || preview === 'seaway-ink');

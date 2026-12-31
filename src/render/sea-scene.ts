@@ -71,7 +71,7 @@ function makeUniforms() {
     uLin: { value: 0 },
     uHdr:{value:0},uSea:{value:0},uRip:{value:null as THREE.Texture|null},uLand:{value:null as THREE.Texture|null},uRockK:{value:1},
     uFoam:{value:null as THREE.Texture|null},uFoamCenter:{value:new THREE.Vector2()},
-    uMirror:{value:null as THREE.Texture|null},uMirrorMat:{value:new THREE.Matrix4()},uMirrorK:{value:.045},
+    uMirror:{value:null as THREE.Texture|null},uMirrorMat:{value:new THREE.Matrix4()},uMirrorK:{value:0},
 
     // CSS viewport coordinates are converted to drawing-buffer pixels by setUnderseaLens.
     uLens: { value: new THREE.Vector3(0, 0, 0) },
@@ -151,7 +151,7 @@ export class SeaScene {
     if (this.heightTex) this.heightTex.needsUpdate = true;
     this.detail?.restore();
     if(this.profileApplied){this.clearGfxResources();this.failures.clear();
-      if(this.flags.quality&&!this.query.fixed){this.governor.tier=this.governor.tier==='high'?'mid':'low';this.governor.scale=.85;this.tier=this.governor.tier;this.scale=this.governor.scale;}
+      if(this.flags.quality&&!this.query.fixed){this.governor.onContextRestored();this.tier=this.governor.tier;this.scale=this.governor.scale;}
       this.applyProfile();this.rememberQuality();}
     this.resize();
   };
@@ -290,22 +290,31 @@ export class SeaScene {
       this.post?.dispose();this.post=null;
       try{this.post=new PostChain(this.renderer,this.tier as 'mid'|'high');}catch{this.failures.add('post');}
     }
-    const detail=rich&&(f.ripples||f.rock||f.foam);
-    if(detail){this.detail??=new DetailTextures(this.renderer.capabilities.getMaxAnisotropy());this.detail.setTier(this.tier);this.U.uRip.value=this.detail.rip;this.U.uLand.value=this.detail.land;}
-    else if(this.detail){this.detail.dispose();this.detail=null;this.U.uRip.value=this.U.uLand.value=null;}
-    if(f.foam&&p.foam){if(!this.foam||this.foam.resolution!==p.foam){this.foam?.dispose();this.foam=new FoamField(p.foam as 512|1024);}
-      this.U.uFoam.value=this.foam.texture;this.U.uFoamCenter.value=this.foam.center;}
-    else{this.foam?.dispose();this.foam=null;this.U.uFoam.value=null;}
-    if(f.spray&&p.spray){
-      if(!this.spray||this.spray.particles.capacity!==p.spray){if(this.spray){this.spray.points.removeFromParent();this.spray.dispose();}
-        const gl=this.renderer.getContext();const max=gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1];
-        this.spray=new Spray(p.spray as 128|384,this.U,max);this.scene.add(this.spray.points);}
+    const detail=rich&&(f.ripples||f.rock||f.foam)&&!this.failures.has('detail');
+    if(detail){
+      try{this.detail??=new DetailTextures(this.renderer.capabilities.getMaxAnisotropy());this.detail.setTier(this.tier);this.U.uRip.value=this.detail.rip;this.U.uLand.value=this.detail.land;}
+      catch{this.detail?.dispose();this.detail=null;this.U.uRip.value=this.U.uLand.value=null;this.failures.add('detail');}
+    }else if(this.detail){this.detail.dispose();this.detail=null;this.U.uRip.value=this.U.uLand.value=null;}
+    if(f.foam&&p.foam&&!this.failures.has('foam')){
+      try{if(!this.foam||this.foam.resolution!==p.foam){this.foam?.dispose();this.foam=new FoamField(p.foam as 512|1024);}
+        this.U.uFoam.value=this.foam.texture;this.U.uFoamCenter.value=this.foam.center;}
+      catch{this.foam?.dispose();this.foam=null;this.U.uFoam.value=null;this.failures.add('foam');}
+    }else{this.foam?.dispose();this.foam=null;this.U.uFoam.value=null;}
+    if(f.spray&&p.spray&&!this.failures.has('spray')){
+      if(!this.spray||this.spray.particles.capacity!==p.spray){if(this.spray){this.spray.points.removeFromParent();this.spray.dispose();this.spray=null;}
+        try{const gl=this.renderer.getContext();const range=gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as ArrayLike<number>|null;const max=(range&&typeof range[1]==='number'&&range[1]>0)?range[1]:64;
+          this.spray=new Spray(p.spray as 128|384,this.U,max);this.scene.add(this.spray.points);}
+        catch{this.spray=null;this.failures.add('spray');}}
     }else if(this.spray){this.spray.points.removeFromParent();this.spray.dispose();this.spray=null;}
-    if(f.ibl&&rich)this.skyLight??=new SkyLight(this.renderer,this.scene,this.U,this.hemi);
-    else{this.skyLight?.dispose();this.skyLight=null;}
-    if(f.shadow2&&rich&&this.hf)this.farShadow??=new FarShadow(this.renderer,this.hf);
-    else{this.farShadow?.dispose();this.farShadow=null;}
-    if(!high||!f.mirror||!this.hf){this.mirror?.dispose();this.mirror=null;this.U.uMirror.value=null;}
+    if(f.ibl&&rich&&!this.failures.has('ibl')){
+      try{this.skyLight??=new SkyLight(this.renderer,this.scene,this.U,this.hemi);}
+      catch{this.skyLight?.dispose();this.skyLight=null;this.failures.add('ibl');}
+    }else{this.skyLight?.dispose();this.skyLight=null;}
+    if(f.shadow2&&rich&&this.hf&&!this.failures.has('shadow2')){
+      try{this.farShadow??=new FarShadow(this.renderer,this.hf);}
+      catch{this.farShadow?.dispose();this.farShadow=null;this.failures.add('shadow2');}
+    }else{this.farShadow?.dispose();this.farShadow=null;}
+    if(!high||!f.mirror||!this.hf||this.failures.has('mirror')){this.mirror?.dispose();this.mirror=null;this.U.uMirror.value=null;this.U.uMirrorK.value=0;}
     const shadowSize=f.shadow2?p.nearShadow:1024;
     if(this.sunL.shadow.mapSize.x!==shadowSize){this.sunL.shadow.mapSize.set(shadowSize,shadowSize);this.sunL.shadow.map?.dispose();this.sunL.shadow.map=null;this.sunL.shadow.needsUpdate=true;}
     if(this.water&&(this.waveEnabled!==f.waves||f.waves)){
@@ -318,18 +327,18 @@ export class SeaScene {
     else if(!f.waves)this.U.uSea.value=0;
     this.waveEnabled=f.waves;
     this.setTiles(f.tiles);
-    this.updateShaders();
-    if(high&&f.mirror&&this.hf&&!this.mirror){
-      this.mirror=new SeaMirror(this.renderer,this.scene,this.hf,this.terrainMat,this.U);
-      Object.assign(this.waterMat.uniforms,this.mirror.uniforms);
+    if(high&&f.mirror&&this.hf&&!this.mirror&&!this.failures.has('mirror')){
+      try{this.mirror=new SeaMirror(this.renderer,this.scene,this.hf,this.terrainMat,this.U);}
+      catch{this.mirror?.dispose();this.mirror=null;this.U.uMirror.value=null;this.U.uMirrorK.value=0;this.failures.add('mirror');}
     }
+    this.updateShaders();
     this.resize();
   }
   private updateShaders(){
     const f=this.flags,rich=this.tier!=='low',high=this.tier==='high';
-    const src=gfxShaderSources({waves:f.waves,sss:f.sss,ripples:rich&&f.ripples,skyrefl:rich&&f.skyrefl,foam:!!this.foam,rock:rich&&f.rock,rockHigh:high,mirror:high&&f.mirror,hdr:!!this.post});
+    const src=gfxShaderSources({waves:f.waves,sss:f.sss,ripples:rich&&f.ripples&&!!this.detail,skyrefl:rich&&f.skyrefl,foam:!!this.foam,rock:rich&&f.rock&&!!this.detail,rockHigh:high,mirror:!!this.mirror,hdr:!!this.post});
     const update=(m:THREE.ShaderMaterial,v:string,frag:string,water:boolean)=>{
-      const n=shoreMaterial(this.U,v,frag,water,{farShadow:this.farShadow?.uniforms});
+      const n=shoreMaterial(this.U,v,frag,water,{farShadow:this.farShadow?.uniforms,hdr:!!this.post});
       m.vertexShader=n.vertexShader;m.fragmentShader=n.fragmentShader;
       // Keep renderer-owned light uniform wrappers: unchanged program signatures may reuse cached lighting.
       Object.assign(m.uniforms,this.U,this.farShadow?.uniforms);
@@ -483,6 +492,7 @@ export class SeaScene {
   }
 
   resize(): void {
+    if (this.contextLost) return;
     const w = innerWidth;
     const h = innerHeight;
     this.renderer.setPixelRatio(this.baseDpr*(this.post?1:this.scale));
@@ -513,9 +523,9 @@ export class SeaScene {
     this.farShadow?.setSun(sun);
     const plan=this.frameBudget.choose({ibl:this.skyLight?.needsUpdate(this.hour,fog,now,iblSize),shadow:this.U.uShadow.value>0&&this.farShadow?.needsUpdate(sun,focus),mirror:!!this.mirror&&!this.mirror.failed});
     this.lastTask=plan.task;
-    if(plan.task==='ibl'){this.skyLight?.update(this.hour,fog,now,iblSize);if(this.skyLight?.failed)this.failures.add('ibl');}
-    else if(plan.task==='shadow'){this.farShadow?.update(sun,focus);if(this.farShadow?.failed)this.failures.add('shadow2');}
-    else if(plan.task==='mirror'){this.mirror?.update(this.camera,this.U.uWater.value,this.boat);if(this.mirror?.failed)this.failures.add('mirror');}
+    if(plan.task==='ibl'){this.skyLight?.update(this.hour,fog,now,iblSize);if(this.skyLight?.failed){this.failures.add('ibl');this.skyLight.dispose();this.skyLight=null;}}
+    else if(plan.task==='shadow'){this.farShadow?.update(sun,focus);if(this.farShadow?.failed){this.failures.add('shadow2');this.farShadow.dispose();this.farShadow=null;this.updateShaders();}}
+    else if(plan.task==='mirror'){this.mirror?.update(this.camera,this.U.uWater.value,this.boat);if(this.mirror?.failed){this.failures.add('mirror');this.mirror.dispose();this.mirror=null;this.U.uMirror.value=null;this.U.uMirrorK.value=0;this.updateShaders();}}
     if(this.foam&&!plan.skipFoam){const b=this.boatPoint??this.boat?.position??this.camera.position;this.foam.render(this.renderer,this.U.uTime.value,b.x,b.z);}
     if(this.post){
       const r=this.renderer,post=this.post, former=r.getRenderTarget(),lin=this.U.uLin.value,hdr=this.U.uHdr.value;
@@ -552,11 +562,7 @@ export class SeaScene {
 
   private captureFrame(cam: THREE.Camera, w: number, h: number, quality: number, undersea: boolean): string {
     if (this.contextLost) throw new Error('WebGL context lost');
-    if (!this.rt || this.rt.width !== w || this.rt.height !== h) {
-      this.rt?.dispose();
-      this.rt = new THREE.WebGLRenderTarget(w, h, { depthBuffer: true });
-      this.rt.texture.colorSpace = THREE.SRGBColorSpace;
-    }
+    const usePhotoPost = !!(this.post && this.tier !== 'low' && (this.flags.grade || (this.flags.rays && this.tier === 'high')));
     const sp = this.sky.position.clone();
     const formerTarget = this.renderer.getRenderTarget();
     const face=this.renderer.getActiveCubeFace(),mip=this.renderer.getActiveMipmapLevel();
@@ -579,15 +585,20 @@ export class SeaScene {
       if (undersea) this.U.uLens.value.set(w*.5, h*.5, Math.hypot(w,h));
       px = new Uint8Array(w*h*4);
       const drawPhoto=()=>{
-        if(this.post&&this.flags.grade&&this.tier!=='low'){
-          photoPost=new PostChain(this.renderer,this.tier);
+        if(usePhotoPost){
+          photoPost=new PostChain(this.renderer,this.tier as 'mid'|'high');
           photoPost.setSize(w,h);output=makePhotoOutput(w,h);
           this.U.uHdr.value=Number(photoPost.hdr);this.renderer.setRenderTarget(photoPost.target);this.renderer.render(this.scene,cam);
           photoPost.finish({...this.postOptions(cam),photo:true,output});
           this.renderer.readRenderTargetPixels(output,0,0,w,h,px);
         }else{
+          if (!this.rt || this.rt.width !== w || this.rt.height !== h) {
+            this.rt?.dispose();
+            this.rt = new THREE.WebGLRenderTarget(w, h, { depthBuffer: true });
+            this.rt.texture.colorSpace = THREE.SRGBColorSpace;
+          }
           this.U.uHdr.value=0;this.renderer.setRenderTarget(this.rt);this.renderer.clear();this.renderer.render(this.scene,cam);
-          this.renderer.readRenderTargetPixels(this.rt!,0,0,w,h,px);
+          this.renderer.readRenderTargetPixels(this.rt,0,0,w,h,px);
         }
       };
       if(this.mirror&&cam instanceof THREE.PerspectiveCamera)this.mirror.withPhoto(cam,this.U.uWater.value,w,h,this.touch,drawPhoto,this.boat);else drawPhoto();

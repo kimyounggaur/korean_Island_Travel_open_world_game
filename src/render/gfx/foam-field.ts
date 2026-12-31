@@ -47,6 +47,19 @@ export class FoamStamps{
     }
     return active;
   }
+  fill(now:number,out:Float32Array):number{
+    let n=0;
+    for(let i=0;i<FOAM_CAPACITY;i++){
+      const s=this.stamps[i];if(!s)continue;
+      const age=now-s.born;
+      if(age>=FOAM_LIFETIME){this.stamps[i]=null;continue;}
+      if(age<0)continue;
+      const o=n*4;
+      out[o]=s.x;out[o+1]=s.z;out[o+2]=s.r0+s.spread*age;out[o+3]=s.strength*Math.pow(1-age/FOAM_LIFETIME,1.5);
+      n++;
+    }
+    return n;
+  }
 }
 export function foamCenter(x:number,z:number,resolution:number){
   const pixel=FOAM_WORLD_SIZE/resolution;
@@ -60,6 +73,8 @@ export class FoamField{
   private readonly camera=new THREE.Camera();
   private readonly geom=new THREE.InstancedBufferGeometry();
   private readonly stamp=new THREE.InstancedBufferAttribute(new Float32Array(FOAM_CAPACITY*4),4).setUsage(THREE.DynamicDrawUsage);
+  private readonly clearColor=new THREE.Color();
+  private wasEmpty=false;
   private readonly material=new THREE.ShaderMaterial({
     uniforms:{center:{value:this.center}},depthTest:false,depthWrite:false,transparent:true,
     blending:THREE.CustomBlending,blendSrc:THREE.OneFactor,blendDst:THREE.OneFactor,blendEquation:THREE.MaxEquation,
@@ -91,20 +106,23 @@ export class FoamField{
   }
   get texture(){return this.target.texture;}
   render(renderer:THREE.WebGLRenderer,now:number,x:number,z:number){
+    const count=this.stamps.fill(now,this.stamp.array as Float32Array);
+    if(count===0&&this.wasEmpty)return;
+    this.wasEmpty=count===0;
     const c=foamCenter(x,z,this.resolution);
     this.center.set(c.x,c.z);
-    const data=this.stamps.active(now);
-    for(let i=0;i<data.length;i++){const s=data[i];this.stamp.setXYZW(i,s.x,s.z,s.radius,s.alpha);}
-    this.geom.instanceCount=data.length;this.stamp.needsUpdate=true;
+    this.geom.instanceCount=count;this.stamp.needsUpdate=true;
     const oldTarget=renderer.getRenderTarget(),oldFace=renderer.getActiveCubeFace(),oldMip=renderer.getActiveMipmapLevel(),
-      oldColor=renderer.getClearColor(new THREE.Color()),oldAlpha=renderer.getClearAlpha();
+      oldColor=renderer.getClearColor(this.clearColor),oldAlpha=renderer.getClearAlpha(),oldAuto=renderer.autoClear;
     try{
       renderer.setRenderTarget(this.target);
       // Target has its own full-size viewport/scissor. Avoid mutating global
       // logical-pixel viewport setters, especially on DPR > 1.
+      renderer.autoClear=false;
       renderer.setClearColor(0,0);renderer.clear(true,false,false);
-      if(data.length)renderer.render(this.scene,this.camera);
+      if(count)renderer.render(this.scene,this.camera);
     }finally{
+      renderer.autoClear=oldAuto;
       renderer.setRenderTarget(oldTarget,oldFace,oldMip);
       renderer.setClearColor(oldColor,oldAlpha);
     }

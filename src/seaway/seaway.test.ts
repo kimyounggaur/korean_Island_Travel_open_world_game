@@ -73,6 +73,10 @@ describe('seaway feature grants',()=>{
     expect(sailingFeatures({VITE_SEAWAY_INK:'1'},'','ijak').seamarkAvailable).toBe(true);
     expect(sailingFeatures({VITE_SAILING_PREVIEW:'0'},'?preview=seaway-ink','ijak').seamarkAvailable).toBe(false);
     expect(sailingFeatures({},'?preview=seaway-ink','deokjeok').seamarkAvailable).toBe(false);
+    expect(seawayFlags({PROD:true},'?preview=seaway-all','ijak')).toEqual({pick:false,guide:false,close:false,ink:false});
+    expect(seawayFlags({PROD:true,VITE_ALLOW_PREVIEW:'1'},'?preview=seaway-pick','ijak')).toEqual({pick:true,guide:false,close:false,ink:false});
+    expect(sailingFeatures({PROD:true},'?preview=seaway-all','ijak').seamarkAvailable).toBe(false);
+    expect(sailingFeatures({PROD:true,VITE_ALLOW_PREVIEW:'1'},'?preview=seaway-all','ijak').seamarkAvailable).toBe(true);
   });
 });
 

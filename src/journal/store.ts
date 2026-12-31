@@ -25,7 +25,7 @@ import { invalidCabinLinks } from '../deokjeok/links';
 import { ARCHIPELAGO_MEMORY_KEY, ARCHIPELAGO_CHANNEL, applyArchipelago, decodeArchipelago, equal as archEqual,
   reconcileMungap, selectExisting, type ArchipelagoRead, type ArchipelagoMemory, type ArchipelagoOperation, type ArchipelagoResult } from '../archipelago/memory';
 import { reconcileReferences } from '../archipelago/references';
-import { SEONMI_MEMORY_KEY, decodeSeonmi, applySeonmi, type SeonmiRead, type SeonmiStamp, type SeonmiOperation, type SeonmiResult } from '../seonmi/model';
+import { SEONMI_MEMORY_KEY, SEONMI_CHANNEL, decodeSeonmi, applySeonmi, type SeonmiRead, type SeonmiStamp, type SeonmiOperation, type SeonmiResult } from '../seonmi/model';
 import { sourceChoices } from '../seonmi/links';
 import {
   applySeungbong, cloneSeungbong, decodeSeungbong, resolveSoundGreeting, resolveSoundPhoto, resolveSoijakCover,
@@ -370,6 +370,10 @@ function mungapChanged(before: MungapMemory, after: MungapMemory): boolean {
 function notifyArchipelago(memory:Pick<ArchipelagoMemory,'generation'|'epoch'|'version'>):void {
   if(typeof window==='undefined'||typeof BroadcastChannel==='undefined')return;
   try{const c=new BroadcastChannel(ARCHIPELAGO_CHANNEL);c.postMessage({generation:memory.generation,epoch:memory.epoch,version:memory.version});c.close();}catch{/* next read will verify */}
+}
+function notifySeonmi(memory:Pick<SeonmiStamp,'generation'|'epoch'|'version'>):void {
+  if(typeof window==='undefined'||typeof BroadcastChannel==='undefined')return;
+  try{const c=new BroadcastChannel(SEONMI_CHANNEL);c.postMessage({generation:memory.generation,epoch:memory.epoch,version:memory.version});c.close();}catch{/* next read will verify */}
 }
 function readArchipelago(raw:unknown,shared:unknown,deokjeok:unknown,soya:unknown,mungap:unknown,persisted:boolean,project=true):ArchipelagoRead {
   const common=decodeIjak(shared),g=common.memory.generation;
@@ -1011,6 +1015,7 @@ class IdbStore implements JournalStore {
       const current=await this.readSeonmiMeta(meta,tx.objectStore(S_PHOTOS)),result=applySeonmi(current,expected,operation);
       if(result.ok&&result.changed)meta.put(result.memory);
       await done;
+      if(result.ok&&result.changed)notifySeonmi(result.memory);
       return result;
     }catch(e){try{tx.abort();}catch{/* already complete */}await done.catch(()=>{});throw e;}
   }
@@ -1057,6 +1062,7 @@ class IdbStore implements JournalStore {
       await done;
       notifyMungap(next.generation, 0, 0);
       notifyArchipelago({generation:next.generation,epoch:0,version:0});
+      notifySeonmi({generation:next.generation,epoch:0,version:0});
       return next;
     } catch (e) {
       try { tx.abort(); } catch { /* 이미 종료 */ }

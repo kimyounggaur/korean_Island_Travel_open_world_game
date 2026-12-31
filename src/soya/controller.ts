@@ -166,7 +166,7 @@ export class SoyaController {
  }
  reset(){this.cancel();this.d.ecology?.reset();this.enterTime=0;this.ready=false;this.nearbyTalk=false;this.away=0;this.departed=false;this.returning=false;this.visitCount=0;this.context.hidden=true;}
  dispose(){if(this.disposed)return;this.cancel();this.disposed=true;this.unsubscribe();document.removeEventListener('keydown',this.keyListener,true);this.context.remove();this.dialog.remove();}
- private keydown(e:KeyboardEvent){if(!this.isOpen)return;if(e.code==='Escape'){e.preventDefault();e.stopImmediatePropagation();this.cancel();return;}
+ private keydown(e:KeyboardEvent){if(!this.isOpen)return;if(e.code==='Escape'){if(e.isComposing)return;e.preventDefault();e.stopImmediatePropagation();this.cancel();return;}
   if(e.code==='Tab'||e.code==='Enter'||e.code==='Space'){e.stopImmediatePropagation();return;}
   // Native range/select arrow controls remain usable; game handlers do not receive input.
   if(e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement){e.stopImmediatePropagation();return;}
@@ -232,7 +232,7 @@ export class SoyaController {
   const footer=el('div','sy-row');if(this.hasField)footer.append(btn(SOYA_T_TEXT.controller_113,()=>this.openStars()),btn(SOYA_T_TEXT.controller_114,()=>this.openSeason()));footer.append(btn(SOYA_T_TEXT.controller_115,()=>this.openExample()));this.content.append(footer,el('p','sy-muted',SOYA_T_TEXT.controller_116));this.notice.textContent=this.memoryText();
  }
  private details(page:SoyaPage,sample:SoyaSample){const info=el('div','sy-detail-box');info.append(el('p','',`${SOYA_T_TEXT.controller_117}${EVIDENCE[sample.evidence]} · ${LABEL[sample.subject]} · ${ACTION[sample.action]??sample.action}`),el('p','',`${SOYA_T_TEXT.controller_118}${page.frameRev} · ${page.terrainRev} · ${signed(sample.heightMm)}`),el('p','',sample.waterlineY.filter(n=>n!==null).length<8?SOYA_T_TEXT.controller_119:SOYA_T_TEXT.controller_120));const b=btn(SOYA_T_TEXT.controller_039,()=>info.remove());info.append(b);this.content.append(info);b.focus();}
- private async changeBoard(ref:Ref|null,expected:SoyaMemory){if(this.busy||!this.d.book.writable)return;this.busy=true;const n=++this.request;const r=await this.d.book.setBoard(ref,expected);if(n!==this.request||!this.isOpen)return;this.busy=false;if(r.status==='updated'){this.openBook(ref??undefined,true);this.notice.textContent=r.persisted?(ref?SOYA_T_TEXT.controller_121:SOYA_T_TEXT.controller_122):SOYA_T_TEXT.controller_123;}else this.notice.textContent=SOYA_T_TEXT.controller_124;}
+ private async changeBoard(ref:Ref|null,expected:SoyaMemory){if(this.busy||!this.d.book.writable)return;this.busy=true;const n=++this.request;try{const r=await this.d.book.setBoard(ref,expected);if(n!==this.request||!this.isOpen)return;if(r.status==='updated'){this.openBook(ref??undefined,true);this.notice.textContent=r.persisted?(ref?SOYA_T_TEXT.controller_121:SOYA_T_TEXT.controller_122):SOYA_T_TEXT.controller_123;}else this.notice.textContent=SOYA_T_TEXT.controller_124;}finally{if(n===this.request)this.busy=false;}}
  private confirmDelete(ref:Ref){if(this.busy||!this.d.book.writable)return;const mem=this.d.book.memory;const impact=deletionImpact(mem,ref);const selected=getSample(mem,ref);if(!selected)return;const box=el('div','sy-detail-box');box.append(el('h3','',SOYA_T_TEXT.controller_125),el('p','',`${sampleTitle(selected.sample)}${impact.board?SOYA_T_TEXT.controller_126:''}${impact.pair?SOYA_T_TEXT.controller_127:''}${impact.last?SOYA_T_TEXT.controller_128:''}`),el('p','sy-muted',SOYA_T_TEXT.controller_129));
   const no=btn(SOYA_T_TEXT.controller_130,()=>box.remove());const yes=btn(SOYA_T_TEXT.controller_131,()=>void this.deleteRef(ref,mem),'sy-btn sy-primary');box.append(no,yes);this.content.append(box);no.focus();}
  private async deleteRef(ref:Ref,expected:SoyaMemory){if(this.busy)return;this.busy=true;const n=++this.request;try{const r=await this.d.book.deleteSample(ref,expected);if(n!==this.request||!this.isOpen)return;if(r.status==='updated'){this.openBook(undefined,true);this.notice.textContent=SOYA_T_TEXT.controller_132;}else this.notice.textContent=SOYA_T_TEXT.controller_133;}finally{if(n===this.request)this.busy=false;}}
@@ -278,12 +278,12 @@ export class SoyaController {
  private openCamp(){
   const point=this.d.layout?.points.C;
   if(!point||!this.d.layout?.gameOnlyExtensions||!this.fieldReady()||!this.near(point,.48))return;
-  const init=this.d.book.memory;this.start('camp',T.campTitle);
+  const init=this.d.book.memory;this.start('camp',T.campTitle);const n=this.request;
   this.content.append(createCampPanel({initial:init.camp,ground:translatedCampGround(this.d.ground,point),
     apply:async camp=>{
-      if(!this.isOpen||this.mode!=='camp'||!this.fieldReady()||!this.near(point,.48))return false;
-      const r=await this.d.book.updateSettings({camp},init);return r.status==='updated';
-    },close:()=>this.cancel()}));
+      if(n!==this.request||!this.isOpen||this.mode!=='camp'||!this.fieldReady()||!this.near(point,.48))return false;
+      const r=await this.d.book.updateSettings({camp},init);return n===this.request&&this.isOpen&&r.status==='updated';
+    },close:()=>{if(n===this.request&&this.isOpen)this.cancel();}}));
  }
  private openTidal(){
   const route=this.d.layout?.tidalSpur;
@@ -303,6 +303,6 @@ export class SoyaController {
   // observation area. Boat, berth, records and world time stay untouched.
   p.pl.x=d.x;p.pl.z=d.z;this.d.toast(T.tidalRecalled);this.d.syncLocks();
  }
- private openSeason(){const init=this.d.book.memory;this.start('season',SOYA_T_TEXT.controller_171);this.content.append(createSeasonPanel({initial:init.season,canApply:()=>this.d.book.writable&&!this.d.blocked(),apply:async s=>{const r=await this.d.book.updateSettings({season:s},init);if(r.status==='updated'&&this.isOpen){this.notice.textContent=r.persisted?SOYA_T_TEXT.controller_172:SOYA_T_TEXT.controller_173;return true;}return false;},close:()=>this.openBook(undefined,true)}));}
- private openStars(){const init=this.d.book.memory;this.start('stars',SOYA_T_TEXT.controller_113);this.content.append(createStarPanel({existing:init.stars,hour:this.data?.hour??12,skyAvailable:!!this.d.layout?.gameOnlyExtensions&&this.fieldReady()&&this.near(this.d.layout.points.S,1.2),apply:async stars=>{const r=await this.d.book.updateSettings({stars},this.d.book.memory);if(r.status==='updated'&&this.isOpen){this.notice.textContent=r.persisted?SOYA_T_TEXT.controller_174:SOYA_T_TEXT.controller_173;return true;}return false;},close:()=>this.openBook(undefined,true)}));}
+ private openSeason(){const init=this.d.book.memory;this.start('season',SOYA_T_TEXT.controller_171);const n=this.request;let savedNotice='';this.content.append(createSeasonPanel({initial:init.season,canApply:()=>n===this.request&&this.d.book.writable&&!this.d.blocked(),apply:async s=>{if(n!==this.request||!this.isOpen)return false;const r=await this.d.book.updateSettings({season:s},init);if(n!==this.request||!this.isOpen)return false;if(r.status==='updated'){savedNotice=r.persisted?SOYA_T_TEXT.controller_172:SOYA_T_TEXT.controller_173;this.notice.textContent=savedNotice;return true;}return false;},close:()=>{if(n!==this.request||!this.isOpen)return;this.openBook(undefined,true);if(savedNotice)this.notice.textContent=savedNotice;}}));}
+ private openStars(){const init=this.d.book.memory;this.start('stars',SOYA_T_TEXT.controller_113);const n=this.request;let savedNotice='';this.content.append(createStarPanel({existing:init.stars,hour:this.data?.hour??12,skyAvailable:!!this.d.layout?.gameOnlyExtensions&&this.fieldReady()&&this.near(this.d.layout.points.S,1.2),apply:async stars=>{if(n!==this.request||!this.isOpen)return false;const r=await this.d.book.updateSettings({stars},init);if(n!==this.request||!this.isOpen)return false;if(r.status==='updated'){savedNotice=r.persisted?SOYA_T_TEXT.controller_174:SOYA_T_TEXT.controller_173;this.notice.textContent=savedNotice;return true;}return false;},close:()=>{if(n!==this.request||!this.isOpen)return;this.openBook(undefined,true);if(savedNotice)this.notice.textContent=savedNotice;}}));}
 }

@@ -5,7 +5,8 @@
   width:min(376px,calc(100vw - 340px));color:#fff0cf;pointer-events:auto;
   font-size:calc(.91rem * var(--rt,1));line-height:1.38
 }
-.sb-context{display:grid;gap:8px;justify-items:stretch;justify-content:stretch}
+.sb-context{display:grid;gap:8px;justify-items:stretch;justify-content:stretch;pointer-events:none}
+.sb-context>*{pointer-events:auto}
 .sb-context-action{justify-self:center}
 .sb-context .sb-context-action{
   background:#244554;border:2px solid #f1ddb2;border-radius:12px;

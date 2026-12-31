@@ -140,10 +140,10 @@ export class MungapAboard {
   private setMemory(memory: MungapMemory, writable: boolean, archRead?: ArchipelagoRead): void {
     if (this.disposed) return;
     const old = this.memory;
-    if (!writable) this.writable=false;
     if (old && (memory.generation < old.generation ||
       (memory.generation === old.generation && (memory.epoch < old.epoch ||
       (memory.epoch === old.epoch && memory.version < old.version))))) return;
+    if (!writable) this.writable=false;
     if (old && (old.generation !== memory.generation || old.epoch !== memory.epoch)) {
       this.discontinuity();this.growthClock.reset();
       if(this.isOpen) this.panel.close(true);
@@ -293,7 +293,7 @@ export class MungapAboard {
     this.scene.tickLife(this.options.hour?.()??12,dt,local,!this.options.active()||this.options.blocked()||this.isOpen||document.hidden||this.options.timeSkipping());
     this.display(g);
     const m=this.memory,eligible=!!m&&this.writable&&land&&document.hasFocus()&&!this.options.blocked()&&!this.isOpen&&m.plants.some(p=>p.watered&&p.growthMs<120000&&m.pots.some(pot=>pot.plantId===p.id&&pot.location!=='storage'));
-    this.growthClock.sample(dt,eligible,m?`${m.generation}:${m.epoch}:${m.version}`:'');
+    this.growthClock.sample(dt,eligible,m?`${m.generation}:${m.epoch}`:'');
     if(!this.growthPending&&!this.autoPending&&eligible)void this.saveGrowth();
     this.autoCooldown = Math.max(0, this.autoCooldown - (Number.isFinite(dt) && dt > 0 ? dt : 0));
     if(!this.memory||this.growthPending||this.autoPending||!this.writable||this.autoCooldown>0) return;
@@ -309,15 +309,15 @@ export class MungapAboard {
     }).catch(()=>{ this.autoCooldown=2; this.options.notify(T.saveFailed); }).finally(()=>{this.autoPending=false;});
   }
   async open(override?:'garden'|'workshop'):Promise<void> {
-    if(this.isOpen) return;
+    if(this.disposed||this.isOpen) return;
     const land=this.landActivity();
     const place:MungapPanelPlace|null=override?(this.onLand()&&(override!=='garden'||land?.place==='garden')?override:null):land?.place??null;
     if(place&&!this.options.blocked()){
       this.opening=true;this.landOpening=true;
       this.options.neutral();this.discontinuity();this.options.lock();
-      try{await this.queue;await this.saveGrowth(true);if(!this.onLand())throw Error('land context ended');await this.panel.open(override==='garden'?this.toolsButton:override==='workshop'?this.bagButton:this.entry,place,override==='workshop'?'inventory':undefined);}
-      catch{this.options.notify(T.openFailed);this.panel.close(true);this.closed();}
-      finally{this.opening=false;this.options.lock();}
+      try{await this.queue;if(this.disposed)return;await this.saveGrowth(true);if(this.disposed)return;if(!this.onLand())throw Error('land context ended');await this.panel.open(override==='garden'?this.toolsButton:override==='workshop'?this.bagButton:this.entry,place,override==='workshop'?'inventory':undefined);}
+      catch{if(!this.disposed){this.options.notify(T.openFailed);this.panel.close(true);this.closed();}}
+      finally{this.opening=false;if(!this.disposed)this.options.lock();}
       return;
     }
     if(override)return;
@@ -332,14 +332,16 @@ export class MungapAboard {
     this.discontinuity();
     this.options.lock();
     try {
-      await this.queue;await this.saveGrowth(true);await this.panel.open(this.entry);
+      await this.queue;if(this.disposed)return;await this.saveGrowth(true);if(this.disposed)return;await this.panel.open(this.entry);
     } catch {
-      this.options.notify(T.openFailed);
-      this.panel.close(true);
-      this.closed();
+      if(!this.disposed){
+        this.options.notify(T.openFailed);
+        this.panel.close(true);
+        this.closed();
+      }
     } finally {
       this.opening=false;
-      this.options.lock();
+      if(!this.disposed)this.options.lock();
     }
   }
   private closed():void {

@@ -64,15 +64,29 @@ export function planMappedLandDecor(walks:readonly MappedWalk[], link:MappedBrid
  return out;
 }
 
-async function loadModel(id:LandAssetId):Promise<GLTF>{
+async function loadModel(id:LandAssetId,loader:GLTFLoader):Promise<GLTF>{
  const controller=new AbortController(),timer=window.setTimeout(()=>controller.abort(),18000);
  try{
   const r=await fetch(import.meta.env.BASE_URL+'models/dj-map/'+names[id]+'.glb',{signal:controller.signal});
   if(!r.ok)throw new Error('HTTP '+r.status);
-  const gltf=await new GLTFLoader().parseAsync(await r.arrayBuffer(),'');
+  const gltf=await loader.parseAsync(await r.arrayBuffer(),'');
   if(!gltf.scene.children.length)throw new Error('Empty model');
   return gltf;
  }finally{window.clearTimeout(timer);}
+}
+function disposeObjectResources(root:THREE.Object3D,withMaterials:boolean):void{
+ const geos=new Set<THREE.BufferGeometry>(),mats=new Set<THREE.Material>(),tex=new Set<THREE.Texture>();
+ root.traverse(o=>{
+  const m=o as THREE.Mesh;
+  if(m.isMesh){
+   if(m.geometry)geos.add(m.geometry);
+   if(withMaterials)for(const mat of Array.isArray(m.material)?m.material:[m.material])if(mat)mats.add(mat);
+   if((m as THREE.InstancedMesh).isInstancedMesh)(m as THREE.InstancedMesh).dispose();
+  }
+ });
+ for(const mat of mats){for(const v of Object.values(mat))if(v instanceof THREE.Texture)tex.add(v);mat.dispose();}
+ for(const t of tex){t.dispose();if(typeof ImageBitmap!=='undefined'&&t.image instanceof ImageBitmap)t.image.close();}
+ for(const g of geos)g.dispose();
 }
 function parts(model:GLTF):Part[]{
  model.scene.updateMatrixWorld(true);
@@ -85,14 +99,17 @@ function parts(model:GLTF):Part[]{
  });
  return out;
 }
-function instances(model:GLTF, matrices:THREE.Matrix4[], name:string):THREE.Group{
+function instancesFromParts(list:readonly Part[], matrices:THREE.Matrix4[], name:string):THREE.Group{
  const group=new THREE.Group();group.name='dj-asset-'+name;
- for(const p of parts(model)){
+ for(const p of list){
   const m=new THREE.InstancedMesh(p.geometry,p.material,matrices.length);
   m.name='dj-asset-'+name;matrices.forEach((matrix,i)=>m.setMatrixAt(i,matrix));
   m.instanceMatrix.needsUpdate=true;m.computeBoundingSphere();m.receiveShadow=true;group.add(m);
  }
  return group;
+}
+function instances(model:GLTF, matrices:THREE.Matrix4[], name:string):THREE.Group{
+ return instancesFromParts(parts(model),matrices,name);
 }
 function positionMatrix(x:number,y:number,z:number,yaw:number,sx=1,sy=1,sz=1):THREE.Matrix4{
  return new THREE.Matrix4().compose(new THREE.Vector3(x,y,z),new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),yaw),new THREE.Vector3(sx,sy,sz));
@@ -219,49 +236,73 @@ export interface MappedLandArt {
  missing:LandAssetId[];
  decor:LandDecor;
  update(camera:THREE.Vector3):void;
+ dispose():void;
 }
 /** Keep collision and traversal authoritative. Failed downloads leave the original renderer visible. */
 export async function createMappedLandArt(opts:{
  walks:MappedWalk[];link:MappedBridge|null;ground:HeightAt;decor:LandDecor;
  bridgeFallback:THREE.Group|undefined;fallback:THREE.Group;coast:CoastalBatches|undefined;
 }):Promise<MappedLandArt>{
- const ids=Object.keys(names) as LandAssetId[];
- const results=await Promise.allSettled(ids.map(loadModel));
+ const sites=opts.walks.map(w=>w.site);
+ const needSet=new Set<LandAssetId>();
+ if(opts.link&&opts.bridgeFallback){needSet.add('deck');needSet.add('approach');needSet.add('pillar');}
+ if(sites.length){needSet.add('pier');needSet.add('fender');}
+ if(sites.some(s=>s.ramp))needSet.add('ramp');
+ for(const id of ['rail','bench','sign','rock','grass','pine'] as const)if(opts.decor[id]?.length)needSet.add(id);
+ const ids=(Object.keys(names) as LandAssetId[]).filter(id=>needSet.has(id));
+ const loader=new GLTFLoader();
+ const results=await Promise.allSettled(ids.map(id=>loadModel(id,loader)));
  const models:Partial<Record<LandAssetId,GLTF>>={};
+ const usedModels=new Set<LandAssetId>();
  ids.forEach((id,i)=>{const r=results[i];if(r.status==='fulfilled')models[id]=r.value;else console.warn('[IIV] Mapped land asset fallback:',id,r.reason);});
  const group=new THREE.Group();group.name='mapped-land-assets';
- const sites=opts.walks.map(w=>w.site);
  const chunks:Chunk[]=[];
  const commit:(()=>void)[]=[];
  if(opts.link&&opts.bridgeFallback&&models.deck&&models.approach&&models.pillar){
   try{
    chunks.push(...bridgeChunks(opts.link.bridge,models.deck,models.approach,models.pillar,opts.ground));
    for(const c of chunks)group.add(c.fallback,c.detail);
+   usedModels.add('deck');usedModels.add('approach');usedModels.add('pillar');
    commit.push(()=>{if(opts.bridgeFallback)opts.bridgeFallback.visible=false;});
-  }catch(e){console.warn('[IIV] Bridge artwork fallback:',e);for(const c of chunks){c.fallback.removeFromParent();c.detail.removeFromParent();}chunks.length=0;}
+  }catch(e){console.warn('[IIV] Bridge artwork fallback:',e);for(const c of chunks){disposeObjectResources(c.fallback,true);disposeObjectResources(c.detail,true);c.fallback.removeFromParent();c.detail.removeFromParent();}chunks.length=0;}
  }
  if(sites.length&&models.pier){
   // An InstancedMesh has a single bounding volume. Group by port rather
   // than across the entire archipelago so distant off-screen piers can be
   // culled instead of drawing all their high-detail modules each frame.
+  const pierParts=parts(models.pier);let added=false;
   for(const site of sites){
    const matrices=pierDeckMatrices([site]);
-   if(matrices.length)group.add(instances(models.pier,matrices,'pier'));
+   if(matrices.length){group.add(instancesFromParts(pierParts,matrices,'pier'));added=true;}
   }
+  if(added)usedModels.add('pier');else pierParts.forEach(p=>p.geometry.dispose());
   commit.push(()=>{hide(opts.fallback,['pier-decks']);opts.coast?.disable('pier_deck');});
  }
  if(sites.some(s=>s.ramp)&&models.ramp){
-  group.add(rampGroup(models.ramp,sites));
+  group.add(rampGroup(models.ramp,sites));usedModels.add('ramp');
   commit.push(()=>{hide(opts.fallback,['pier_ramp','pier-ramp-fixed']);opts.coast?.disable('pier_ramp');});
  }
- if(sites.length&&models.fender)for(const site of sites){const matrices=fenderMatrices([site]);if(matrices.length)group.add(instances(models.fender,matrices,'fender'));}
+ if(sites.length&&models.fender){
+  const fenderParts=parts(models.fender);let added=false;
+  for(const site of sites){const matrices=fenderMatrices([site]);if(matrices.length){group.add(instancesFromParts(fenderParts,matrices,'fender'));added=true;}}
+  if(added)usedModels.add('fender');else fenderParts.forEach(p=>p.geometry.dispose());
+ }
  for(const id of ['rail','bench','sign','rock','grass','pine'] as const){
   const items=opts.decor[id]??[],model=models[id];
-  if(model&&items.length)group.add(instances(model,items.map(v=>positionMatrix(v.p.x,v.y,v.p.z,v.yaw,v.scale,v.scale,v.scale)),id));
+  if(model&&items.length){group.add(instances(model,items.map(v=>positionMatrix(v.p.x,v.y,v.p.z,v.yaw,v.scale,v.scale,v.scale)),id));usedModels.add(id);}
+ }
+ for(const id of ids){
+  const model=models[id];
+  if(model)disposeObjectResources(model.scene,!usedModels.has(id));
  }
  commit.forEach(apply=>apply());
  return {group,loaded:ids.filter(id=>!!models[id]),missing:ids.filter(id=>!models[id]),decor:opts.decor,
   update(camera){
    for(const c of chunks){const near=c.center.distanceToSquared(camera)<22*22;c.detail.visible=near;c.fallback.visible=!near;}
+  },
+  dispose(){
+   group.removeFromParent();
+   disposeObjectResources(group,true);
+   chunks.length=0;
   }};
 }

@@ -159,6 +159,7 @@ export class MapSheet {
   private records: MapRecords = EMPTY_RECORDS;
   private now: MapNow | Pick<MapNow, 'lv'> | null = null;
   private nowRt = 0;
+  private depthNoticeTimer = 0;
   private candidates: readonly SeaSelection[] | null = null;
   portPlan?: (id: string) => PortPlan | null;
   onGoPort?: (id: string) => void;
@@ -234,7 +235,7 @@ export class MapSheet {
           if(this.depthStore?.remove(target)){
             this.refreshDepths();this.els.canvas.focus({preventScroll:true});
             const note=el('mapDepthNotice');
-            if(note){note.hidden=false;note.textContent=UNDERSEA_T.deleteOK;setTimeout(()=>{note.hidden=true;note.textContent='';},4000);}
+            if(note){note.hidden=false;note.textContent=UNDERSEA_T.deleteOK;window.clearTimeout(this.depthNoticeTimer);this.depthNoticeTimer=window.setTimeout(()=>{note.hidden=true;note.textContent='';},4000);}
           }
           else this.setText(el('mapDepthStatus'),UNDERSEA_T.deleteError);
         }

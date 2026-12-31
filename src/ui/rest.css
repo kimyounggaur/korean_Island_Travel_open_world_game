@@ -1,5 +1,5 @@
 /* Only override visibility during the scene. The HUD retains its own preferences. */
-body.rest-active :is(#labels,#tide .skip,#pierHud,#miniMap,#stick,#helm,#acts,#keys,#perf,#toast,#ijak-context,#ijak-reply) {
+body.rest-active :is(#labels,#tide .skip,#pierHud,#miniMap,#stick,#helm,#acts,#keys,#perf,#toast,#ijak-context,#ijak-reply,#seawayStrip,#fogHud,#smObserve,#djCabin,#seungbong-cabin-open) {
   display:none!important;
 }
 #rest-dialog:not([open]),#rest-strip[hidden],#rest-fade[hidden],#rest-notice:empty {display:none}

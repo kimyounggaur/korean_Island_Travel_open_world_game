@@ -36,7 +36,7 @@ export function vercelBuildEnv(source) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const result = spawnSync('npm', ['run', 'build'], {
+  const result = spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'build'], {
     env: vercelBuildEnv(process.env),
     stdio: 'inherit',
   });

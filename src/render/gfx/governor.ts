@@ -5,6 +5,13 @@ export class Governor {
  private wait=5;private raiseAge=Infinity;private restore:{tier:GfxTier;scale:GfxScale}|null=null;private locked=false;
  constructor(tier:GfxTier,private readonly max:GfxTier,pref:GfxPreference='auto',scale:GfxScale=1,readonly fixed=false){this.tier=tier;this.pref=pref;this.scale=scale;}
  private reset(){this.windowTime=0;this.count=0;this.goodTime=this.goodWeighted=this.goodFrames=0;this.slowAtFloor=0;}
+ onContextRestored(){
+  if(!this.fixed){
+   this.tier=this.tier==='high'?'mid':'low';
+   this.scale=Math.min(this.scale,.85) as GfxScale;
+  }
+  this.reset();this.restore=null;this.wait=4;
+ }
  setPreference(v:GfxPreference,auto:GfxTier){
   if(v===this.pref||this.fixed)return false;this.pref=v;this.tier=v==='auto'?auto:v;this.scale=1;this.reset();this.wait=4;this.restore=null;this.locked=false;return true;
  }

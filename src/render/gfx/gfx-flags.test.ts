@@ -20,4 +20,8 @@ describe('graphics preview and switches',()=>{
   expect(gfxQuery('?gfx=high&gfxfix=1&look=aces')).toEqual({tier:'high',fixed:true,look:undefined});
   expect(gfxQuery('?gfx=low&look=0')).toMatchObject({tier:'low',look:0});
  });
+ it('blocks preview queries in production unless VITE_ALLOW_PREVIEW is 1',()=>{
+  expect(Object.values(gfxFlags({PROD:true},'?preview=gfx-all')).some(Boolean)).toBe(false);
+  expect(gfxFlags({PROD:true,VITE_ALLOW_PREVIEW:'1'},'?preview=gfx-waves')).toMatchObject({waves:true,tiles:true});
+ });
 });

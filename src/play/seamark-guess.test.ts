@@ -75,4 +75,12 @@ describe('내 자리 짚어 보기', () => {
       expect(game.choose({ x: 2, z: 2 }, next)).toBe(false);
     },
   );
+
+  it('직접 공개는 항해·권역이 바뀐 뒤에도 새 표본을 확정한다', () => {
+    const game = new SeamarkGuess();
+    game.begin(sample);
+    const next = { ...sample, voyageId: 3, x: 42, clock: '18:05' };
+    expect(game.reveal(next)).toBe(true);
+    expect(game.overlay).toEqual({ confirmed: next, candidate: null, picking: false, result: 'direct' });
+  });
 });

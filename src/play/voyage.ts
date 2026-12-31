@@ -272,7 +272,7 @@ export class Voyage {
       if (night && pier === 'ijak-pier') deeds.push('nav.home');
       facts.linked = [from, pier];
     }
-    this.save?.({ generation: this.generation, deeds, facts, notes: note ?? {} });
+    this.save?.({ generation: this.generation, deeds, facts, ...(note ? { notes: note } : {}) });
     return this.sequence;
   }
 

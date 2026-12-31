@@ -22,7 +22,7 @@ export class SeonmiPanel {
   isOpen=false;
   private dialog=document.createElement('dialog'); private body=div('sm-body');private status=div('sm-status');private previous:HTMLElement|null=null;
   private page:Page='room';private read?:SeonmiRead;private draft:Draft=defaultDraft();private dirty=false;private busy=false;
-  private undo:Draft[]=[];private redo:Draft[]=[];private tick=0;private selected='p1';private revision?:{workId:string;revision:number};
+  private undo:Draft[]=[];private redo:Draft[]=[];private tick=0;private selected='p1';private revision?:{workId:string;revision:number};private disposed=false;
   private stage?:SVGSVGElement;private raf=0;private unfoldTimer=0;private opening=false;private view:'front'|'side'|'both'='both';
   private playDraft?:Draft;private playReturn:Page='edit';private series:Draft[]=[];private playIndex=0;private playTick=0;private loopStart:number|null=null;private previewUrls:string[]=[];private running=false;private origin=0;private startTick=0;private breakTimer=0;
   private skyId:SkyId='orion';private skyPoint:number|null=null;private ceilingSlot=0;
@@ -31,16 +31,16 @@ export class SeonmiPanel {
   constructor(private options:Options){
     this.dialog.className='sm-theatre';this.dialog.setAttribute('aria-label',SM_UI_T.label006);
     this.dialog.addEventListener('cancel',e=>{e.preventDefault();this.close();});
-    this.dialog.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'){e.preventDefault();this.close();}});
+    this.dialog.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Escape'&&!e.isComposing){e.preventDefault();this.close();}});
     this.dialog.addEventListener('close',()=>{if(this.isOpen)this.interrupt();});
     this.status.setAttribute('role','status');this.status.setAttribute('aria-live','polite');document.body.append(this.dialog);
     document.addEventListener('visibilitychange',this.visibility);
   }
   private visibility=()=>{if(document.hidden)this.pause();};
   async open():Promise<boolean>{
-    if(this.isOpen||!this.options.canOpen())return false;
-    const read=await this.options.journal.loadSeonmi().catch(()=>undefined);if(!read||!this.options.canOpen()||this.isOpen)return false;
-    this.read=read;if(!this.dirty)this.draft=clone(read.memory.draft??defaultDraft());this.undo=[];this.redo=[];this.selected=this.draft.tracks[0]?.id??'';this.tick=0;
+    if(this.disposed||this.isOpen||!this.options.canOpen())return false;
+    const read=await this.options.journal.loadSeonmi().catch(()=>undefined);if(!read||this.disposed||!this.options.canOpen()||this.isOpen)return false;
+    this.read=read;if(!this.dirty){this.draft=clone(read.memory.draft??defaultDraft());this.revision=undefined;}this.undo=[];this.redo=[];this.selected=this.draft.tracks[0]?.id??'';this.tick=0;
     this.page='room';this.previous=document.activeElement instanceof HTMLElement?document.activeElement:null;this.isOpen=true;
     this.dialog.showModal();this.options.onChange();this.render();return true;
   }
@@ -49,8 +49,8 @@ export class SeonmiPanel {
   ]));return;}this.finishClose();}
   interrupt(){if(!this.isOpen)return;this.finishClose();}
   private releasePreviews(){for(const url of this.previewUrls)URL.revokeObjectURL(url);this.previewUrls=[];}
-  private finishClose(){this.releasePreviews();this.pause();clearTimeout(this.unfoldTimer);this.opening=false;this.drag=undefined;this.isOpen=false;this.dialog.close();this.previous?.focus();this.options.onClose?.();this.options.onChange();}
-  dispose(){this.interrupt();document.removeEventListener('visibilitychange',this.visibility);this.dialog.remove();}
+  private finishClose(){this.releasePreviews();this.pause();clearTimeout(this.unfoldTimer);this.opening=false;this.drag=undefined;this.revision=undefined;this.isOpen=false;this.dialog.close();this.previous?.focus();this.options.onClose?.();this.options.onChange();}
+  dispose(){this.disposed=true;this.interrupt();document.removeEventListener('visibilitychange',this.visibility);this.dialog.remove();}
   private notify(message:string){this.status.textContent=message;}
   private confirm(message:string,choices:[string,()=>void][]){const box=div('sm-confirm');box.append(paragraph(message));const row=div('sm-actions');for(const [name,fn] of choices)row.append(button(name,fn));box.append(row);return box;}
   private async operation(op:SeonmiOperation):Promise<boolean>{
@@ -123,7 +123,7 @@ export class SeonmiPanel {
   }
   private async publish(){const snapshot=this.draft;if(!evaluateEnding(snapshot).ok)return;const rev=this.revision;if(await this.operation({id:this.id(),action:'publish',draft:snapshot,...rev})){if(this.draft===snapshot)this.dirty=false;this.revision=undefined;this.changePage('shelf');}}
   private help(){this.body.append(heading('h3',SM_UI_T.label082),paragraph(SM_UI_T.label083),paragraph(SM_UI_T.label084),paragraph(SM_UI_T.label085),button(SM_UI_T.label086,()=>this.changePage('edit')));}
-  private startShow(drafts:Draft[],back:Page,offset=0,loop=false){this.pause();this.loopStart=loop?offset:null;this.series=drafts.map(clone).slice(0,3);this.playIndex=0;this.playDraft=this.series[0];this.playTick=offset>=END_TICK?0:offset;this.playReturn=back;this.page='play';this.render();this.resume();}
+  private startShow(drafts:Draft[],back:Page,offset=0,loop=false){if(!drafts.length)return;this.pause();this.loopStart=loop?offset:null;this.series=drafts.map(clone).slice(0,3);this.playIndex=0;this.playDraft=this.series[0];this.playTick=offset>=END_TICK?0:offset;this.playReturn=back;this.page='play';this.render();this.resume();}
   private player(){
     if(!this.playDraft)return;
     this.body.append(heading('h3',this.playDraft.title+' · '+(this.playIndex+1)+'/'+this.series.length));
@@ -153,13 +153,13 @@ export class SeonmiPanel {
     if(!mem.works.length)this.body.append(paragraph(SM_UI_T.label103),button(SM_UI_T.label086,()=>this.changePage('edit')));
     const list=div('sm-work-grid');for(const w of mem.works){const card=div('sm-work');card.append(this.mountedStage(w,w.coverTick),heading('h3',w.title),paragraph(ENDING_LABELS[w.intent]+SM_UI_T.label104+w.revision));
       const visit=mem.visits.find(v=>v.workId===w.workId);if(visit){card.append(paragraph(({pending:SM_UI_T.label105,away:SM_UI_T.label106,arrived:SM_UI_T.label107,seen:SM_UI_T.label108})[visit.state]));if(visit.state==='arrived')card.append(button(SM_UI_T.label109+ASSETS[visit.reply].label,()=>void this.operation({id:this.id(),action:'receive',workId:w.workId}).then(ok=>{if(ok)this.render();})));if(visit.state==='seen')card.append(this.mountedStage({...w,tracks:visit.lastFrame},END_TICK));}
-      const r=div('sm-actions');r.append(button(SM_UI_T.label090,()=>this.startShow([w],'shelf')),button(SM_UI_T.label110,()=>this.takeWork(w,false)),button(SM_UI_T.label111,()=>this.takeWork(w,true)),button(SM_UI_T.label112,()=>card.append(this.confirm(SM_UI_T.label113,[[SM_UI_T.label112,()=>void this.operation({id:this.id(),action:'delete',workId:w.workId,revision:w.revision}).then(ok=>{if(ok){this.concert.delete(w.workId);this.render();}})],[SM_UI_T.label099,()=>this.render()]]))));card.append(r,toggle(SM_UI_T.label114,this.concert.has(w.workId),v=>{if(v&&this.concert.size>=3)this.notify(SM_UI_T.label115);else if(v)this.concert.add(w.workId);else this.concert.delete(w.workId);this.render();}));list.append(card);
+      const r=div('sm-actions');r.append(button(SM_UI_T.label090,()=>this.startShow([w],'shelf')),button(SM_UI_T.label110,()=>this.takeWork(w,false)),button(SM_UI_T.label111,()=>this.takeWork(w,true)),button(SM_UI_T.label112,()=>card.append(this.confirm(SM_UI_T.label113,[[SM_UI_T.label112,()=>void this.operation({id:this.id(),action:'delete',workId:w.workId,revision:w.revision}).then(ok=>{if(ok){this.concert.delete(w.workId);if(this.revision?.workId===w.workId)this.revision=undefined;this.render();}})],[SM_UI_T.label099,()=>this.render()]]))));card.append(r,toggle(SM_UI_T.label114,this.concert.has(w.workId),v=>{if(v&&this.concert.size>=3)this.notify(SM_UI_T.label115);else if(v)this.concert.add(w.workId);else this.concert.delete(w.workId);this.render();}));list.append(card);
     }this.body.append(list);
   }
   private starView(id:SkyId,edges:string[],selected:number|null,rotation=0,brightness=100,lines=true){
     const data=SKY_PATTERNS[id],v=svgNode('svg',{viewBox:'0 0 300 220',class:'sm-sky',role:'img','aria-label':data.label});v.append(svgNode('rect',{width:300,height:220,rx:12,fill:'#173c50'}));const g=svgNode('g',{transform:'translate(150 110) rotate('+rotation+') translate(-150 -110)',opacity:brightness/100});
     // Normalize each constellation's published coordinate system to the common frame.
-    const xs=data.points.map(p=>p[0]),ys=data.points.map(p=>p[1]),x0=Math.min(...xs),y0=Math.min(...ys),dx=Math.max(1,Math.max(...xs)-x0),dy=Math.max(1,Math.max(...ys)-y0);
+    const xs=data.points.map(p=>p[0]),ys=data.points.map(p=>p[1]),x0=Math.min(...xs),y0=Math.min(...ys),dx=Math.max(1e-6,Math.max(...xs)-x0),dy=Math.max(1e-6,Math.max(...ys)-y0);
     const points=data.points.map(([x,y])=>[40+220*(x-x0)/dx,35+150*(y-y0)/dy]);
     if(lines)for(const edge of edges){const [a,b]=edge.split('-').map(Number);const u=points[a-1],w=points[b-1];if(u&&w)g.append(svgNode('line',{x1:u[0],y1:u[1],x2:w[0],y2:w[1],stroke:'#f2d3a2','stroke-width':2.5}));}
     for(let i=0;i<points.length;i++){const [x,y]=points[i],node=svgNode('circle',{cx:x,cy:y,r:selected===i+1?10:5,fill:selected===i+1?'#f98b50':'#f4dda9',stroke:'#fff1cf','stroke-width':1});g.append(node);if(selected!==null||rotation===0){const t=svgNode('text',{x:x+11,y:y-9,fill:'#fff4d6','font-size':14});t.textContent=String(i+1);g.append(t);}}v.append(g);return v;
@@ -187,7 +187,7 @@ export class SeonmiPanel {
     form.append(name,color,range(SM_UI_T.label141,0,10,1,this.craftVariants[0],v=>{this.craftVariants[0]=v;this.render();}),range(SM_UI_T.label142,0,10,1,this.craftVariants[1],v=>{this.craftVariants[1]=v;this.render();}));this.body.append(form);
     const design:PaperDesign={id:'preview',asset:this.craftAsset,name:this.craftName||SM_UI_T.label143,paper:this.craftPaper,color:this.craftColor,variants:[...this.craftVariants]};
     const d=addTrack(emptyDraft(),this.craftAsset);d.tracks[0].design=design;this.body.append(this.mountedStage(d,0));
-    this.body.append(button(SM_UI_T.label144,()=>void this.operation({id:this.id(),action:'design',design:{...design,id:this.id()}}).then(ok=>{if(ok)this.render();}),mem.designs.length>=32));
+    this.body.append(button(SM_UI_T.label144,()=>void this.operation({id:this.id(),action:'design',design:{...design,id:this.id(),name:this.craftName||SM_UI_T.label143}}).then(ok=>{if(ok)this.render();}),mem.designs.length>=32));
     const shelf=div('sm-craft-list');shelf.append(heading('h3',SM_UI_T.label145+mem.designs.length+'/32'));
     for(const item of mem.designs){const row=div('sm-design-row');const swatch=div('sm-swatch');swatch.style.backgroundColor=item.color;row.append(swatch,paragraph(item.name+' · '+ASSETS[item.asset].label),button(SM_UI_T.label146,()=>{const next=addTrack(this.draft,item.asset,{tick:this.tick,x:0,y:-72,d:60,pose:'still',visible:true,ease:false});if(next!==this.draft){const last=next.tracks.at(-1)!;last.design=clone(item);this.selected=last.id;this.page='edit';this.alter(next);}},this.draft.tracks.length>=MAX_TRACKS));shelf.append(row);}this.body.append(shelf);
   }

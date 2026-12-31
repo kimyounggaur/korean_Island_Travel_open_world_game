@@ -12,8 +12,18 @@ export default defineConfig(({ mode }) => ({
   // three.js가 한 덩어리로 약 0.5 MB(압축 후 약 130 KB)라서 경고 기준을 조금 올린다.
   build: {
     chunkSizeWarningLimit: 800,
-    // The normal web build keeps island chunks lazy. A portable HTML needs one JS module.
-    ...(mode === 'offline' ? { outDir: 'dist-offline', rollupOptions: { output: { inlineDynamicImports: true } } } : {}),
+    // The normal web build keeps island chunks lazy and splits three. A portable HTML needs one JS module.
+    ...(mode === 'offline'
+      ? { outDir: 'dist-offline', rollupOptions: { output: { inlineDynamicImports: true } } }
+      : {
+          rollupOptions: {
+            output: {
+              manualChunks(id) {
+                if (id.includes('/node_modules/three/') || id.includes('\\node_modules\\three\\')) return 'three';
+              },
+            },
+          },
+        }),
   },
   test: {
     include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],

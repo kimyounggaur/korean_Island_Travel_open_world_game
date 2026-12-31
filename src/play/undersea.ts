@@ -4,7 +4,8 @@ import { UNDERSEA_T as T } from '../ui/texts';
 
 export interface UnderseaFeatures { depth: boolean; look: boolean; pair: boolean }
 export function underseaFeatures(env: Record<string, unknown>, search: string, regionId: string): UnderseaFeatures {
-  const values = new URLSearchParams(search).getAll('preview');
+  const allowPreview = env.PROD !== true || env.VITE_ALLOW_PREVIEW === '1';
+  const values = allowPreview ? new URLSearchParams(search).getAll('preview') : [];
   const preview = values.length === 1 ? values[0] : '';
   const local = regionId === 'ijak';
   const depth = local && (env.VITE_UNDERSEA_DEPTH === '1' || preview === 'depth' || preview === 'undersea-all');

@@ -112,6 +112,8 @@ export class Actors {
 
   /** 관측 자리 표시를 새로 놓는다. 물 위는 부표, 땅 위는 말뚝. */
   setMarkers(list: MarkerSpec[], heightAt: (x: number, z: number) => number): void {
+    const oldGroups = new Set([...this.markers.values()].map(v => v.g));
+    if (oldGroups.size) for (let i = this.models.length - 1; i >= 0; i--) if (oldGroups.has(this.models[i].root)) this.models.splice(i, 1);
     for (const v of this.markers.values()) this.group.remove(v.g);
     this.markers.clear();
     const m = this.mats;

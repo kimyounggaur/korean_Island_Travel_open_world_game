@@ -70,6 +70,11 @@ export class SailingSight {
     const now=performance.now();
     const spaces:ClearSpace[]=[];
     let score=Infinity, name='', cx=0, cy=0;
+    if(now>=this.measureAt && !this.tide.classList.contains('sight-clear')){
+      const rect=this.tide.getBoundingClientRect();
+      this.box={right:rect.right+12,bottom:rect.bottom+12};
+      this.measureAt=now+500;
+    }
     for(const t of this.targets){
       const lamp=t.kind==='lamp';
       if(!knows && !(lamp && lit)) continue;
@@ -90,11 +95,6 @@ export class SailingSight {
       const x=(v.x+1)*w/2, y=(1-v.y)*h/2;
       if(lamp && lit) {
         spaces.push({x,y,caption:false});
-        if(now>=this.measureAt && !this.tide.classList.contains('sight-clear')){
-          const rect=this.tide.getBoundingClientRect();
-          this.box={right:rect.right+12,bottom:rect.bottom+12};
-          this.measureAt=now+500;
-        }
         if(x<this.box.right && y<this.box.bottom) this.clearUntil=now+300;
       }
       if(knows && d<score) { score=d; name=SAILING_T.names[t.kind]; cx=x; cy=y; }

@@ -14,7 +14,7 @@ const original={
 it('retains every original OFF shader template verbatim',()=>{
  for(const [key,hash] of Object.entries(original)){
   const [file,name]=key.split(':');
-  const src=readFileSync(new URL('../'+file+'.ts',import.meta.url),'utf8');
+  const src=readFileSync(new URL('../'+file+'.ts',import.meta.url),'utf8').replace(/\r\n/g,'\n');
   const text=src.match(new RegExp('\\bconst '+name+'\\s*=\\s*`([\\s\\S]*?)`;'))?.[1];
   expect(text,key).toBeDefined();
   expect(createHash('sha256').update(text!).digest('hex'),key).toBe(hash);

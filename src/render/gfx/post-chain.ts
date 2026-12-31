@@ -146,6 +146,7 @@ function makeTarget(w:number,h:number,hdr:boolean,depthBuffer=false,samples=0):T
 function validateTarget(renderer:THREE.WebGLRenderer,target:THREE.WebGLRenderTarget):boolean {
   const before=renderer.getRenderTarget(),face=renderer.getActiveCubeFace(),mip=renderer.getActiveMipmapLevel();
   const gl=renderer.getContext();
+  while(gl.getError()!==gl.NO_ERROR){}
   try {
     renderer.setRenderTarget(target);
     if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE) return false;

@@ -153,6 +153,14 @@ export class ArchipelagoCabin {
     if(previous&&(read.memory.generation<previous.memory.generation||
       read.memory.generation===previous.memory.generation&&(read.memory.epoch<previous.memory.epoch||
        read.memory.epoch===previous.memory.epoch&&read.memory.version<previous.memory.version)))return;
+    if(previous&&read.memory.generation===previous.memory.generation&&read.memory.epoch===previous.memory.epoch&&read.memory.version===previous.memory.version){
+      const pd=previous.owners.deokjeok,rd=read.owners.deokjeok;
+      const pm=previous.owners.mungap,rm=read.owners.mungap;
+      const ps=previous.owners.soya,rs=read.owners.soya;
+      if(rd.generation<pd.generation||rd.generation===pd.generation&&rd.version<pd.version)return;
+      if(rm.generation<pm.generation||rm.generation===pm.generation&&(rm.epoch<pm.epoch||rm.epoch===pm.epoch&&rm.version<pm.version))return;
+      if(rs.generation<ps.generation||rs.generation===ps.generation&&(rs.epoch<ps.epoch||rs.epoch===ps.epoch&&rs.version<ps.version))return;
+    }
     const changed=!previous||keyOf(previous)!==keyOf(read);
     this.read=read;
     const flag=activeFlag(read.owners.deokjeok);
@@ -358,21 +366,27 @@ export class ArchipelagoCabin {
   }
   private async saveFlag(read:ArchipelagoRead,draft:FlagDesign,carry:boolean){
     if(this.busy||!this.isOpen||!(this.opts.canUseFlag?.()??true)||!read.writable||!read.ownerWritable.deokjeok)return;
-    this.busy=true;this.message(DJ_ARCH_T.cabin108);
+    const life=this.life;
+    this.busy=true;this.dialog.setAttribute('aria-busy','true');this.message(DJ_ARCH_T.cabin108);
     this.dialog.querySelectorAll<HTMLButtonElement|HTMLSelectElement|HTMLInputElement>('button,select,input').forEach(x=>{if(x!==this.closeButton)x.disabled=true;});
     const old=activeFlag(read.owners.deokjeok),motifs=old&&carry?motifsForTarget(read,flagRef(read.owners.deokjeok,old)):{};
     try{
       const saved=await this.opts.journal.updateDeokjeok({type:'saveFlag',design:structuredClone(draft),pair:true},read.owners.deokjeok);
-      const next=await this.opts.journal.loadArchipelago();this.applyRead(next);
+      if(this.destroyed||life!==this.life||!this.isOpen)return;
+      const next=await this.opts.journal.loadArchipelago();
+      if(this.destroyed||life!==this.life||!this.isOpen)return;
+      this.applyRead(next);
       if(!saved.ok){this.message(saved.reason==='full'?DJ_ARCH_T.cabin109:DJ_ARCH_T.cabin110);return;}
       const flag=activeFlag(next.owners.deokjeok);
       if(flag&&carry&&Object.keys(motifs).length&&flag.id!==old?.id){
-        const linked=await this.opts.journal.saveArchipelago(next.memory,{id:newArchipelagoOperationId(),action:'setDecoration',target:flagRef(next.owners.deokjeok,flag),motifs});this.applyRead(linked);
+        const linked=await this.opts.journal.saveArchipelago(next.memory,{id:newArchipelagoOperationId(),action:'setDecoration',target:flagRef(next.owners.deokjeok,flag),motifs});
+        if(this.destroyed||life!==this.life||!this.isOpen)return;
+        this.applyRead(linked);
         if(!linked.ok){this.message(DJ_ARCH_T.cabin111);return;}
       }
       this.message(saved.persisted?DJ_ARCH_T.cabin112:DJ_ARCH_T.cabin113);
-    }catch{this.message(DJ_ARCH_T.cabin114);}
-    finally{this.busy=false;if(this.isOpen)this.render();}
+    }catch{if(!this.destroyed&&life===this.life&&this.isOpen)this.message(DJ_ARCH_T.cabin114);}
+    finally{this.busy=false;this.dialog.removeAttribute('aria-busy');if(!this.destroyed&&this.isOpen)this.render();}
   }
   private renderSong(read:ArchipelagoRead){
     const panel=el('section','arch-block'),mask=returnMask(read),bars=el('div','arch-song-grid');

@@ -153,7 +153,12 @@ export function reconcileMungap(before:ArchipelagoRead,after:ArchipelagoRead,ope
       const now=a.pots.find(x=>x.id===prev.id);
       if(!now||prev.revision===now.revision)continue;
       const from=potRef(b,prev),to=potRef(a,now);
-      for(const l of m.layers)if(targetSame(l.target,from)){l.target=to;l.revision++;}
+      for(const l of m.layers){
+        let changed=false;
+        if(targetSame(l.target,from)){l.target=to;changed=true;}
+        if(l.flower&&equal(l.flower,from)){l.flower=to;changed=true;}
+        if(changed)l.revision++;
+      }
       if(m.exhibit&&targetSame(m.exhibit,from))m.exhibit=to;
       if(equal(m.drawers.mungap.selection,from))m.drawers.mungap.selection=to;
     }

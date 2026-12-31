@@ -62,7 +62,7 @@ function buildCandidate(ctx:BridgeReviewContext,line:XZ[]):BridgeSafety|null {
  });
  for(let i=0;i<sections.length;i++)if(raw[i].some((v,k)=>v>[sections[i].left.y,sections[i].center.y,sections[i].right.y][k]+.025))return null;
  const plan:BridgePlan={id:MAP_BRIDGE_ID,region:'deokjeok',terrainRev:ctx.terrainRev,
-  sourceRefs:['OSM way 511786031; 964699418; 511786025','옹진군 2018년 발표 교량 650m 폭 8.5m','game reconstructed elevation; vessel transit closed'],
+  sourceRefs:['OSM way 511786031; 964699418; 511786025','announced bridge 650m width 8.5m','game reconstructed elevation; vessel transit closed'],
   reviewed:true,navigationReviewed:true,walkReviewed:true,endpointsReviewed:[true,true],returnReviewed:true,width:WIDTH,sections,obstacles:MAP_BRIDGE_CENTER.slice(0,-1).map((v,i)=>{
     const a=point(v),b=point(MAP_BRIDGE_CENTER[i+1]);return {center:lerp(a,b,.5),heading:Math.atan2(b.x-a.x,b.z-a.z),length:1.6,width:1.2};
   }),

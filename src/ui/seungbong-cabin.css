@@ -40,7 +40,7 @@
 #seungbong-cabin .sb-cabin-close{flex-shrink:0}
 #seungbong-cabin-open[hidden]{display:none!important}
 #seungbong-cabin-open{height:50px;padding:0 12px;border-radius:14px;background:#244554;color:#fff0cf;border:1px solid #d9c396;font:inherit;font-size:14px}
-@media(height < 480px){
+@media(max-height:480px){
   #acts:has(#form:not([hidden])) #seungbong-cabin-open{grid-column:1;grid-row:2}
 }
 @media(max-width:620px){
@@ -48,7 +48,7 @@
   #seungbong-cabin .sb-cabin-head{padding:10px}
   #seungbong-cabin .sb-cabin-model{height:clamp(180px,33dvh,280px)}
 }
-@media (min-width:621px) and (height < 480px){
+@media (min-width:621px) and (max-height:480px){
   #seungbong-cabin .sb-cabin-left{position:sticky;top:76px;align-self:start}
   #seungbong-cabin .sb-cabin-model{height:max(145px,calc(100dvh - 165px))}
   #seungbong-cabin .sb-cabin-cover{

@@ -30,6 +30,9 @@ export class BoatMooringCleats {
   }
 
   private pair(parent: THREE.Object3D, x: number, deckY: number, anchorY: number, visual: boolean): void {
+    for (const child of [...parent.children]) {
+      if (child.name.startsWith('A007Cleat')) parent.remove(child);
+    }
     for (const sign of [-1, 1]) {
       const anchor = new THREE.Object3D();
       anchor.name = sign < 0 ? 'A007CleatAnchorL' : 'A007CleatAnchorR';

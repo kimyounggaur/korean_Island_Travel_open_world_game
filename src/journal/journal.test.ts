@@ -264,4 +264,40 @@ describe('항해록: 비동기 쓰기 완료와 clearAll 직렬화', () => {
     expect(j.deokjeokMemory.seenPatterns).toEqual([]);
     expect(j.deokjeokWritable).toBe(true);
   });
+
+  it('clearAll 저장소 실패 뒤 읽기 복구에 성공하면 soyaBook도 저장된 값으로 복원된다', async () => {
+    class FailingClearStore extends MemoryStore {
+      override async clear(): ReturnType<MemoryStore['clear']> {
+        throw new Error('clear failed');
+      }
+    }
+    const store = new FailingClearStore();
+    const { j } = await make(store);
+    const saved = await j.soyaBook.updateSettings({ paper: true });
+    expect(saved.status).toBe('updated');
+    expect(j.soyaBook.paper).toBe(true);
+    expect(await j.clearAll()).toBe(false);
+    expect(j.soyaBook.paper).toBe(true);
+    expect(j.soyaBook.writable).toBe(true);
+  });
+
+  it('temporary 상태에서 seamanshipActive여도 refreshSeungbong은 최신 승봉도·소이작 세대를 반영한다', async () => {
+    class FlakyStampStore extends MemoryStore {
+      failOnce = false;
+      override async putStamp(s: Parameters<MemoryStore['putStamp']>[0], g?: number): Promise<void> {
+        if (this.failOnce) { this.failOnce = false; throw new Error('quota'); }
+        await super.putStamp(s, g);
+      }
+    }
+    const store = new FlakyStampStore();
+    const { j, stamps } = await make(store);
+    await j.reconcileSeamanship({ rest: false, lesson: false, nav: false, rope: false, depth: false, underseaLook: false, underseaPair: false });
+    store.failOnce = true;
+    stamps.add(stamp('temp-trigger'));
+    await new Promise((r) => setTimeout(r, 10));
+    await store.clear();
+    await j.refreshSeungbong();
+    expect(j.seungbongMemory.generation).toBe(1);
+    expect(j.soijakMemory.generation).toBe(1);
+  });
 });

@@ -164,8 +164,6 @@ export interface ResidentRenderOptions {
 export class SeungbongResidentsScene {
   private group=new THREE.Group();
   private material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.84,metalness:0});
-  private decorations=new Map<SeungbongSeason,THREE.Mesh>();
-  private seasonMaterial=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.88});
   private models=new Map<SeungbongActorId,ActorModel>();
   private disposed=false;
   private rigs=new Map<SeungbongActorId,ResidentRig>();
@@ -252,31 +250,13 @@ export class SeungbongResidentsScene {
       clearTimeout(timer);this.requests.delete(id);
     });
   }
-  constructor(private parent:THREE.Object3D,layout?:SeungbongLayout){
+  constructor(private parent:THREE.Object3D,_layout?:SeungbongLayout){
     this.group.name=SEUNGBONG_RENDER_RESIDENTS_T.render_residents_002;
     parent.add(this.group);
     for(const id of ['baram','haesol','yeoul','morae','gureum'] as const){
       const model=id==='morae'||id==='gureum'?animal(id,this.material):character(id,this.material);
       model.root.name=id;model.root.visible=false;
       this.models.set(id,model);this.fallbackNodes.set(id,[...model.root.children]);this.group.add(model.root);
-    }
-    const stage=layout?.fixtures.stage;
-    if(stage){
-      for(const season of ['spring','summer','autumn','winter'] as const){
-        const parts:Part[]=[];
-        // Static garland on the rear stage edge, never a new support surface.
-        const palette={spring:[0xf3cab0,0xffe3a6,0x9cba82],summer:[0x7fc9c0,0xfff0cf,0x9bcfdd],
-          autumn:[0xb56f46,0xeaad59,0xde8750],winter:[0xffe6b1,0xf3d496,0xe9dfc0]}[season];
-        for(let i=0;i<7;i++){
-          const c=palette[i%3],z=(i-3)*.45;
-          if(season==='winter')parts.push(part(new THREE.OctahedronGeometry(.07),c,0,1.6+(.08*(i%2)),z));
-          else if(season==='summer')parts.push(part(new THREE.ConeGeometry(.108,.22,3),c,0,1.65,z,Math.PI,Math.PI/2));
-          else if(season==='spring')parts.push(part(sphere(.09,.4,1,1),c,0,.3,z));
-          else parts.push(part(sphere(.085,.35,1,1.2),c,0,.3,z,.15,0,.35));
-        }
-        const d=colored(parts,this.seasonMaterial);d.position.set(stage.x-stage.width/2+.15,stage.y+.16,stage.z);
-        d.name='season-'+season;d.visible=false;this.group.add(d);this.decorations.set(season,d);
-      }
     }
   }
   update(state:ResidentsSnapshot,options:ResidentRenderOptions={}):void{
@@ -326,7 +306,6 @@ export class SeungbongResidentsScene {
       }
     }
     this.production.update(options.camera??new THREE.Vector3());
-    for(const[season,d]of this.decorations)d.visible=season===options.season&&state.actors.some(a=>a.visible);
   }
   dispose():void{
     if(this.disposed)return;this.disposed=true;
@@ -334,7 +313,7 @@ export class SeungbongResidentsScene {
     this.production.dispose();
     for(const rig of this.rigs.values())rig.dispose();this.rigs.clear();this.rigNear.clear();this.fallbackNodes.clear();
     this.group.traverse(o=>{if(o instanceof THREE.Mesh)o.geometry.dispose();});
-    this.material.dispose();this.seasonMaterial.dispose();this.parent.remove(this.group);
-    this.models.clear();this.decorations.clear();
+    this.material.dispose();this.parent.remove(this.group);
+    this.models.clear();
   }
 }

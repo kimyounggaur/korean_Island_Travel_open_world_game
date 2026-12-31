@@ -7,6 +7,7 @@ export const MIRROR_LAYER=2;
 export const MIRROR_MAX_CALLS=20;
 export const MIRROR_MAX_TRIANGLES=26000;
 const MIRROR_DISTANCE=300;
+const _eye=new THREE.Vector3(),_rot=new THREE.Matrix4(),_fwd=new THREE.Vector3(),_up=new THREE.Vector3(),_reflected=new THREE.Vector3(),_plane=new THREE.Plane(),_normal=new THREE.Vector3(0,1,0),_coplanar=new THREE.Vector3(),_clip=new THREE.Vector4(),_q=new THREE.Vector4(),_instMat=new THREE.Matrix4(),_box=new THREE.Box3(),_worldPoint=new THREE.Vector3();
 export interface MirrorUniforms {
   uMirror:{value:THREE.Texture|null};
   uMirrorMat:{value:THREE.Matrix4};
@@ -25,26 +26,27 @@ export function mirrorSize(w:number,h:number,touch:boolean):[number,number]{
  * projected UV is built using the unmodified camera projection as in Reflector. */
 export function reflectCamera(main:THREE.PerspectiveCamera,mirror:THREE.PerspectiveCamera,water:number):THREE.Matrix4|null{
   main.updateMatrixWorld(true);
-  const eye=main.getWorldPosition(new THREE.Vector3());
+  const eye=main.getWorldPosition(_eye);
   if(eye.y<=water+1e-4)return null;
-  const rotation=new THREE.Matrix4().extractRotation(main.matrixWorld);
-  const forward=new THREE.Vector3(0,0,-1).applyMatrix4(rotation);
-  const up=new THREE.Vector3(0,1,0).applyMatrix4(rotation);up.y=-up.y;
-  mirror.position.copy(reflectWater(eye,water));mirror.up.copy(up);
-  mirror.lookAt(reflectWater(eye.clone().add(forward),water));
+  _rot.extractRotation(main.matrixWorld);
+  _fwd.set(0,0,-1).applyMatrix4(_rot);
+  _up.set(0,1,0).applyMatrix4(_rot);_up.y=-_up.y;
+  mirror.position.set(eye.x,2*water-eye.y,eye.z);mirror.up.copy(_up);
+  _reflected.set(eye.x+_fwd.x,2*water-(eye.y+_fwd.y),eye.z+_fwd.z);
+  mirror.lookAt(_reflected);
   mirror.near=main.near;mirror.far=main.far;
   mirror.updateMatrixWorld(true);mirror.projectionMatrix.copy(main.projectionMatrix);
   const texMatrix=new THREE.Matrix4().set(.5,0,0,.5,0,.5,0,.5,0,0,.5,.5,0,0,0,1)
     .multiply(mirror.projectionMatrix).multiply(mirror.matrixWorldInverse);
-  const plane=new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(0,1,0),new THREE.Vector3(0,water,0))
-    .applyMatrix4(mirror.matrixWorldInverse);
-  const clip=new THREE.Vector4(plane.normal.x,plane.normal.y,plane.normal.z,plane.constant);
+  _coplanar.set(0,water,0);
+  _plane.setFromNormalAndCoplanarPoint(_normal,_coplanar).applyMatrix4(mirror.matrixWorldInverse);
+  _clip.set(_plane.normal.x,_plane.normal.y,_plane.normal.z,_plane.constant);
   const e=mirror.projectionMatrix.elements;
-  const q=new THREE.Vector4((Math.sign(clip.x)+e[8])/e[0],(Math.sign(clip.y)+e[9])/e[5],-1,(1+e[10])/e[14]);
-  const denom=clip.dot(q);
+  _q.set((Math.sign(_clip.x)+e[8])/e[0],(Math.sign(_clip.y)+e[9])/e[5],-1,(1+e[10])/e[14]);
+  const denom=_clip.dot(_q);
   if(Math.abs(denom)<1e-8)return null;
-  clip.multiplyScalar(2/denom);
-  e[2]=clip.x;e[6]=clip.y;e[10]=clip.z+1-.003;e[14]=clip.w;
+  _clip.multiplyScalar(2/denom);
+  e[2]=_clip.x;e[6]=_clip.y;e[10]=_clip.z+1-.003;e[14]=_clip.w;
   mirror.projectionMatrixInverse.copy(mirror.projectionMatrix).invert();
   return texMatrix;
 }
@@ -54,8 +56,8 @@ export function isMirrorFacility(name:string):boolean{
   return /^(?:pier[-_]decks?(?:-|$)|breakwater[-_](?:cap|caps|armor)(?:-|$)|harbor[-_](?:solid|lights?)(?:-|$)|dj-asset-(?:pier|(?:pier[-_])?deck)(?:-|$)|dj-asset-(?:harbor[-_])?light(?:-|$)|dj-asset-breakwater(?:-|$))/i.test(name);
 }
 function matrixForInstance(mesh:THREE.InstancedMesh,i:number):THREE.Matrix4{
-  const instance=new THREE.Matrix4();mesh.getMatrixAt(i,instance);
-  return new THREE.Matrix4().multiplyMatrices(mesh.matrixWorld,instance);
+  mesh.getMatrixAt(i,_instMat);
+  return new THREE.Matrix4().multiplyMatrices(mesh.matrixWorld,_instMat);
 }
 interface Cost { calls:number; triangles:number }
 function meshCost(m:THREE.Mesh):Cost{
@@ -85,7 +87,7 @@ interface Selection {mesh:THREE.Mesh; instance?:number; matrix?:THREE.Matrix4; d
 function squareDistance(g:THREE.BufferGeometry,mat:THREE.Matrix4,point:THREE.Vector3):number{
   if(!g.boundingBox)g.computeBoundingBox();
   if(!g.boundingBox)return Infinity;
-  const d=g.boundingBox.clone().applyMatrix4(mat).distanceToPoint(point);
+  const d=_box.copy(g.boundingBox).applyMatrix4(mat).distanceToPoint(point);
   return d*d;
 }
 /** A conservative bound: reserve a draw for terrain and choose nearest eligible geometry
@@ -167,6 +169,8 @@ export class SeaMirror{
   private readonly hullGeometry=new THREE.BoxGeometry(2.3,.8,6.2,1,1,4);
   private readonly hullMaterial=new THREE.MeshLambertMaterial({color:0xf4efe4});
   private readonly cabMaterial=new THREE.MeshLambertMaterial({color:0x2a6f7d});
+  private readonly clearScratch=new THREE.Color();
+  private readonly masks=new Map<THREE.Object3D,number>();
   private busy=false;
   disposed=false;
   failed=false;
@@ -213,16 +217,16 @@ export class SeaMirror{
     if(!matrix){this.uniforms.uMirrorK.value=0;return false;}
     const r=this.renderer,scene=this.scene;
     const previousTarget=r.getRenderTarget(),face=r.getActiveCubeFace(),mip=r.getActiveMipmapLevel(),previousBg=scene.background,
-      clear=r.getClearColor(new THREE.Color()),alpha=r.getClearAlpha(),previousLin=this.U.uLin.value,shadow=r.shadowMap.autoUpdate,
+      clear=r.getClearColor(this.clearScratch),alpha=r.getClearAlpha(),previousLin=this.U.uLin.value,shadow=r.shadowMap.autoUpdate,
       shadowNeeds=r.shadowMap.needsUpdate,previousXr=r.xr.enabled,previousAuto=r.autoClear,previousClearColor=r.autoClearColor,previousClearDepth=r.autoClearDepth;
-    const masks=new Map<THREE.Object3D,number>();
+    const masks=this.masks;masks.clear();
     const add=(o:THREE.Object3D)=>{if(!masks.has(o))masks.set(o,o.layers.mask);o.layers.enable(MIRROR_LAYER);};
     const remove=(o:THREE.Object3D)=>{if(!masks.has(o))masks.set(o,o.layers.mask);o.layers.disable(MIRROR_LAYER);};
     let boatLod:THREE.Object3D|undefined,formerBoatLodVisible=false;
     this.busy=true;
     try{
       scene.updateMatrixWorld(true);
-      const selection=mirrorSelection(scene,main.getWorldPosition(new THREE.Vector3()),boat,candidates);
+      const selection=mirrorSelection(scene,main.getWorldPosition(_worldPoint),boat,candidates);
       boatLod=selection.boatLod;
       if(boatLod){formerBoatLodVisible=boatLod.visible;boatLod.visible=true;}
       this.cost=selection.cost;

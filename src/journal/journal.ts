@@ -21,6 +21,7 @@ import { availablePhotos, newDisplayTag, normalizeDisplay, proposedTagMatches } 
 import { SOIJAK_JOURNAL_T } from '../ui/texts';
 
 import { SoyaBook } from '../soya/memory';
+import { decodeSoya } from '../soya/book';
 import type { ArchipelagoRead,ArchipelagoMemory,ArchipelagoOperation,ArchipelagoResult } from '../archipelago/memory';
 import type { SeonmiRead,SeonmiStamp,SeonmiOperation,SeonmiResult } from '../seonmi/model';
 import {
@@ -435,7 +436,7 @@ export class Journal {
   /** 채널이 없는 환경에서도 화면 복귀·편집·재생 전에 최신 버전/세대를 다시 확인한다. */
   async refreshSeungbong(): Promise<void> {
     if (this.clearing) return;
-    if (!this.temporary || this.seamanshipActive) { await this.refreshIjak(); return; }
+    if (!this.temporary) { await this.refreshIjak(); return; }
     // 기존 사진 등의 일시 보관과 승봉도 CAS는 독립적이다. 저장소에 다시
     // 접근할 수 있다면 소리의 최신 자료와 삭제 세대를 확인하되, 같은 세대의
     // 아직 저장 못 한 기존 사진을 덮어쓰지 않는다.
@@ -460,6 +461,8 @@ export class Journal {
         this.stamps.load(saved.stamps);
         this.quiz = saved.quiz;
         this.temporary = false;
+        this.soundTemporary = false;
+        void this.soyaBook.refresh();
       }
       const sound = decodeSeungbong(saved.seungbong, ijak.memory.generation);
       if (changedGeneration || (!this.soundTemporary && (!sound.writable || sound.memory.version >= this.soundMemory.version))) {
@@ -822,12 +825,8 @@ export class Journal {
         if (e instanceof StaleJournalError) {
           // 다른 탭에서 전체 삭제한 뒤에는 오래된 사진 저장 완료 표시도 허용하지 않는다.
           if (!this.clearing) {
-            this.life++;
-            this.clearViews();
-            this.memory = defaultIjak(this.memory.version, this.memory.generation);
-            this.djMemory=defaultDeokjeok(this.memory.generation);this.djWritable=false;
-            this.soijak = emptySoijak(this.memory.generation);
-            this.soundMemory = defaultSeungbong(this.memory.generation); this.soundWritable = false;
+            this.resetForGeneration(this.memory.generation);
+            this.soundWritable = false;
             this.emit();
             void this.refreshIjak();
           }
@@ -986,12 +985,14 @@ export class Journal {
     this.life++;
     this.clearViews();
     this.memory = defaultIjak(0, generation);
+    this.temporary = false;
     this.village = emptyVillage(generation);
     this.craft=emptySeamanship(generation,true);
     this.djMemory = defaultDeokjeok(generation);
     this.djWritable = false;
     this.soijak = emptySoijak(generation);
     this.soundMemory = defaultSeungbong(generation); this.soundWritable = false; this.soundTemporary = false;
+    void this.soyaBook.refresh();
   }
 
   /** 지우기 시작 즉시 사진·연주를 무효화한다. 실제 저장소 삭제 실패는 성공으로 보고하지 않는다. */
@@ -1027,6 +1028,7 @@ export class Journal {
         return true;
       } catch {
         // The transaction failed: restore the actual durable snapshot if accessible.
+        let restored = false;
         try {
           const saved = await this.store.load();
           const a=decodeIjak(saved.ijak), b=decodeSoijak(saved.soijak,a.memory.generation);
@@ -1039,13 +1041,16 @@ export class Journal {
           this.soijak=b.memory; this.soijakCanWrite=b.writable;
           const sound=decodeSeungbong(saved.seungbong,a.memory.generation);
           this.soundMemory = sound.memory; this.soundWritable = sound.writable && a.writable; this.soundTemporary = false;
+          const soya = decodeSoya(saved.soya, a.memory.generation);
+          this.soyaBook.restore(soya.memory, soya.writable && a.writable);
           this.reconcilePhotos(saved.photos); this.stamps.load(saved.stamps); this.quiz=saved.quiz;
           this.temporary=false;
+          restored = true;
         } catch {
           this.temporary=true; this.memoryWritable=false; this.soijakCanWrite=false; this.djWritable=false; this.soundWritable=false;
           this.notice(SOIJAK_JOURNAL_T.clearAll_task);
         }
-        this.soyaBook.finishClear(this.memory.generation, false);
+        if (!restored) this.soyaBook.finishClear(this.memory.generation, false);
         this.notice(JOURNAL_T.clearFailed);
         return false;
       }

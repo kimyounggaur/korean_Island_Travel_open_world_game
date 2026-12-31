@@ -118,7 +118,7 @@ export class SeungbongController {
         const m=d.journal.seungbongMemory;
         if(!d.features.listening||this.panel.mode!=='cards'||!this.safe()||!m.discovered.includes(focus))return;
         const stored=m.cards.find(c=>c.recipe?.focus===focus)?.recipe;
-        const r=stored??makeRecipe({site:focus==='cricket'?'S':focus==='wetStep'||focus==='breaker'?'P':'N',focus,seaPct:50,level:focus==='wetStep'?-1:focus==='breaker'?2:0,minuteOfDay:focus==='cricket'?1080:720,weather:focus==='chime'?'wind':'clear',seed:20261220});
+        const r=stored??makeRecipe({site:focus==='cricket'?'S':focus==='wetStep'||focus==='breaker'?'P':'N',focus,seaPct:50,level:focus==='wetStep'?-1:focus==='breaker'?2:0,minuteOfDay:focus==='cricket'?1080:720,weather:focus==='chime'?'wind':'clear',seed:3713});
         if(r)this.preview(r);
       },
     });
@@ -255,6 +255,7 @@ export class SeungbongController {
     if(this.isResting&&(!zone||move||blocked||this.isOpen))this.seatMotion.cancel();
     const player={x:p.at.x,z:p.at.z,y:p.mode==='walk'?p.walkSupport.y:p.lv};
     const pointGround=(x:number,z:number)=>seungbongActorGround(this.layout,this.d.ground,x,z);
+    camera.getWorldDirection(this.direction);
     this.people=this.residents.update({anchors:this.anchors,player,dt,hour:clock.hour,active:true,
       onLand:p.mode==='walk'&&p.walkSupport.kind==='ground',warning:p.warnOn,
       blocked:this.isOpen||blocked,ready:a?.phase==='ready',answered:a?.phase==='answered',performing:!!this.playback?.world,
@@ -267,7 +268,6 @@ export class SeungbongController {
     const allowed=!!zone&&!this.isOpen&&p.evalAct()===null;
     this.stillSeconds=this.still.update(dt,speed,moveIntent,allowed);
     if(zone&&this.site&&allowed&&this.d.features.listening){
-      camera.getWorldDirection(this.direction);
       this.mix.update(dt,this.direction,zone.seaDirection);
       this.available=availableFocus(this.site,weather,minute,tideClass(p.lv),this.d.features.walkway&&this.layout.longTrailOpen);
       this.focus=this.choice.update(dt,this.site,this.mix.seaPct,this.available);
@@ -311,7 +311,7 @@ export class SeungbongController {
     const people=this.people;
     const dog=people?.actors.find(x=>x.id==='morae');
     view.resident=people?.dialogue?{id:people.dialogue.id,name:RESIDENT_NAMES[people.dialogue.id],dialogue:people.dialogue.text}:people?.nearby?{id:people.nearby,name:RESIDENT_NAMES[people.nearby]}:undefined;
-    view.dog=!!(dog?.visible&&this.current&&Math.hypot(dog.point.x-this.current.at.x,dog.point.z-this.current.at.z)<=2.2);
+    view.dog=!!(dog?.visible&&this.current&&this.current.mode==='walk'&&this.current.walkSupport.kind==='ground'&&Math.hypot(dog.point.x-this.current.at.x,dog.point.z-this.current.at.z)<=2.2);
     view.followingDog=people?.followingDog;view.seats=this.current?this.seatOptions(this.current):[];view.canSit=view.seats.length>0;view.sitting=this.isResting;
     this.panel.setContext(view);
     if(this.pendingReply&&!this.busy&&!this.playback&&view.action==='reply')this.panel.setReply({elapsed:10,retry:true,message:SEUNGBONG_CONTROLLER_T.controller_018});
@@ -535,6 +535,7 @@ export class SeungbongController {
     this.ambient=false;this.playback=null;this.previewLeft=0;this.previewTotal=10;this.currentNote=null;this.radio=false;this.pendingRadioReply=false;
     this.setPlaying(false);this.panel.setReply(null);
   }
+  escape():void{if(this.cabin.isOpen)this.cabin.close();else if(this.panel.isOpen)this.panel.escape();}
   cancel():void{
     this.visits.pause();this.still.reset();this.stageHold=0;this.stop();this.draft=null;this.draftExpected=null;
     this.panel.setContext(null);this.zone=null;this.site=null;this.seatMotion.cancel();this.residents.closeDialogue();this.residents.setDogFollowing(false);

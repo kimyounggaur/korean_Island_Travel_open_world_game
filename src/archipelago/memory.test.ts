@@ -173,4 +173,19 @@ describe('덕적군도 공통 저장 Q49–Q60',()=>{
     expect((await journal.saveArchipelago(a.memory,{id:'capture',action:'addInk',ink})).reason).toBe('conflict');
     expect((await journal.loadArchipelago()).memory.inks).toEqual([]);
   });
+  it('Q61: surviving pot revision bump also rebinds layer.flower references',async()=>{
+    const store=new MemoryStore(),{r}=await newDecorated(store);
+    const m=r.owners.mungap,pot=m.pots[0],ref=potRef(m,pot);
+    const dj=await store.saveDeokjeok(r.owners.deokjeok,{type:'saveFlag',design:DEFAULT_FLAG,pair:true});
+    expect(dj.ok).toBe(true);
+    const flag=flagRef(dj.memory,dj.memory.flags[0]);
+    const attached=await change(store,{id:'flower-on-flag',action:'setDecoration',target:flag,motifs:{flower:ref}});
+    expect(attached.memory.layers.find(l=>l.target.kind==='flag')?.flower).toEqual(ref);
+    const edited=await store.saveMungap(m,{id:'edit-pot-flower',action:'editPot',potId:pot.id,revision:pot.revision,design:defaultPotteryDesign('square','teal')});
+    expect(edited.ok).toBe(true);
+    const updated=await store.loadArchipelago();
+    const newRef=potRef(edited.memory,edited.memory.pots[0]);
+    expect(newRef.revision).not.toBe(ref.revision);
+    expect(updated.memory.layers.find(l=>l.target.kind==='flag')?.flower).toEqual(newRef);
+  });
 });

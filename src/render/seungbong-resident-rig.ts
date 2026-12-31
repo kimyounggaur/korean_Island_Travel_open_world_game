@@ -34,7 +34,7 @@ export function disposeResidentModel(root:THREE.Object3D):void{
     if(o instanceof THREE.SkinnedMesh)skins.add(o.skeleton);
   });
   for(const m of mats){for(const v of Object.values(m))if(v instanceof THREE.Texture)textures.add(v);m.dispose();}
-  for(const t of textures)t.dispose();
+  for(const t of textures){t.dispose();if(typeof ImageBitmap!=='undefined'&&t.image instanceof ImageBitmap)t.image.close();}
   for(const g of geos)g.dispose();
   for(const s of skins)s.dispose();
   root.removeFromParent();

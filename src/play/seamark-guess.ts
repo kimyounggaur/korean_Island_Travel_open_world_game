@@ -78,7 +78,6 @@ export class SeamarkGuess {
       this.cancel();
       return false;
     }
-    if ((this.start || this.confirmed) && this.sync(sample)) return false;
     this.reset(sample);
     this.result = 'direct';
     return true;
